@@ -8,13 +8,16 @@ import {
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isAllowed } from "./allowlist.ts";
+import { CoursePages, escapeHtml, notice } from "./course-pages.ts";
 import {
   type FakeCourse,
   type FakeEvent,
+  type FakeItem,
   sampleCourses,
   sampleEvents,
 } from "./data.ts";
 import { toICal } from "./ical.ts";
+import { refusal, WebService } from "./web-service.ts";
 
 /** What to break on requests whose path starts with `path`. */
 export interface Fault {
@@ -54,6 +57,10 @@ export interface FakeMoodle {
   key: string;
   /** How the site offers access by key. "blocked" is Moodle's vague refusal. */
   keyAccess: "on" | "off" | "blocked";
+  /** What the key opens. */
+  service: Pick<WebService, "functions" | "givesFiles">;
+  /** Puts the path of files in the query of their address. */
+  filesInQuery: boolean;
   /** Gives a new session cookie with each page, as Moodle can. */
   renewSessions: boolean;
   /** Shows the dashboard to visitors instead of sending them to sign in. */
@@ -104,7 +111,7 @@ export async function startFakeMoodle(
   const secrets = new Set<string>();
   const calendarToken = secret();
   const credentials = { username: "demo", password: "demo" };
-  const courses = sampleCourses();
+  const courses = sampleCourses(now());
   const events = sampleEvents(now());
   const requests: LoggedRequest[] = [];
   let faults: Fault[] = [];
@@ -146,6 +153,12 @@ export async function startFakeMoodle(
   const site = `${origin}/moodle`;
   const loginUrl = `${site}/login/index.php`;
   const casUrl = `${origin}/cas/login?service=${encodeURIComponent(loginUrl)}`;
+
+  const pages = new CoursePages(site, () => fake.filesInQuery);
+  const service = new WebService(pages, {
+    userid: Number(USER_ID),
+    username: credentials.username,
+  });
 
   function secret(): string {
     const value = randomBytes(16).toString("hex");
@@ -242,6 +255,9 @@ export async function startFakeMoodle(
     if (url.pathname === "/moodle/webservice/rest/server.php") {
       return webService(url);
     }
+    if (url.pathname.startsWith("/moodle/webservice/pluginfile.php")) {
+      return downloadWithKey(url);
+    }
     const session = cookie(req, "MoodleSession");
     const signedIn = sessions.has(session);
     if (url.pathname === "/moodle/login/index.php") {
@@ -251,22 +267,27 @@ export async function startFakeMoodle(
       return page(200, "Dashboard", `<a href="${loginUrl}">Log in</a>`);
     }
     if (!signedIn) return redirect(loginUrl);
-    if (url.pathname === "/moodle/my/") {
-      if (!fake.renewSessions) return dashboard();
-      sessions.delete(session);
-      const renewed = secret();
-      sessions.add(renewed);
-      const { headers, ...reply } = dashboard();
-      return {
-        ...reply,
-        headers: { ...headers, "set-cookie": sessionCookie(renewed) },
-      };
+    const reply = signedInPage(url);
+    if (!fake.renewSessions) return reply;
+    sessions.delete(session);
+    const renewed = secret();
+    sessions.add(renewed);
+    const headers = { ...reply.headers, "set-cookie": sessionCookie(renewed) };
+    return { ...reply, headers };
+  }
+
+  function signedInPage(url: URL): Reply {
+    const id = url.searchParams.get("id");
+    switch (url.pathname) {
+      case "/moodle/my/":
+        return dashboard();
+      case "/moodle/user/profile.php":
+        return memberPage("Demo Student", pages.profile(myCourses()));
+      case "/moodle/course/view.php":
+        return coursePage(id, url.searchParams.get("section"));
     }
-    if (url.pathname === "/moodle/course/view.php") return coursePage(url);
-    if (url.pathname === "/moodle/mod/resource/view.php") {
-      return resourcePage(url);
-    }
-    return download(url);
+    const type = /^\/moodle\/mod\/(\w+)\//.exec(url.pathname)?.[1];
+    return type === undefined ? download(url) : itemPage(type, id);
   }
 
   // --- Single sign-on ---
@@ -349,80 +370,112 @@ form.submit();
     return redirect(`${site}/my/`, { "set-cookie": sessionCookie(session) });
   }
 
+  /** What every page has once signed in. */
+  function memberPage(title: string, content: string, id = ""): Reply {
+    const signOut = `<a href="${site}/login/logout.php?sesskey=${secret()}">Log out</a>`;
+    return page(200, title, content + signOut, id);
+  }
+
+  function myCourses(): FakeCourse[] {
+    return courses.filter(({ access }) => access === undefined);
+  }
+
   function dashboard(): Reply {
-    const items = courses.map(
+    const items = myCourses().map(
       ({ id, fullName }) =>
         `<li><a href="${site}/course/view.php?id=${id}">${escapeHtml(fullName)}</a></li>`,
     );
-    const signOut = `<a href="${site}/login/logout.php?sesskey=${secret()}">Log out</a>`;
-    return page(200, "My courses", `<ul>${items.join("\n")}</ul>${signOut}`);
+    return memberPage("My courses", `<ul>${items.join("\n")}</ul>`);
   }
 
-  function coursePage(url: URL): Reply {
-    const course = courses.find(
-      ({ id }) => `${id}` === url.searchParams.get("id"),
-    );
+  function coursePage(id: string | null, section: string | null): Reply {
+    const course = courses.find((course) => `${course.id}` === id);
     if (!course) return page(404, "Course not found");
-    const items = course.files.map(
-      ({ id, name }) =>
-        `<li><a href="${site}/mod/resource/view.php?id=${id}">${escapeHtml(name)}</a></li>`,
-    );
-    return page(200, course.fullName, `<ul>${items.join("\n")}</ul>`);
+    if (course.access === "hidden") {
+      return memberPage("Notice", notice("This course is hidden."));
+    }
+    if (course.access) return redirect(`${site}/enrol/index.php?id=${id}`);
+    const item = course.sections[0]?.items[0];
+    if (course.shows === "one item" && item) {
+      return redirect(`${site}/mod/${item.type}/view.php?id=${item.id}`);
+    }
+    const only = section === null ? null : Number(section);
+    return memberPage(course.fullName, pages.course(course, only));
   }
 
-  function findFile(id: string | null) {
-    return courses
-      .flatMap(({ files }) => files)
-      .find((file) => `${file.id}` === id);
+  function findItem(id: string | null): FakeItem | undefined {
+    return myCourses()
+      .flatMap(({ sections }) => sections)
+      .flatMap(({ items }) => items)
+      .find((item) => `${item.id}` === id);
   }
 
-  function resourcePage(url: URL): Reply {
-    const file = findFile(url.searchParams.get("id"));
-    if (!file) return page(404, "File not found");
-    return redirect(
-      `${site}/pluginfile.php/${file.id}/mod_resource/content/1/${encodeURIComponent(file.name)}`,
-    );
+  function itemPage(type: string, id: string | null): Reply {
+    const item = findItem(id);
+    if (item?.type !== type) return page(404, "Item not found");
+    if (item.restriction !== undefined) {
+      return memberPage("Notice", notice("Not available."));
+    }
+    const [file] = item.files ?? [];
+    if (type === "resource" && file) {
+      return redirect(pages.fileAddress(item, file));
+    }
+    return memberPage(item.name, pages.item(item), `page-mod-${type}-view`);
   }
 
   function download(url: URL): Reply {
-    const [, , , id, , , , name] = url.pathname.split("/");
-    const file = findFile(id ?? null);
-    if (!file || encodeURIComponent(file.name) !== name) {
+    const inPath = /\/pluginfile\.php(\/.+)/.exec(url.pathname)?.[1];
+    const path = inPath
+      ? decodeURIComponent(inPath)
+      : (url.searchParams.get("file") ?? "");
+    const [, id, , , , ...names] = path.split("/");
+    const item = findItem(id ?? "");
+    const name = names.join("/");
+    const file =
+      item?.type === "page" && name === "index.html"
+        ? { name, type: "text/html", body: item.html ?? "" }
+        : item?.files?.find((file) => file.name === name);
+    if (!file || item?.restriction !== undefined) {
       return page(404, "File not found");
     }
+    if (file.leadsTo) return redirect(file.leadsTo);
     return {
       status: 200,
       headers: {
         "content-type": file.type,
         // Moodle sends the raw UTF-8 name, without the RFC 5987 encoding.
-        "content-disposition": `inline; filename="${Buffer.from(file.name).toString("latin1")}"`,
+        "content-disposition": `inline; filename="${Buffer.from(names.at(-1) ?? "").toString("latin1")}"`,
       },
       body: file.body,
     };
   }
 
+  function downloadWithKey(url: URL): Reply {
+    const refused =
+      url.searchParams.get("token") !== fake.key
+        ? "invalidtoken"
+        : fake.keyAccess !== "on" || !service.givesFiles
+          ? "accessexception"
+          : null;
+    if (!refused) return download(url);
+    // Moodle really answers 200 here too.
+    return json({ error: "Refused for demo", errorcode: refused });
+  }
+
   /** Moodle answers 200 to nearly everything here, even its refusals. */
   function webService(url: URL): Reply {
     if (fake.keyAccess === "off") return { status: 403 };
-    const refusal = (errorcode: string) => ({
-      exception: "moodle_exception",
-      errorcode,
-      message: `Refused for ${credentials.username}`,
-    });
-    let answer: object = {
-      sitename: "Fake Moodle",
-      username: credentials.username,
-      userid: Number(USER_ID),
-      functions: [],
-    };
     if (url.searchParams.get("wstoken") !== fake.key) {
-      answer = refusal("invalidtoken");
-    } else if (
-      fake.keyAccess === "blocked" ||
-      url.searchParams.get("wsfunction") !== "core_webservice_get_site_info"
-    ) {
-      answer = refusal("accessexception");
+      return json(refusal("invalidtoken"));
     }
+    return json(
+      fake.keyAccess === "blocked"
+        ? refusal("accessexception")
+        : service.answer(courses, url.searchParams),
+    );
+  }
+
+  function json(answer: unknown): Reply {
     return {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -467,6 +520,8 @@ form.submit();
     credentials,
     key: secret(),
     keyAccess: "on",
+    service,
+    filesInQuery: false,
     renewSessions: false,
     openToVisitors: false,
     signInByItself: false,
@@ -527,14 +582,14 @@ function send(res: ServerResponse, reply: Reply, cutMidway = false): void {
   }
 }
 
-function page(status: number, title: string, content = ""): Reply {
+function page(status: number, title: string, content = "", id = ""): Reply {
   const safeTitle = escapeHtml(title);
   return {
     status,
     headers: { "content-type": "text/html; charset=utf-8" },
     body: `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${safeTitle}</title></head>
-<body><h1>${safeTitle}</h1>${content}</body></html>
+<body id="${id}"><h1>${safeTitle}</h1>${content}</body></html>
 `,
   };
 }
@@ -569,12 +624,4 @@ async function readForm(
 
 function isConnector(req: IncomingMessage): boolean {
   return req.headers["user-agent"] === "moodle-agent-mcp";
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }

@@ -29,13 +29,19 @@ test("signing in opens the courses and their files", async () => {
   const course = await browser.open(`${moodle.url}/course/view.php?id=2`);
   assert.match(await course.text(), /mod\/resource\/view\.php\?id=11/);
 
-  for (const { id, type, body } of moodle.courses.flatMap((c) => c.files)) {
+  const items = moodle.courses
+    .flatMap(({ sections }) => sections)
+    .flatMap(({ items }) => items)
+    .filter((item) => item.type === "resource" && !item.restriction);
+  assert.equal(items.length, 3);
+  for (const { id, files = [] } of items) {
     const file = await browser.open(
       `${moodle.url}/mod/resource/view.php?id=${id}`,
     );
     assert.equal(file.status, 200);
-    assert.equal(file.headers.get("content-type"), type);
-    assert.deepEqual(Buffer.from(await file.arrayBuffer()), body);
+    assert.equal(file.headers.get("content-type"), files[0]?.type);
+    const body = Buffer.from(await file.arrayBuffer());
+    assert.deepEqual(body, Buffer.from(files[0]?.body ?? ""));
   }
   assert.ok(moodle.requests.every(({ refused }) => !refused));
 });
@@ -181,6 +187,16 @@ test("refuses and logs every request outside the allowlist", async () => {
     ["GET", "/moodle/login/logout.php"],
     ["GET", "/moodle/course/view.php?id=2&edit=on"],
     ["GET", "/moodle/mod/assign/view.php?id=5&action=editsubmission"],
+    ["GET", "/moodle/enrol/index.php?id=2"],
+    // What is private, or changes when it is opened.
+    ["GET", "/moodle/mod/quiz/view.php?id=17"],
+    ["GET", "/moodle/mod/forum/view.php?id=18"],
+    ["GET", "/moodle/user/view.php?id=9"],
+    ["GET", "/moodle/user/profile.php?id=9"],
+    [
+      "GET",
+      "/moodle/pluginfile.php/13/assignsubmission_file/submission_files/7/a.pdf",
+    ],
     // Attempts to slip through.
     ["GET", "/moodle/course/view.php?id=2&id=3"],
     ["GET", "/moodle/my/../login/logout.php"],

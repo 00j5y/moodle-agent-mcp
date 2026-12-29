@@ -11,21 +11,44 @@ const allowed: { method: string; path: RegExp; params: string[] }[] = [
   // Moodle.
   { method: "GET", path: /^\/moodle\/login\/index\.php$/, params: ["ticket"] },
   { method: "GET", path: /^\/moodle\/my\/$/, params: [] },
-  { method: "GET", path: /^\/moodle\/course\/view\.php$/, params: ["id"] },
   {
     method: "GET",
-    path: /^\/moodle\/mod\/resource\/view\.php$/,
-    params: ["id"],
+    path: /^\/moodle\/user\/profile\.php$/,
+    params: ["showallcourses"],
   },
   {
     method: "GET",
-    path: /^\/moodle\/pluginfile\.php\/\d+\/mod_resource\/content\/\d+\/[^/]+$/,
-    params: [],
+    path: /^\/moodle\/course\/view\.php$/,
+    params: ["id", "section"],
+  },
+  {
+    method: "GET",
+    path: /^\/moodle\/mod\/(resource|page|folder|assign)\/view\.php$/,
+    params: ["id"],
+  },
+  // Files that teachers put there: never those of students.
+  {
+    method: "GET",
+    path: /^\/moodle\/pluginfile\.php(\/\d+\/(mod_(resource|page|folder)\/content|mod_assign\/introattachment)\/\d+(\/[^/]+)+)?$/,
+    params: ["file"],
+  },
+  {
+    method: "GET",
+    path: /^\/moodle\/webservice\/pluginfile\.php(\/\d+\/(mod_(resource|page|folder)\/content|mod_assign\/introattachment)\/\d+(\/[^/]+)+)?$/,
+    params: ["file", "token"],
   },
   {
     method: "GET",
     path: /^\/moodle\/webservice\/rest\/server\.php$/,
-    params: ["wstoken", "wsfunction", "moodlewsrestformat"],
+    params: [
+      "wstoken",
+      "wsfunction",
+      "moodlewsrestformat",
+      "userid",
+      "returnusercount",
+      "courseid",
+      "courseids[0]",
+    ],
   },
   {
     method: "GET",

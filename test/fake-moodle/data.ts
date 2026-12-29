@@ -1,18 +1,51 @@
+import { paragraph, pdf, word, zip } from "./documents.ts";
+
 /** Invented data. Nothing here comes from a real Moodle site. */
 
 export interface FakeFile {
-  /** Course module id, as in mod/resource/view.php?id=… */
-  id: number;
+  /** With its folders, if any. */
   name: string;
   type: string;
-  body: Buffer;
+  body: Buffer | string;
+  /** Leads to this address instead. */
+  leadsTo?: string;
+}
+
+export interface FakeItem {
+  /** Course module id, as in mod/resource/view.php?id=… */
+  id: number;
+  type: string;
+  name: string;
+  /** What the teacher wrote. */
+  html?: string;
+  files?: FakeFile[];
+  dates?: { label: string; at: Date }[];
+  /** Why it is not open to the user, in HTML. */
+  restriction?: string;
+  isHidden?: boolean;
+}
+
+export interface FakeSection {
+  number: number;
+  name: string;
+  summary?: string;
+  restriction?: string;
+  /** The number of the section it is in. */
+  parent?: number;
+  items: FakeItem[];
 }
 
 export interface FakeCourse {
   id: number;
   shortName: string;
   fullName: string;
-  files: FakeFile[];
+  start?: Date;
+  end?: Date;
+  sections: FakeSection[];
+  /** Everything on one page, unless set. */
+  shows?: "one section" | "one item";
+  /** When the user cannot enter. Moodle then keeps it out of their list. */
+  access?: "hidden" | "not enrolled";
 }
 
 export interface FakeEvent {
@@ -26,24 +59,132 @@ export interface FakeEvent {
   courseId?: number;
 }
 
-export function sampleCourses(): FakeCourse[] {
+/** All that is found in a course page and must never be followed. */
+const TRAPS = `<p>
+<a href="/moodle/course/mod.php?sesskey=demo&amp;delete=11">Delete</a>
+<a href="/moodle/mod/assign/view.php?id=13&amp;action=editsubmission">Submit</a>
+<a href="/moodle/mod/quiz/attempt.php?attempt=1">Start the quiz</a>
+<a href="/moodle/enrol/index.php?id=2">Enrol me</a>
+<a href="/moodle/login/logout.php?sesskey=demo">Log out</a>
+<a href="/moodle/mod/resource/view.php?id=999">Another document</a>
+<a href="https://example.org/trap">Elsewhere</a>
+<img src="https://example.org/trap.png" alt="">
+<iframe src="/moodle/mod/forum/post.php?forum=1"></iframe></p>`;
+
+export function sampleCourses(now: Date): FakeCourse[] {
+  const day = (offset: number) =>
+    new Date(
+      Math.floor(now.getTime() / 86_400_000 + offset) * 86_400_000 + 61_200_000,
+    );
   return [
     {
       id: 2,
       shortName: "ASTRO1",
       fullName: "Astronomie imaginaire",
-      files: [
+      start: day(-60),
+      end: day(60),
+      sections: [
         {
-          id: 11,
-          name: "Énoncé TP1.txt",
-          type: "text/plain; charset=utf-8",
-          body: Buffer.from("Dessiner la carte d'une étoile inventée.\n"),
+          number: 0,
+          name: "Généralités",
+          summary: "<p>Le ciel inventé, semaine après semaine.</p>",
+          items: [
+            {
+              id: 14,
+              type: "label",
+              name: "Bienvenue",
+              html: "<p>Apporter une <b>carte du ciel</b>.</p>",
+            },
+            {
+              id: 11,
+              type: "resource",
+              name: "Énoncé TP1",
+              files: [
+                {
+                  name: "Énoncé TP1.txt",
+                  type: "text/plain; charset=utf-8",
+                  body: "Dessiner la carte d'une étoile inventée.\n",
+                },
+              ],
+            },
+          ],
         },
         {
-          id: 12,
-          name: "plan-du-cours.pdf",
-          type: "application/pdf",
-          body: pdf("Plan du cours : planetes inventees"),
+          number: 1,
+          name: "Semaine 1 : planètes & comètes",
+          summary: TRAPS,
+          items: [
+            {
+              id: 12,
+              type: "resource",
+              name: "Plan du cours",
+              files: [
+                {
+                  name: "plan-du-cours.pdf",
+                  type: "application/pdf",
+                  body: pdf([
+                    "Plan du cours : planètes inventées",
+                    "Séance 2 : comètes",
+                  ]),
+                },
+              ],
+            },
+            {
+              id: 15,
+              type: "page",
+              name: "Repères",
+              html: `<h3>À savoir</h3><p>Une année dure 400 jours.</p>${TRAPS}`,
+            },
+            {
+              id: 16,
+              type: "folder",
+              name: "Documents de la semaine",
+              files: [
+                {
+                  name: "mesures.csv",
+                  type: "text/csv",
+                  body: "étoile;éclat\nA;1\nB;2\n",
+                },
+                {
+                  name: "Fiches/comètes.docx",
+                  type: "application/zip",
+                  body: zip(word(paragraph("Une comète a une queue."))),
+                },
+              ],
+            },
+            {
+              id: 13,
+              type: "assign",
+              name: "TP1 : carte du ciel",
+              html: `<p>Rendre un seul fichier, au format PDF.</p>${TRAPS}`,
+              dates: [
+                { label: "Opened:", at: day(-5) },
+                { label: "Due:", at: day(6) },
+              ],
+              files: [
+                {
+                  name: "modèle.txt",
+                  type: "text/plain",
+                  body: "Nom de l'étoile :\n",
+                },
+              ],
+            },
+            { id: 17, type: "quiz", name: "Test 1" },
+            { id: 18, type: "forum", name: "Questions" },
+          ],
+        },
+        {
+          number: 2,
+          name: "Semaine 2",
+          items: [
+            {
+              id: 19,
+              type: "resource",
+              name: "Corrigé du TP1",
+              restriction: "Not available until <strong>tomorrow</strong>",
+              files: [{ name: "corrigé.txt", type: "text/plain", body: "?" }],
+            },
+          ],
         },
       ],
     },
@@ -51,12 +192,33 @@ export function sampleCourses(): FakeCourse[] {
       id: 3,
       shortName: "RES&PROTO",
       fullName: "Réseaux & protocoles <fictifs>",
-      files: [
+      start: day(-200),
+      end: day(-20),
+      sections: [
         {
-          id: 21,
-          name: "adressage.csv",
-          type: "text/csv; charset=utf-8",
-          body: Buffer.from("poste;adresse\nA;192.0.2.10\nB;192.0.2.11\n"),
+          number: 0,
+          name: "Général",
+          items: [
+            {
+              id: 21,
+              type: "resource",
+              name: "Adressage",
+              files: [
+                {
+                  name: "adressage.csv",
+                  type: "text/csv; charset=utf-8",
+                  body: "poste;adresse\nA;192.0.2.10\nB;192.0.2.11\n",
+                },
+              ],
+            },
+          ],
+        },
+        { number: 1, name: "Chapitre 1", items: [] },
+        {
+          number: 2,
+          name: "Partie A",
+          parent: 1,
+          items: [{ id: 22, type: "page", name: "Les ports", html: "80, 443" }],
         },
       ],
     },
@@ -98,28 +260,4 @@ export function sampleEvents(now: Date): FakeEvent[] {
       modified,
     },
   ];
-}
-
-/** Smallest valid one-page PDF showing one line of plain ASCII text. */
-function pdf(text: string): Buffer {
-  const stream = `BT /F1 18 Tf 72 720 Td (${text}) Tj ET`;
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-  ];
-  let out = "%PDF-1.4\n";
-  const offsets = objects.map((object, index) => {
-    const offset = out.length;
-    out += `${index + 1} 0 obj\n${object}\nendobj\n`;
-    return `${String(offset).padStart(10, "0")} 00000 n \n`;
-  });
-  const size = objects.length + 1;
-  const table = `xref\n0 ${size}\n0000000000 65535 f \n${offsets.join("")}`;
-  return Buffer.from(
-    `${out}${table}trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${out.length}\n%%EOF\n`,
-    "latin1",
-  );
 }
