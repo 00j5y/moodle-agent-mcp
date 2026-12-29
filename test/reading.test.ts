@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 import { CalendarLink } from "../src/calendar-link.ts";
 import { Problem, type ProblemCode } from "../src/problem.ts";
@@ -319,7 +320,33 @@ test("never follows a redirect, even on the same site", async () => {
   }
 });
 
+test("a reading that cannot be saved whole changes nothing", async () => {
+  await read();
+  const { id } = new CalendarLink(moodle.calendarUrl);
+  const saved = () =>
+    Store.use(file, (store) => [store.events(id), store.state(id)?.readAt]);
+  const before = await saved();
+  const db = new DatabaseSync(file);
+  // As a full disk would, once the dates are written but not the changes.
+  db.exec(`CREATE TRIGGER full BEFORE INSERT ON change
+    BEGIN SELECT RAISE(ABORT, 'full'); END`);
+  add(104, 5, "Quiz");
+  remove(101);
+  now += READ_EVERY_MS;
+  await assert.rejects(
+    read(),
+    (error) => error instanceof Problem && error.code === "storeUnavailable",
+  );
+  assert.deepEqual(await saved(), before);
+  db.exec("DROP TRIGGER full");
+  db.close();
+  assert.equal((await readLater()).length, 2, "both are told in the end");
+});
+
 test("reads once per interval, sooner after a failure", async () => {
+  // What the README promises to the site.
+  assert.equal(READ_EVERY_MS, 15 * 60_000);
+  assert.equal(RETRY_AFTER_MS, 60_000);
   const count = async (wait: number) => {
     now += wait;
     moodle.requests.length = 0;

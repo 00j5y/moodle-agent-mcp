@@ -67,3 +67,35 @@ test("a whole day ends at midnight, even when the clocks change", () => {
     assert.deepEqual([listed(end - 1), listed(end)], [1, 0], day);
   }
 });
+
+test("a date over several days lasts until the end of the last one", () => {
+  // iCal gives the day after as the end.
+  const trip = event({ start: "2027-03-19", end: "2027-03-22" });
+  const midnight = Date.parse("2027-03-21T23:00:00Z");
+  const [shown] = deadlines([trip], midnight - 1).deadlines;
+  assert.equal(shown.start, "2027-03-19");
+  assert.equal(shown.end, "2027-03-21");
+  assert.equal(deadlines([trip], midnight).deadlines.length, 0);
+});
+
+test("long lists are cut, and the answer says by how much", () => {
+  const list = (count: number) =>
+    Array.from({ length: count }, (_, index) => event({ uid: `${index}` }));
+  const changes = (count: number) => {
+    const present = new Presentation(messagesFor("en"), paris, NOW);
+    const added = { kind: "added", detectedAt: NOW, before: null } as const;
+    const all = list(count).map((after) => ({ ...added, after }));
+    return JSON.parse(present.changes(state, all));
+  };
+  for (const [count, shown, notShown] of [
+    [50, 50, undefined],
+    [53, 50, 3],
+  ] as const) {
+    const dates = deadlines(list(count));
+    assert.equal(dates.deadlines.length, shown);
+    assert.equal(dates.notShown, notShown);
+    const told = changes(count);
+    assert.equal(told.changes.length, shown);
+    assert.equal(told.notShown, notShown);
+  }
+});
