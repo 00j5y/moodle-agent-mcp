@@ -1,0 +1,46 @@
+#!/usr/bin/env node
+/**
+ * Stands for the `secret-tool` of a Linux desktop, with the exit codes and the
+ * messages seen with version 0.21 and GNOME Keyring. See `keyring.ts`.
+ */
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+
+const folder = process.env.FAKE_KEYRING ?? "";
+const file = join(folder, "entries.json");
+const [action = "", ...args] = process.argv.slice(2);
+appendFileSync(join(folder, "calls"), `${[action, ...args].join(" ")}\n`);
+
+function stop(code: number, message = ""): never {
+  if (message) process.stderr.write(`secret-tool: ${message}\n`);
+  process.exit(code);
+}
+
+if (existsSync(join(folder, "absent"))) {
+  stop(1, "Cannot autolaunch D-Bus without X11 $DISPLAY");
+}
+const entries = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+const name = args.filter((arg) => !arg.startsWith("--")).join(" ");
+const isLocked = existsSync(join(folder, "locked"));
+
+if (action === "store") {
+  if (isLocked) stop(1, "Cannot create an item in a locked collection");
+  entries[name] = readFileSync(0, "utf8");
+} else if (action === "clear") {
+  if (isLocked || !(name in entries)) stop(1);
+  delete entries[name];
+} else if (!(name in entries)) {
+  stop(action === "search" ? 0 : 1);
+} else if (action === "search") {
+  process.stdout.write("[/1]\nlabel = moodle-agent-mcp\n");
+  if (isLocked) stop(0, "Cannot get secret of a locked object");
+} else {
+  if (isLocked) stop(1);
+  process.stdout.write(entries[name]);
+}
+writeFileSync(file, JSON.stringify(entries));

@@ -1,0 +1,230 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  chmodSync,
+  existsSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import type { ProblemCode } from "../src/problem.ts";
+import { type Secrets, Vault } from "../src/vault.ts";
+import { Home } from "./agent.ts";
+import { leaked } from "./leaks.ts";
+
+const LINK = "https://moodle.example.org/export.php?authtoken=0123456789abcdef";
+const writer = fileURLToPath(new URL("vault-writer.ts", import.meta.url));
+
+let home: Home;
+let file: string;
+let keyFile: string;
+
+beforeEach(() => {
+  home = new Home();
+  file = join(home.folder, "data", "vault.db");
+  keyFile = join(home.folder, "settings", "vault.key");
+});
+
+afterEach(() => home.remove());
+
+const open = () => new Vault(file, keyFile);
+
+async function filled(content: Secrets = { calendar: LINK }): Promise<Vault> {
+  const vault = open();
+  await vault.prepare("file");
+  await vault.update(put(content));
+  return vault;
+}
+
+const put = (content: Secrets) => (secrets: Secrets) => {
+  Object.assign(secrets, content);
+};
+
+const fails = (promise: Promise<unknown>, code: ProblemCode) =>
+  assert.rejects(promise, { code });
+
+test("gives back what was put in it, and writes none of it in clear", async () => {
+  assert.deepEqual(await open().read(), {}, "nothing before the first use");
+  assert.equal(existsSync(dirname(file)), false, "looking creates nothing");
+
+  await filled();
+  assert.deepEqual(await open().read(), { calendar: LINK });
+  const key = readFileSync(keyFile, "utf8");
+  for (const path of home.files()) {
+    const data = readFileSync(path);
+    assert.deepEqual(leaked([LINK, "0123456789abcdef"], data), [], path);
+    if (path !== keyFile) assert.deepEqual(leaked([key], data), [], path);
+  }
+});
+
+test("the same content never looks the same twice", async () => {
+  const vault = await filled();
+  const row = () => {
+    const db = new DatabaseSync(file);
+    const { nonce, data } = db.prepare("SELECT * FROM vault").get() ?? {};
+    db.close();
+    return Buffer.concat([nonce, data] as Uint8Array[]).toString("hex");
+  };
+  const before = row();
+  await vault.update(() => {});
+  assert.notEqual(row().slice(0, 24), before.slice(0, 24));
+  assert.notEqual(row().slice(24), before.slice(24));
+});
+
+test("refuses a file that somebody changed, and leaves it as it is", async () => {
+  await filled();
+  for (const change of [
+    "data = CAST(x'00' || substr(data, 2) AS BLOB)",
+    "data = CAST(substr(data, 1, length(data) - 1) AS BLOB)",
+    "data = x''",
+    "tag = randomblob(16)",
+    "tag = x'00'",
+    "nonce = randomblob(12)",
+    "nonce = x''",
+    "key_place = 'elsewhere'",
+  ]) {
+    const original = readFileSync(file);
+    const db = new DatabaseSync(file);
+    db.exec(`UPDATE vault SET ${change}`);
+    db.close();
+    const changed = readFileSync(file);
+    await fails(open().read(), "vaultDamaged");
+    await fails(open().prepare("file"), "vaultDamaged");
+    await fails(
+      open().update(() => assert.fail()),
+      "vaultDamaged",
+    );
+    assert.deepEqual(readFileSync(file), changed, change);
+    writeFileSync(file, original);
+  }
+  assert.deepEqual(await open().read(), { calendar: LINK });
+});
+
+test("without the right key: says it, erases nothing, makes no other", async () => {
+  await filled();
+  const key = readFileSync(keyFile, "utf8");
+  const before = readFileSync(file);
+  for (const wrong of [null, "", "not a key", "0".repeat(64)]) {
+    if (wrong === null) rmSync(keyFile);
+    else writeFileSync(keyFile, wrong, { mode: 0o600 });
+    await fails(open().read(), "vaultKeyMissing");
+    await fails(open().prepare("file"), "vaultKeyMissing");
+    assert.equal(existsSync(keyFile), wrong !== null);
+  }
+  assert.deepEqual(readFileSync(file), before);
+  writeFileSync(keyFile, key);
+  assert.deepEqual(await open().read(), { calendar: LINK });
+});
+
+test("a file beyond use is kept, until the user erases everything", async () => {
+  for (const [content, code] of [
+    ["damaged ".repeat(1000), "storeUnreadable"],
+    [null, "storeTooNew"],
+  ] as const) {
+    await filled();
+    if (content) writeFileSync(file, content);
+    else {
+      const db = new DatabaseSync(file);
+      db.exec("PRAGMA user_version = 99");
+      db.close();
+    }
+    const before = readFileSync(file);
+    await fails(open().read(), code);
+    await fails(open().prepare("file"), code);
+    assert.deepEqual(readFileSync(file), before);
+    // Its key can be in either place: the keychain may refuse to answer here.
+    await open().erase();
+    assert.equal(existsSync(file), false);
+    assert.equal(existsSync(keyFile), false);
+  }
+});
+
+test("never moves the key to another place by itself", async () => {
+  const vault = await filled();
+  await fails(vault.prepare("keychain"), "keyPlace");
+  assert.equal(await vault.prepare(), false, "goes on with the one chosen");
+  assert.equal(await vault.keyPlace(), "file");
+});
+
+test("an unused vault leaves no key behind, a used one stays", async () => {
+  const vault = open();
+  assert.equal(await vault.prepare("file"), true);
+  await vault.discardIfEmpty();
+  assert.equal(existsSync(keyFile), false);
+  assert.deepEqual(await vault.read(), {});
+
+  await filled();
+  await vault.discardIfEmpty();
+  assert.deepEqual(await open().read(), { calendar: LINK });
+});
+
+test("once erased, nothing comes back from a program still running", async () => {
+  const vault = await filled();
+  const data = readFileSync(file);
+  assert.ok(data.length > 0);
+  assert.equal(await open().erase(), null);
+  assert.equal(existsSync(keyFile), false);
+  assert.equal(await vault.update(put({ calendar: LINK })), false);
+  assert.deepEqual(await vault.read(), {});
+  // A new vault gets a new key, that the running program finds.
+  await filled({ calendar: `${LINK}&new` });
+  assert.deepEqual(await vault.read(), { calendar: `${LINK}&new` });
+});
+
+test("only its user can open the files, even restored from a copy", {
+  skip: process.platform === "win32" && "Windows has no such modes",
+}, async () => {
+  const mode = (path: string) => statSync(path).mode & 0o777;
+  await filled();
+  assert.deepEqual([file, keyFile].map(mode), [0o600, 0o600]);
+  assert.deepEqual([dirname(file), dirname(keyFile)].map(mode), [0o700, 0o700]);
+  chmodSync(file, 0o644);
+  chmodSync(keyFile, 0o644);
+  await open().read();
+  assert.deepEqual([file, keyFile].map(mode), [0o600, 0o600]);
+});
+
+function startWriter(name: string, turns: number) {
+  const args = [writer, file, keyFile, name, `${turns}`];
+  return spawn(process.execPath, args, {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+}
+
+test("two programs that write together lose nothing", async () => {
+  const writers = ["a", "b"].map((name) => startWriter(name, 40));
+  const codes = await Promise.all(writers.map((child) => once(child, "exit")));
+  assert.deepEqual(
+    codes.map(([code]) => code),
+    [0, 0],
+  );
+  const cookies = (await open().read()).session?.cookies ?? [];
+  for (const writer of ["a", "b"]) {
+    const values = cookies.filter(({ name }) => name === writer);
+    assert.deepEqual(
+      values.map(({ value }) => value),
+      Array.from({ length: 40 }, (_, turn) => `${turn}`.repeat(50)),
+    );
+  }
+});
+
+test("a write that is cut leaves the vault whole", async () => {
+  let known = 0;
+  for (let round = 0; round < 6; round += 1) {
+    const child = startWriter("a", 100_000);
+    await once(child.stdout, "data");
+    await sleep(round * 7);
+    child.kill("SIGKILL");
+    await once(child, "exit");
+    const cookies = (await open().read()).session?.cookies ?? [];
+    assert.ok(cookies.length > known, "what was written before is there");
+    known = cookies.length;
+  }
+});

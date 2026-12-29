@@ -1,4 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +24,62 @@ export class Home {
       APPDATA: join(this.folder, "settings"),
       XDG_CONFIG_HOME: join(this.folder, "settings"),
     };
+  }
+
+  /** Runs a command that must work. Returns what it says. */
+  async run(args: string[], input = "", env = {}): Promise<string> {
+    const { code, output } = await this.try(args, { input, env });
+    assert.equal(code, 0, output);
+    return output;
+  }
+
+  /** Runs a command that must fail. Returns what it says. */
+  async fail(args: string[], input = "", env = {}): Promise<string> {
+    const { code, output } = await this.try(args, { input, env });
+    assert.equal(code, 1, output);
+    return output;
+  }
+
+  /** Asks a tool, like an agent that has just been opened. */
+  async ask(tool: string, env = {}): Promise<string> {
+    const agent = await Agent.start({ ...this.env, ...env });
+    try {
+      return (await agent.call(tool)).text;
+    } finally {
+      await agent.close();
+    }
+  }
+
+  /** Runs one of our commands, as in a terminal but without a keyboard. */
+  async try(
+    args: string[],
+    { input = "", env = {} }: { input?: string; env?: NodeJS.ProcessEnv } = {},
+  ): Promise<{ code: number; output: string }> {
+    const child = spawn(process.execPath, [cli, ...args], {
+      env: { ...this.env, ...env },
+    });
+    let output = "";
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding("utf8").on("data", (text) => {
+        output += text;
+      });
+    }
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+    const [code] = await once(child, "close");
+    return { code, output };
+  }
+
+  /** The path of every file in it. */
+  files(): string[] {
+    return readdirSync(this.folder, { recursive: true, encoding: "utf8" })
+      .map((name) => join(this.folder, name))
+      .filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile());
+  }
+
+  /** The path of the file with this name. Empty when there is none. */
+  file(name: string): string {
+    return this.files().find((path) => path.endsWith(name)) ?? "";
   }
 
   remove(): void {

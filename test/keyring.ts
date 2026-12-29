@@ -1,0 +1,52 @@
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** A keyring for one test, on Linux. The other systems cannot be fooled. */
+export class Keyring {
+  readonly folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-keyring-"));
+
+  constructor() {
+    const tool = fileURLToPath(new URL("secret-tool.ts", import.meta.url));
+    symlinkSync(tool, join(this.folder, "secret-tool"));
+  }
+
+  get env(): Record<string, string> {
+    return {
+      PATH: [this.folder, dirname(process.execPath), "/usr/bin"].join(
+        delimiter,
+      ),
+      FAKE_KEYRING: this.folder,
+    };
+  }
+
+  /** "locked" as by its user, or "absent" as on a server. */
+  set(state: "open" | "locked" | "absent"): void {
+    for (const other of ["locked", "absent"]) {
+      rmSync(join(this.folder, other), { force: true });
+    }
+    if (state !== "open") writeFileSync(join(this.folder, state), "");
+  }
+
+  get entries(): Record<string, string> {
+    const file = join(this.folder, "entries.json");
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  }
+
+  /** The arguments of every call: any program can read them. */
+  get calls(): string {
+    return readFileSync(join(this.folder, "calls"), "utf8");
+  }
+
+  remove(): void {
+    rmSync(this.folder, { recursive: true, force: true });
+  }
+}

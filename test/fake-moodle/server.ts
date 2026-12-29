@@ -19,6 +19,8 @@ import { toICal } from "./ical.ts";
 /** What to break on requests whose path starts with `path`. */
 export interface Fault {
   path: string;
+  /** Only the requests of the connector, not those of a browser. */
+  connectorOnly?: boolean;
   /** Wait before answering. Alone, it is a slow but correct answer. */
   delayMs?: number;
   /** Answer with this HTTP status instead of the real page. */
@@ -64,6 +66,8 @@ export interface FakeMoodle {
   /** The site's clock. Replace it to travel in time. */
   now: () => Date;
   requests: LoggedRequest[];
+  /** Every secret it gave: cookies, tickets, keys. Nobody may leak them. */
+  secrets: Set<string>;
   addFault(fault: Fault): void;
   clearFaults(): void;
   /** Moodle forgets everyone; single sign-on can still sign them in again. */
@@ -97,6 +101,7 @@ export async function startFakeMoodle(
   options: { port?: number; now?: () => Date } = {},
 ): Promise<FakeMoodle> {
   const now = options.now ?? (() => new Date());
+  const secrets = new Set<string>();
   const calendarToken = secret();
   const credentials = { username: "demo", password: "demo" };
   const courses = sampleCourses();
@@ -142,6 +147,12 @@ export async function startFakeMoodle(
   const loginUrl = `${site}/login/index.php`;
   const casUrl = `${origin}/cas/login?service=${encodeURIComponent(loginUrl)}`;
 
+  function secret(): string {
+    const value = randomBytes(16).toString("hex");
+    secrets.add(value);
+    return value;
+  }
+
   function log(
     method: string,
     path: string,
@@ -186,7 +197,7 @@ export async function startFakeMoodle(
     const params = [...url.searchParams.keys()];
     log(req.method ?? "", url.pathname, params, false, isConnector(req));
 
-    const fault = takeFault(url.pathname);
+    const fault = takeFault(url.pathname, isConnector(req));
     if (fault?.delayMs) {
       await sleep(fault.delayMs, undefined, { signal: closing.signal });
     }
@@ -204,8 +215,12 @@ export async function startFakeMoodle(
     send(res, reply, fault?.drop === "midway");
   }
 
-  function takeFault(path: string): Fault | undefined {
-    const fault = faults.find((candidate) => path.startsWith(candidate.path));
+  function takeFault(path: string, connector: boolean): Fault | undefined {
+    const fault = faults.find(
+      (candidate) =>
+        path.startsWith(candidate.path) &&
+        (connector || !candidate.connectorOnly),
+    );
     if (fault?.times !== undefined) {
       fault.times -= 1;
       if (fault.times <= 0) faults = faults.filter((other) => other !== fault);
@@ -459,6 +474,7 @@ form.submit();
     events,
     now,
     requests,
+    secrets,
     addFault: (fault) => void faults.push({ ...fault }),
     clearFaults: () => {
       faults = [];
@@ -553,10 +569,6 @@ async function readForm(
 
 function isConnector(req: IncomingMessage): boolean {
   return req.headers["user-agent"] === "moodle-agent-mcp";
-}
-
-function secret(): string {
-  return randomBytes(16).toString("hex");
 }
 
 function escapeHtml(text: string): string {
