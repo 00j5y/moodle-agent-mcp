@@ -13,6 +13,8 @@ export interface Paths {
   paceFile: string;
   /** Only exists when the user asked for it, and never next to the vault. */
   keyFile: string;
+  /** How the user wants to be reminded. Holds no secret. */
+  settingsFile: string;
 }
 
 export interface Settings extends Paths {
@@ -43,12 +45,14 @@ export function readTimeZone(env: NodeJS.ProcessEnv): TimeZone {
 
 export function readPaths(env: NodeJS.ProcessEnv): Paths {
   const folder = join(dataFolder(env), "moodle-agent-mcp");
+  const settings = join(configFolder(env), "moodle-agent-mcp");
   return {
     folder,
     dataFile: join(folder, "calendar.db"),
     vaultFile: join(folder, "vault.db"),
     paceFile: join(folder, "requests.db"),
-    keyFile: join(configFolder(env), "moodle-agent-mcp", "vault.key"),
+    keyFile: join(settings, "vault.key"),
+    settingsFile: join(settings, "settings.json"),
   };
 }
 

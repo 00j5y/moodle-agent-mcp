@@ -19,9 +19,16 @@ if (args.length > 0) {
   globalThis.console = new Console(process.stderr, process.stderr);
   // Commands do without the protocol, long to load.
   const { serveStdio } = await import("@modelcontextprotocol/server/stdio");
+  const { Outbox } = await import("./outbox.ts");
   const { createServer } = await import("./server.ts");
   const messages = messagesFor(process.env.MOODLE_AGENT_LANG, commandLine);
-  serveStdio(() => createServer(messages, process.env), {
+  const outbox = new Outbox();
+  const server = () =>
+    createServer(messages, process.env, (request, run) =>
+      outbox.afterAnswer(request, run),
+    );
+  serveStdio(server, {
+    transport: outbox,
     onerror: (error) => console.error(`moodle-agent-mcp: ${error.message}`),
   });
   console.error(messages.ready);

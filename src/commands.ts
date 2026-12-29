@@ -1,15 +1,23 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { removeProfiles } from "./browser.ts";
 import { CalendarLink } from "./calendar-link.ts";
 import { Connections, healthy } from "./connections.ts";
+import { destinationsFor } from "./destinations.ts";
+import { remind as remindAll } from "./engine.ts";
 import { parseCalendar } from "./ical.ts";
 import { type Messages, messagesFor } from "./messages.ts";
 import { checkKey } from "./moodle-key.ts";
+import { Presentation } from "./presentation.ts";
 import { removeDatabase } from "./private-file.ts";
 import { isPassing, Problem } from "./problem.ts";
+import {
+  changeReminderSettings,
+  readReminderSettings,
+} from "./reminder-settings.ts";
 import {
   type Paths,
   readLink,
@@ -19,11 +27,12 @@ import {
 } from "./settings.ts";
 import { signIn } from "./sign-in.ts";
 import { MoodleSite } from "./site.ts";
-import { connectionStatus, explain } from "./status.ts";
+import { connectionStatus, explain, withCalendar } from "./status.ts";
 import { Store } from "./store.ts";
 import type { KeyPlaceName, Secrets, Vault } from "./vault.ts";
 
 const MAX_SECRET = 10_000;
+const PASS_EVERY_MIN = 5;
 
 interface Context {
   messages: Messages;
@@ -40,6 +49,9 @@ const COMMANDS: Record<string, (context: Context) => Promise<void>> = {
   signin,
   key,
   status,
+  settings,
+  remind,
+  watch,
   signout,
 };
 
@@ -176,6 +188,56 @@ async function status({ messages, given, say }: Context): Promise<void> {
   if (given.length > 0) throw new Problem("badUsage");
   const settings = readSettings(process.env);
   say(await connectionStatus(new Connections(settings), settings, messages));
+}
+
+/** Shows how the user is reminded, after changing it if they ask for it. */
+async function settings({ messages, paths, given, say }: Context) {
+  const { settingsFile } = paths;
+  const [name, ...values] = given;
+  const reminders =
+    name === undefined
+      ? readReminderSettings(settingsFile)
+      : changeReminderSettings(settingsFile, settingFrom(name, values));
+  const zone = readTimeZone(process.env);
+  say(new Presentation(messages, zone, Date.now()).reminders(reminders));
+  say(messages.settingsFile(settingsFile));
+}
+
+/** What was typed, in the shape of the file, where it will be checked. */
+function settingFrom(name: string, values: string[]): object {
+  const isOff = values.length === 1 && values[0] === "off";
+  if (values.length === 0) throw new Problem("badUsage");
+  switch (name) {
+    case "before":
+      // In French, days are "jours".
+      return { before: isOff ? [] : values.map((v) => v.replace(/j$/, "d")) };
+    case "changes":
+      return { changes: isOff ? false : values.join(" ") === "on" || values };
+    case "quiet": {
+      const [from, to] = values.map((time) => time.padStart(5, "0"));
+      if (!isOff && values.length !== 2) throw new Problem("badQuietHours");
+      return { quiet: isOff ? null : { from, to } };
+    }
+    case "destinations":
+      return { destinations: isOff ? [] : values };
+    default:
+      throw new Problem("badUsage");
+  }
+}
+
+async function remind(context: Context): Promise<void> {
+  const { messages, given, say } = context;
+  if (given.length > 0) throw new Problem("badUsage");
+  const { reports, hasDestinations } = await pass(context);
+  if (!hasDestinations) return say(messages.noSender);
+  for (const { name, sent } of reports) {
+    if (sent > 0) say(messages.messagesSent(name, sent));
+  }
+  const failed = reports.filter(({ problem }) => problem);
+  if (reports.every(({ sent }) => sent === 0) && failed.length === 0) {
+    say(messages.nothingToSend);
+  }
+  if (failed.length > 0) throw new Problem("sendFailed");
 }
 
 async function signout(context: Context): Promise<void> {

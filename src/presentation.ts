@@ -1,8 +1,12 @@
 import type { KnownEvent } from "./changes.ts";
 import { clean } from "./cleaning.ts";
+import { type DestinationState, nextTry } from "./deliveries.ts";
+import type { Message, MessageItem } from "./destinations.ts";
 import type { CalendarEvent } from "./ical.ts";
 import type { Messages } from "./messages.ts";
 import type { ProblemCode } from "./problem.ts";
+import type { ReminderSettings } from "./reminder-settings.ts";
+import type { Notice } from "./reminders.ts";
 import type { CalendarState, DetectedChange } from "./store.ts";
 import {
   addDays,
@@ -13,7 +17,10 @@ import {
 } from "./timezone.ts";
 import type { Health, MoodleKey, Session } from "./vault.ts";
 
-const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+const UNITS = { d: "day", h: "hour", m: "minute" } as const;
 const MAX_ITEMS = 50;
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 500;
@@ -42,14 +49,21 @@ export class Presentation {
       .sort((a, b) => start(a) - start(b));
   }
 
-  deadlines(state: CalendarState, events: KnownEvent[], days: number): string {
+  deadlines(
+    state: CalendarState,
+    events: KnownEvent[],
+    days: number,
+    done: ReadonlySet<string> = new Set(),
+  ): string {
     const upcoming = this.upcoming(events, days);
     const { noDeadlines, noReadableDeadlines } = this.#messages;
     const message = state.unreadable ? noReadableDeadlines : noDeadlines;
     return this.#answer(state, {
       message: upcoming.length === 0 ? message : undefined,
       deadlines: upcoming.slice(0, MAX_ITEMS).map((event) => ({
+        id: event.id,
         ...this.#describe(event),
+        done: done.has(event.uid) || undefined,
         description: clean(event.description, MAX_DESCRIPTION) || undefined,
         state: this.#doubt(state, event),
       })),
@@ -78,6 +92,97 @@ export class Presentation {
       })),
       notShown: Math.max(0, changes.length - MAX_ITEMS) || undefined,
     });
+  }
+
+  /** What an agent shows when it is opened. */
+  pending(state: CalendarState, notices: Notice[], notShown: number): string {
+    const text = this.#messages;
+    return this.#answer(state, {
+      message: notices.length === 0 ? text.noReminders : undefined,
+      reminders: notices.map(({ kind, event, before }) => ({
+        id: event.id,
+        change: kind === "due" ? undefined : text.kinds[kind],
+        remaining: this.#remaining(event.start),
+        ...this.#describe(event),
+        before: before ? this.#period(before) : undefined,
+        state: this.#noticeDoubt(state, kind, event),
+      })),
+      notShown: notShown ? text.notShown(notShown) : undefined,
+    });
+  }
+
+  /** The title lets the user see that it is the right one. */
+  marked(state: CalendarState, event: KnownEvent, isDone: boolean): string {
+    const { markedDone, markedNotDone } = this.#messages;
+    return this.#answer(state, {
+      message: isDone ? markedDone : markedNotDone,
+      deadline: { id: event.id, ...this.#describe(event) },
+    });
+  }
+
+  /** What is sent to the user. */
+  message(state: CalendarState, notices: Notice[]): Message {
+    const text = this.#messages;
+    const failure = this.#failure(state);
+    return {
+      title: text.remindersCount(notices.length),
+      items: notices.map(({ kind, event, before }): MessageItem => {
+        const remaining = this.#remaining(event.start);
+        return {
+          title: clean(event.title, MAX_TITLE),
+          course: clean(event.course, MAX_TITLE),
+          about: capitalize(
+            kind === "due" ? remaining : `${text.kinds[kind]}, ${remaining}`,
+          ),
+          when: this.#period(event),
+          before: before ? text.dateBefore(this.#period(before)) : "",
+          doubt: this.#noticeDoubt(state, kind, event) ?? "",
+        };
+      }),
+      notes: failure ? [failure] : [],
+    };
+  }
+
+  /** How the user has chosen to be reminded. */
+  reminders({ before, changes, quiet, destinations }: ReminderSettings): string {
+    const text = this.#messages;
+    const delays = before.map((delay) =>
+      new Intl.NumberFormat(text.locale, {
+        style: "unit",
+        unit: UNITS[delay.slice(-1) as keyof typeof UNITS],
+        unitDisplay: "long",
+      }).format(Number.parseInt(delay, 10)),
+    );
+    return [
+      delays.length > 0 ? text.remindBefore(delays.join(", ")) : text.noDelays,
+      changes ? text.changesTold : text.changesNotTold,
+      quiet ? text.quietHours(quiet.from, quiet.to) : text.noQuietHours,
+      destinations.length > 0
+        ? text.remindIn(destinations.join(", "))
+        : text.noDestination,
+    ].join(" ");
+  }
+
+  destination(name: string, state: DestinationState | null): string {
+    const text = this.#messages;
+    if (!state?.checkedAt) return text.neverChecked(name);
+    const { checkedAt, sentAt, failures, problem } = state;
+    const next = nextTry(state);
+    const explain = text.problems[problem?.code as ProblemCode];
+    return [
+      sentAt === null
+        ? text.nothingSent(name)
+        : text.lastSent(name, this.#readable(sentAt)),
+      ...(problem && explain
+        ? [
+            text.sendingFails(failures, explain(problem.detail)),
+            next === null
+              ? text.noMoreTries
+              : text.nextTry(this.#readable(next)),
+          ]
+        : []),
+      text.lastPass(this.#readable(checkedAt)),
+    ].join(" ");
   }
 
   status(state: CalendarState, events: KnownEvent[], path: string): string {
@@ -164,10 +269,46 @@ export class Presentation {
     return isUnconfirmed(state, event) ? this.#messages.unconfirmed : undefined;
   }
 
+  #noticeDoubt(
+    state: CalendarState,
+    kind: Notice["kind"],
+    event: KnownEvent,
+  ): string | undefined {
+    return kind === "missing"
+      ? this.#messages.missingAlert
+      : this.#doubt(state, event);
+  }
+
+  /** Like "in 3 hours". The exact date is always next to it. */
+  #remaining(start: EventTime): string {
+    const left = instantOf(start, this.#zone) - this.#now;
+    const say = (
+      count: number,
+      unit: Intl.RelativeTimeFormatUnit,
+      numeric: "auto" | "always" = "always",
+    ) =>
+      new Intl.RelativeTimeFormat(this.#messages.locale, { numeric }).format(
+        count,
+        unit,
+      );
+    // A whole day has no time: it starts tomorrow, not in 5 hours.
+    if (isAllDay(start)) return say(Math.ceil(left / DAY_MS), "day", "auto");
+    // Rounded: a reminder can leave some minutes after its time.
+    if (left >= 47 * HOUR_MS) return say(Math.round(left / DAY_MS), "day");
+    if (left >= 90 * MINUTE_MS) return say(Math.round(left / HOUR_MS), "hour");
+    return say(Math.max(1, Math.round(left / MINUTE_MS)), "minute");
+  }
+
+  /** Its date, up to the end if it lasts. */
+  #period({ start, end }: CalendarEvent): string {
+    const last = lastOf(end);
+    const from = this.#readable(start);
+    return last && last !== start ? `${from} → ${this.#readable(last)}` : from;
+  }
+
   #describe(event: CalendarEvent): object {
-    const { start, end } = event;
-    // iCal ends whole days on the day after: show the last one instead.
-    const last = end && isAllDay(end) ? addDays(end, -1) : end;
+    const { start } = event;
+    const last = lastOf(event.end);
     return {
       title: clean(event.title, MAX_TITLE),
       course: clean(event.course, MAX_TITLE) || undefined,
@@ -198,6 +339,15 @@ export class Presentation {
       ...(!allDay && { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
     }).format(new Date(time));
   }
+}
+
+/** iCal ends whole days on the day after: gives the last one instead. */
+function lastOf(end: EventTime | null): EventTime | null {
+  return end && isAllDay(end) ? addDays(end, -1) : end;
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toLocaleUpperCase() + text.slice(1);
 }
 
 /**

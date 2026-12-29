@@ -11,8 +11,8 @@ export interface Schema {
   version: number;
   /** Creates the tables. The version is set apart. */
   tables: string;
-  /** Brings the content of the previous version up to this one. */
-  upgrade?: (db: DatabaseSync) => void;
+  /** Brings the content of an older version up to this one. */
+  upgrade?: (db: DatabaseSync, from: number) => void;
   /** How long to wait for another process that is writing. */
   waitMs: number;
 }
@@ -35,7 +35,7 @@ export function openDatabase(path: string, schema: Schema): DatabaseSync {
         if (version > schema.version) throw new Problem("storeTooNew", path);
         if (version === schema.version) return;
         if (version === 0) db.exec(schema.tables);
-        else schema.upgrade?.(db);
+        else schema.upgrade?.(db, version);
         db.exec(`PRAGMA user_version = ${schema.version}`);
       });
     }

@@ -1,11 +1,19 @@
 import { readFileSync } from "node:fs";
-import { McpServer } from "@modelcontextprotocol/server";
+import {
+  CLIENT_INFO_META_KEY,
+  McpServer,
+  type RequestId,
+  type ServerContext,
+} from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { Connections } from "./connections.ts";
 import { CourseAnswers } from "./course-answers.ts";
 import { Courses } from "./courses.ts";
+import { MAX_NOTICES, pending } from "./engine.ts";
 import type { Messages } from "./messages.ts";
 import { Pace } from "./pace.ts";
+import { Problem } from "./problem.ts";
+import { AGENTS, readReminderSettings } from "./reminder-settings.ts";
 import { readSettings } from "./settings.ts";
 import {
   type Calendar,
@@ -13,6 +21,7 @@ import {
   explain,
   withCalendar,
 } from "./status.ts";
+import { Store } from "./store.ts";
 
 const { name, version } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -21,12 +30,21 @@ const { name, version } = JSON.parse(
 const DAY_MS = 86_400_000;
 const MAX_ID = 1_000_000_000_000;
 const annotations = { readOnlyHint: true, openWorldHint: true };
+/** These tools note something on this computer. Still nothing on Moodle. */
+const notes = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  openWorldHint: true,
+};
 
 export function createServer(
   messages: Messages,
   env: NodeJS.ProcessEnv,
+  /** Runs something once the answer to a request has been given. */
+  afterAnswer: (request: RequestId, run: () => void) => void,
 ): McpServer {
-  const server = new McpServer({ name, version });
+  const { instructions } = messages;
+  const server = new McpServer({ name, version }, { instructions });
 
   let connections: Connections | undefined;
   let courses: Courses | undefined;
@@ -109,7 +127,12 @@ export function createServer(
     },
     ({ days }) =>
       answerDates(({ store, state, id, present }) =>
-        present.deadlines(state, store.events(id), days),
+        present.deadlines(
+          state,
+          store.events(id),
+          days,
+          store.deliveries.done(id),
+        ),
       ),
   );
 
@@ -199,5 +222,71 @@ export function createServer(
       ),
   );
 
+  server.registerTool(
+    "pending_reminders",
+    {
+      title: messages.pendingTitle,
+      description: messages.pendingDescription,
+      annotations: notes,
+    },
+    (context) =>
+      answer(async () => {
+        const { connections, settings } = open();
+        const reminders = readReminderSettings(settings.settingsFile);
+        if (!reminders.destinations.includes(AGENTS)) {
+          return [messages.agentsOff];
+        }
+        const agent = agentName(server, context);
+        const { dataFile } = settings;
+        return withCalendar(connections, settings, messages, (calendar) => {
+          const { id, state, present } = calendar;
+          const all = pending(calendar, reminders, agent);
+          const notices = all.slice(0, MAX_NOTICES);
+          // Lost on the way, they will be given again.
+          afterAnswer(context.mcpReq.id, () => {
+            Store.use(dataFile, ({ deliveries }) =>
+              deliveries.sent(
+                agent,
+                id,
+                { notices, claimedAt: null },
+                Date.now(),
+              ),
+            ).catch((error) => console.error(explain(messages, error)));
+          });
+          return [present.pending(state, notices, all.length - notices.length)];
+        });
+      }),
+  );
+
+  server.registerTool(
+    "mark_as_done",
+    {
+      title: messages.doneTitle,
+      description: messages.doneDescription,
+      inputSchema: z.object({
+        deadline: z.string().max(100).describe(messages.deadlineId),
+        done: z.boolean().default(true).describe(messages.doneFlag),
+      }),
+      annotations: notes,
+    },
+    ({ deadline, done }) =>
+      answerDates(({ store, state, id, present }) => {
+        const event = store.events(id).find((known) => known.id === deadline);
+        if (!event) throw new Problem("unknownDeadline");
+        store.deliveries.setDone(id, event.uid, done);
+        return present.marked(state, event, done);
+      }),
+  );
+
   return server;
+}
+
+/** Each agent shows its own reminders: one does not use up those of others. */
+function agentName(server: McpServer, { mcpReq }: ServerContext): string {
+  const client =
+    mcpReq.envelope?.[CLIENT_INFO_META_KEY] ?? server.server.getClientVersion();
+  const name = `${client?.name ?? ""}`.toLowerCase();
+  // The same agent goes by several names: claude-code, claude-ai...
+  const family = ["claude", "codex"].find((known) => name.includes(known));
+  return `${AGENTS}:${family ?? name.replace(/[^a-z0-9]+/g, "-").slice(0, 50)}`;
 }
