@@ -40,6 +40,7 @@ export type ProblemCode =
   | "badKey"
   | "browserMissing"
   | "browserFailed"
+  | "profileLeft"
   | "noScreen"
   | "signInClosed"
   | "signInTimeout"

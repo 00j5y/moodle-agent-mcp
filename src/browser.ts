@@ -1,6 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -250,12 +256,35 @@ function newProfile(folder: string): string {
   }
 }
 
-/** Erases what a sign-in stopped by force left behind. */
-export async function removeProfiles(folder: string): Promise<void> {
-  if (!existsSync(folder)) return;
+/**
+ * Erases what sign-ins stopped by force left behind. Returns the profiles that
+ * stay: one of their programs seems to be running, or the system refused.
+ */
+export async function removeProfiles(folder: string): Promise<string[]> {
+  if (!existsSync(folder)) return [];
+  const left: string[] = [];
   for (const name of readdirSync(folder)) {
     const [, pid] = PROFILE.exec(name) ?? [];
-    if (pid && !isAlive(Number(pid))) await removeProfile(join(folder, name));
+    if (!pid) continue;
+    const profile = join(folder, name);
+    // The browser goes away a moment after the program that opened it.
+    const programs = [Number(pid), browserOf(profile)];
+    if (!programs.some((program) => program && isAlive(program))) {
+      await removeProfile(profile).catch(() => {});
+    }
+    if (existsSync(profile)) left.push(profile);
+  }
+  return left;
+}
+
+/** Windows has no such link: it refuses to erase what a program has opened. */
+function browserOf(profile: string): number | null {
+  try {
+    const [pid] =
+      /\d+$/.exec(readlinkSync(join(profile, "SingletonLock"))) ?? [];
+    return pid ? Number(pid) : null;
+  } catch {
+    return null;
   }
 }
 

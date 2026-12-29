@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
+
+/** No system gives such a number to a program. */
+const DEAD = 99_999_999;
 
 let moodle: FakeMoodle;
 let home: Home;
@@ -92,6 +104,49 @@ test("signing out erases the link before the dates", async () => {
   db.close();
   await signedOut;
   assert.equal(dates(), 0);
+});
+
+test("signing out names the browser profile it could not erase", async () => {
+  await home.run(["calendar", "--key-file"], moodle.calendarUrl);
+  const folder = dirname(home.file("vault.db"));
+  const leave = (pid: number) => {
+    const profile = join(folder, `browser-${pid}-left`);
+    mkdirSync(join(profile, "Default"), { recursive: true });
+    writeFileSync(join(profile, "Default", "Visited"), "");
+    return profile;
+  };
+  const refused = async (profile: string) => {
+    const said = await home.fail(["signout"]);
+    assert.match(said, /^Erased .*Not everything .*signout.* by hand: /s);
+    assert.ok(said.includes(profile), said);
+    assert.ok(existsSync(join(profile, "Default", "Visited")));
+  };
+  // Its number may belong to another program by now: no way to know.
+  const used = leave(process.pid);
+  const alone = leave(DEAD);
+  await refused(used);
+  assert.equal(existsSync(alone), false, "the others are erased");
+  rmSync(used, { recursive: true });
+
+  if (process.platform !== "win32") {
+    // The program that opened this browser has died, not the browser yet.
+    const lock = join(leave(DEAD), "SingletonLock");
+    symlinkSync(`some-host-${process.pid}`, lock);
+    await refused(alone);
+    rmSync(lock);
+    symlinkSync(`some-host-${DEAD}`, lock);
+    await home.run(["signout"]);
+    assert.equal(existsSync(alone), false);
+
+    // Something in it cannot be erased. An administrator could.
+    if (process.getuid?.() !== 0) {
+      chmodSync(join(leave(DEAD), "Default"), 0o500);
+      await refused(alone);
+      chmodSync(join(alone, "Default"), 0o700);
+    }
+  }
+  assert.match(await home.run(["signout"]), /^Erased /);
+  assert.equal(existsSync(alone), false);
 });
 
 test("signing out works even when nothing can be read any more", async () => {
