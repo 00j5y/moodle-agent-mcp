@@ -129,6 +129,10 @@ test("a Moodle key is checked, saved and followed", async () => {
   assert.match(status, /^Moodle calendar: not set/);
   assert.match(status, /Moodle key \(http.*\): active\. Last check: /);
   assert.match(status, /Moodle session: not set\. To sign in: .* signin/);
+  const french = await home.ask("connection_status", {
+    MOODLE_AGENT_LANG: "fr",
+  });
+  assert.match(french, /Clé Moodle \(http.*\) : active\. Dernier contrôle : /);
 
   // The site is known from now on.
   moodle.addFault({

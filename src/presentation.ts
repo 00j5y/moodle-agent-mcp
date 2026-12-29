@@ -113,13 +113,14 @@ export class Presentation {
 
   /** Its state, the date of the last check and what to do. */
   #connection(name: string, site: string, health: Health): string {
-    const { active, expired, failing, lastCheck, lastSuccess } = this.#messages;
+    const { connection, active, expired, failing } = this.#messages;
+    const { lastCheck, lastSuccess } = this.#messages;
     const { attemptedAt, okAt, problem } = health;
     const isOver =
       problem?.code === "sessionExpired" || problem?.code === "keyRefused";
     const explain = this.#messages.problems[problem?.code as ProblemCode];
     return [
-      `${name} (${site}): ${problem ? (isOver ? expired : failing) : active}`,
+      connection(name, site, problem ? (isOver ? expired : failing) : active),
       ...(problem && explain ? [explain(problem.detail)] : []),
       lastCheck(this.#readable(attemptedAt)),
       ...(problem && okAt !== null ? [lastSuccess(this.#readable(okAt))] : []),

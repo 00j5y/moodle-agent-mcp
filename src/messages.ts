@@ -65,6 +65,8 @@ const english = (run: Command) => ({
     `Moodle session and key: state unknown. ${problem}`,
   moodleSession: "Moodle session",
   moodleKey: "Moodle key",
+  connection: (name: string, site: string, state: string) =>
+    `${name} (${site}): ${state}`,
   active: "active.",
   expired: "expired or refused.",
   failing: "failing.",
@@ -271,6 +273,7 @@ const french = (run: Command): Messages => ({
   vaultFailing: (problem) => `Session et clé Moodle : état inconnu. ${problem}`,
   moodleSession: "Session Moodle",
   moodleKey: "Clé Moodle",
+  connection: (name, site, state) => `${name} (${site}) : ${state}`,
   active: "active.",
   expired: "expirée ou refusée.",
   failing: "en panne.",
