@@ -159,7 +159,7 @@ test("without the right key: says it, erases nothing, makes no other", async () 
 
 test("a file beyond use is kept, until the user erases everything", async () => {
   for (const [content, code] of [
-    ["damaged ".repeat(1000), "storeUnreadable"],
+    ["damaged ".repeat(1000), "vaultDamaged"],
     [null, "storeTooNew"],
   ] as const) {
     await filled();

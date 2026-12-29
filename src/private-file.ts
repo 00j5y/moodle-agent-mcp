@@ -138,7 +138,7 @@ export function fileProblem(error: unknown, path: string): unknown {
 export function isBeyondUse(error: unknown): boolean {
   return (
     error instanceof Problem &&
-    (error.code === "storeUnreadable" || error.code === "storeTooNew")
+    ["storeUnreadable", "vaultDamaged", "storeTooNew"].includes(error.code)
   );
 }
 

@@ -221,7 +221,11 @@ export class Vault {
       db = openDatabase(this.path, SCHEMA);
       return await use(db);
     } catch (error) {
-      throw fileProblem(error, this.path);
+      const problem = fileProblem(error, this.path);
+      const isDamaged =
+        problem instanceof Problem && problem.code === "storeUnreadable";
+      // Moving this file away would leave its key: `signout` erases both.
+      throw isDamaged ? new Problem("vaultDamaged", this.path) : problem;
     } finally {
       db?.close();
     }

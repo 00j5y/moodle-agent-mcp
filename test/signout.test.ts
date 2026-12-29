@@ -152,7 +152,8 @@ test("signing out works even when nothing can be read any more", async () => {
   for (const name of ["vault.db", "calendar.db"]) {
     writeFileSync(home.file(name), "damaged ".repeat(1000));
   }
-  assert.match(await home.fail(["calendar"], moodle.calendarUrl), /damaged/);
+  const damaged = await home.fail(["calendar"], moodle.calendarUrl);
+  assert.match(damaged, /saved secrets was damaged.*erase it.* signout\b/);
   assert.match(await home.run(["signout"]), /^Erased from this computer/);
   assert.deepEqual(home.files(), []);
   await home.run(["calendar", "--key-file"], moodle.calendarUrl);
