@@ -3,6 +3,7 @@ import type { CalendarEvent } from "./ical.ts";
 import type { Messages } from "./messages.ts";
 import type { CalendarState, DetectedChange } from "./store.ts";
 import {
+  addDays,
   type EventTime,
   instantOf,
   isAllDay,
@@ -135,10 +136,7 @@ export class Presentation {
   #describe(event: CalendarEvent): object {
     const { start, end } = event;
     // iCal ends whole days on the day after: show the last one instead.
-    const last =
-      end && isAllDay(end)
-        ? new Date(Date.parse(end) - DAY_MS).toISOString().slice(0, 10)
-        : end;
+    const last = end && isAllDay(end) ? addDays(end, -1) : end;
     return {
       title: clean(event.title, MAX_TITLE),
       course: clean(event.course, MAX_TITLE) || undefined,
@@ -149,8 +147,9 @@ export class Presentation {
   }
 
   #endOf({ start, end }: CalendarEvent): number {
-    if (end) return instantOf(end, this.#zone);
-    return instantOf(start, this.#zone) + (isAllDay(start) ? DAY_MS : 0);
+    // A whole day lasts 23 or 25 hours when the clocks change.
+    const until = end ?? (isAllDay(start) ? addDays(start, 1) : start);
+    return instantOf(until, this.#zone);
   }
 
   #precise(time: EventTime): string {
