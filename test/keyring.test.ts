@@ -121,7 +121,8 @@ test("signing out erases the link before the dates", linuxOnly, async () => {
   await home.ask("upcoming_deadlines", env);
   const files = [home.file("vault.db"), home.file("calendar.db")];
   const count = (file: string | undefined, table: string) => {
-    const db = new DatabaseSync(file ?? "");
+    // The command can be writing at this very moment.
+    const db = new DatabaseSync(file ?? "", { timeout: 5_000 });
     try {
       return db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count;
     } finally {
@@ -135,9 +136,11 @@ test("signing out erases the link before the dates", linuxOnly, async () => {
   });
   let seen = 0;
   while (!isOver) {
-    // With the link still there, a reading could write the dates again.
+    // With the link still there, a reading could write the dates again. The
+    // link is looked at last: it can go between the two.
+    const dates = count(files[1], "event");
     if (count(files[0], "vault") === 0) break;
-    assert.equal(count(files[1], "event"), 3);
+    assert.equal(dates, 3);
     seen += 1;
     await sleep(50);
   }
