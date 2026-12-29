@@ -7,6 +7,7 @@ import { type Result, systemKeychain } from "../src/keychain.ts";
 import { Vault } from "../src/vault.ts";
 import { Home } from "./agent.ts";
 import { leaked } from "./leaks.ts";
+import { onRealSystem } from "./system.ts";
 
 const KEY = randomBytes(32).toString("hex");
 const SYSTEMS = ["darwin", "win32", "linux"] as const;
@@ -87,44 +88,44 @@ test("understands the one exit code of the Linux tool", async () => {
   await assert.rejects(linux(noBus).write(KEY), { code: "keychainMissing" });
 });
 
-test("the keychain of this computer keeps a key, then forgets it", {
-  skip:
-    !process.env.MOODLE_AGENT_TEST_SYSTEM &&
-    "uses the real keychain: set MOODLE_AGENT_TEST_SYSTEM=1",
-}, async () => {
-  // An entry of its own: no other can have this name.
-  const keychain = systemKeychain(`test-${randomBytes(8).toString("hex")}`);
-  try {
+test(
+  "the keychain of this computer keeps a key, then forgets it",
+  onRealSystem,
+  async () => {
+    // An entry of its own: no other can have this name.
+    const keychain = systemKeychain(`test-${randomBytes(8).toString("hex")}`);
+    try {
+      assert.equal(await keychain.read(), null);
+      await keychain.write(KEY);
+      assert.equal(await keychain.read(), KEY);
+      await keychain.write(KEY.toUpperCase());
+      assert.equal(await keychain.read(), KEY.toUpperCase(), "replaced");
+    } finally {
+      await keychain.erase();
+    }
     assert.equal(await keychain.read(), null);
-    await keychain.write(KEY);
-    assert.equal(await keychain.read(), KEY);
-    await keychain.write(KEY.toUpperCase());
-    assert.equal(await keychain.read(), KEY.toUpperCase(), "replaced");
-  } finally {
-    await keychain.erase();
-  }
-  assert.equal(await keychain.read(), null);
-  await keychain.erase(); // Nothing to erase is not a failure.
+    await keychain.erase(); // Nothing to erase is not a failure.
 
-  // The entry of a vault depends on its folder: this one is new.
-  const home = new Home();
-  const keyFile = join(home.folder, "vault.key");
-  const path = join(home.folder, "data", "vault.db");
-  const vault = new Vault(path, keyFile);
-  try {
-    await vault.prepare();
-    await vault.update((secrets) => {
-      secrets.calendar = "https://moodle.example.org/secret";
-    });
-    assert.equal(await vault.keyPlace(), "keychain");
-    assert.equal(existsSync(keyFile), false, "no silent fallback");
-    const before = readFileSync(path);
-    assert.deepEqual(await new Vault(path, keyFile).read(), {
-      calendar: "https://moodle.example.org/secret",
-    });
-    assert.deepEqual(readFileSync(path), before);
-  } finally {
-    assert.equal(await vault.erase(), null);
-    home.remove();
-  }
-});
+    // The entry of a vault depends on its folder: this one is new.
+    const home = new Home();
+    const keyFile = join(home.folder, "vault.key");
+    const path = join(home.folder, "data", "vault.db");
+    const vault = new Vault(path, keyFile);
+    try {
+      await vault.prepare();
+      await vault.update((secrets) => {
+        secrets.calendar = "https://moodle.example.org/secret";
+      });
+      assert.equal(await vault.keyPlace(), "keychain");
+      assert.equal(existsSync(keyFile), false, "no silent fallback");
+      const before = readFileSync(path);
+      assert.deepEqual(await new Vault(path, keyFile).read(), {
+        calendar: "https://moodle.example.org/secret",
+      });
+      assert.deepEqual(readFileSync(path), before);
+    } finally {
+      assert.equal(await vault.erase(), null);
+      home.remove();
+    }
+  },
+);
