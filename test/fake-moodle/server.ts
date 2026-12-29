@@ -98,7 +98,8 @@ export async function startFakeMoodle(
   const forms = new Set<string>();
   const closing = new AbortController();
 
-  const server = createServer((req, res) => {
+  // Without this option, Node refuses a missing Host by itself, unlogged.
+  const server = createServer({ requireHostHeader: false }, (req, res) => {
     handle(req, res).catch((error) => {
       if (!closing.signal.aborted) console.error("fake Moodle:", error);
       res.destroy();
@@ -156,6 +157,7 @@ export async function startFakeMoodle(
     const url = target.startsWith("/") ? URL.parse(origin + target) : null;
     // A difference means "..", "\\" or the like: the parser changed the path.
     if (url?.href !== origin + target || !isAllowed(method, url)) return null;
+    if (!headers.host) return null;
     if (METHOD_OVERRIDES.some((name) => name in headers)) return null;
     const hasBody =
       "transfer-encoding" in headers || Number(headers["content-length"]) > 0;
