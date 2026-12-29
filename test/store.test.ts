@@ -45,7 +45,7 @@ test("only the user can read the data", {
   after(() => process.umask(umask));
   // While a write is going on, SQLite keeps a second file next to the first.
   await Store.use(file, (store) => {
-    store.claimReading("any", 1);
+    store.claimReading("any", () => 1);
     store.saveReading("any", 1, { events: [], unreadable: 0 }, () => {
       const names = readdirSync(join(file, ".."));
       assert.ok(names.includes("calendar.db"));
@@ -55,6 +55,33 @@ test("only the user can read the data", {
       }
       return { changes: [], missing: [] };
     });
+  });
+});
+
+test("a reading is booked once, whatever process looked at its clock first", async () => {
+  await Store.use(file, (store) => {
+    const other = new DatabaseSync(file);
+    const now = Date.parse("2027-03-20T12:00:00Z");
+    // The time is only right if nobody can book a reading after it was taken.
+    const claimedAt = store.claimReading("any", () => {
+      assert.throws(() => other.exec("BEGIN IMMEDIATE"), /locked/);
+      return now;
+    });
+    other.close();
+    assert.equal(claimedAt, now);
+
+    const nothing = { events: [], unreadable: 0 };
+    const noChange = () => ({ changes: [], missing: [] });
+    store.saveReading("any", now, nothing, noChange);
+    for (const adjusted of [1, 1_000, 60_000]) {
+      const claim = store.claimReading("any", () => now - adjusted);
+      assert.equal(claim, null, `${adjusted} ms back`);
+    }
+    const setBack = now - 3_600_000;
+    assert.equal(
+      store.claimReading("any", () => setBack),
+      setBack,
+    );
   });
 });
 

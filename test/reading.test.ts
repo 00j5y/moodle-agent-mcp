@@ -275,7 +275,10 @@ test("a reading whose process died, or slept, does no harm", async () => {
   now += READ_EVERY_MS;
   const sleeper = now;
   await Store.use(file, async (store) => {
-    assert.ok(store.claimReading(id, sleeper));
+    assert.equal(
+      store.claimReading(id, () => sleeper),
+      sleeper,
+    );
     assert.equal((await read()).running, true, "answers with what is known");
     add(104, 5, "Quiz");
     assert.deepEqual(await readLater(60_000), ["added Quiz"]);
@@ -285,7 +288,7 @@ test("a reading whose process died, or slept, does no harm", async () => {
     store.saveFailure(id, sleeper, new Problem("timeout"));
     assert.equal(store.state(id)?.problem, null);
     // The same, while another process is in the middle of its turn.
-    assert.ok(store.claimReading(id, now + READ_EVERY_MS));
+    assert.ok(store.claimReading(id, () => now + READ_EVERY_MS));
     store.saveReading(id, sleeper, outdated, () => assert.fail("used"));
     store.saveFailure(id, sleeper, new Problem("timeout"));
     assert.equal(store.state(id)?.running, true);

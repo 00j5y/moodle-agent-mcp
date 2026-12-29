@@ -10,6 +10,8 @@ export const READ_EVERY_MS = 15 * 60_000;
 export const RETRY_AFTER_MS = 60_000;
 /** Longer than a download can last: past this, its process has died. */
 const ABANDONED_AFTER_MS = 30_000;
+/** Computers adjust their clock by a little all the time: not a set back. */
+const CLOCK_ADJUSTMENT_MS = 60_000;
 
 const VERSION = 1;
 // Reminders will read this file from another process. Instants are in
@@ -165,13 +167,15 @@ export class Store {
   }
 
   /**
-   * Books the next reading, for one process only. False when the last one is
-   * recent enough or still going on.
+   * Books the next reading, for one process only, and says when. Null when the
+   * last one is recent enough or still going on. The clock is read once the
+   * file is ours: another process may have read the calendar while we waited.
    */
-  claimReading(calendar: string, now: number): boolean {
+  claimReading(calendar: string, clock: () => number): number | null {
     return this.#atomically(() => {
+      const now = clock();
       const state = this.state(calendar);
-      if (state && !isReadingDue(state, now)) return false;
+      if (state && !isReadingDue(state, now)) return null;
       this.#db
         .prepare(
           `INSERT INTO calendar (id, attempted_at, running) VALUES (?, ?, 1)
@@ -179,11 +183,11 @@ export class Store {
             SET attempted_at = excluded.attempted_at, running = 1`,
         )
         .run(calendar, now);
-      return true;
+      return now;
     });
   }
 
-  /** `claimedAt` is the time given to `claimReading`. */
+  /** `claimedAt` is the time given by `claimReading`. */
   saveFailure(calendar: string, claimedAt: number, problem: Problem): void {
     this.#db
       .prepare(
@@ -250,8 +254,7 @@ export class Store {
 
 function isReadingDue(state: CalendarState, now: number): boolean {
   const age = now - state.attemptedAt;
-  // Negative: the computer's clock was set back.
-  if (age < 0) return true;
+  if (age < -CLOCK_ADJUSTMENT_MS) return true; // The clock was set back.
   if (state.running) return age >= ABANDONED_AFTER_MS;
   return age >= (state.problem ? RETRY_AFTER_MS : READ_EVERY_MS);
 }
