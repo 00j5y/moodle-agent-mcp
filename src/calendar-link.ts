@@ -43,7 +43,7 @@ export class CalendarLink {
   }
 
   /** Reads the calendar with a single GET. Throws only `Problem`s. */
-  async download(timeoutMs = TIMEOUT_MS): Promise<string> {
+  async download(timeoutMs = TIMEOUT_MS): Promise<Buffer> {
     try {
       const response = await fetch(this.#url, {
         redirect: "manual",
@@ -57,19 +57,19 @@ export class CalendarLink {
           ? new Problem("redirected")
           : new Problem("httpStatus", `${response.status}`);
       }
-      const text = await readText(response);
+      const body = await readBody(response);
       // Moodle answers 200 even when it refuses the key.
-      if (text.trim() === "Invalid authentication") {
+      if (body.toString().trim() === "Invalid authentication") {
         throw new Problem("linkRefused");
       }
-      return text;
+      return body;
     } catch (error) {
       throw error instanceof Problem ? error : networkProblem(error);
     }
   }
 }
 
-async function readText(response: Response): Promise<string> {
+async function readBody(response: Response): Promise<Buffer> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of response.body ?? []) {
@@ -77,13 +77,7 @@ async function readText(response: Response): Promise<string> {
     if (size > MAX_BYTES) throw new Problem("tooBig");
     chunks.push(chunk);
   }
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(
-      Buffer.concat(chunks),
-    );
-  } catch {
-    throw new Problem("notCalendar");
-  }
+  return Buffer.concat(chunks);
 }
 
 /** Keeps the error code only: messages from `fetch` can quote the link. */
