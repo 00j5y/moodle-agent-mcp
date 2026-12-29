@@ -55,6 +55,8 @@ test("signing out erases everything here, and asks Moodle nothing", async () => 
   await home.run(["calendar", "--key-file"], moodle.calendarUrl);
   await home.run(["key", moodle.url], moodle.key);
   await home.ask("upcoming_deadlines");
+  await home.ask("my_courses");
+  assert.notEqual(home.file("requests.db"), "");
   const kept = () =>
     home.files().map((path) => leaked(["carte du ciel"], readFileSync(path)));
   assert.ok(kept().flat().length > 0);
@@ -67,6 +69,7 @@ test("signing out erases everything here, and asks Moodle nothing", async () => 
     assert.deepEqual(leaked([...moodle.secrets], readFileSync(path)), [], path);
   }
   assert.equal(home.file("vault.key"), "");
+  assert.equal(home.file("requests.db"), "");
   assert.match(await home.ask("connection_status"), /^Not configured/);
   await home.run(["signout"]); // Again: nothing to erase is not a failure.
 });

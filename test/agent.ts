@@ -133,9 +133,10 @@ export class Agent {
       name,
       arguments: args,
     });
-    const [first] = content;
-    const text = first?.type === "text" ? first.text : "";
-    return { text, isError: isError ?? false };
+    const texts = content.map((block) =>
+      block.type === "text" ? block.text : "",
+    );
+    return { text: texts.join("\n"), isError: isError ?? false };
   }
 
   close(): Promise<void> {
