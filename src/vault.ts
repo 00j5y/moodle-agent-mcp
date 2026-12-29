@@ -18,6 +18,7 @@ import {
   whileLocked,
 } from "./private-file.ts";
 import { Problem } from "./problem.ts";
+import { isSessionCookie } from "./session.ts";
 
 const CIPHER = "aes-256-gcm";
 const KEY = /^[0-9a-f]{64}$/;
@@ -58,7 +59,10 @@ export type Cookie = z.infer<typeof cookie>;
 
 const session = z.object({
   site: z.string(),
-  cookies: z.array(cookie),
+  // Older versions kept more: gone as soon as the vault is read.
+  cookies: z
+    .array(cookie)
+    .transform((all) => all.filter(({ name }) => isSessionCookie(name))),
   signedInAt: z.number(),
   health,
 });

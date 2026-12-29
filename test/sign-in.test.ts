@@ -49,6 +49,16 @@ function assertNothingLeaked(moodle: FakeMoodle, home: Home, said: string) {
   }
 }
 
+/** The sign-on service has given others to the same address. */
+function assertOnlySessionSent(moodle: FakeMoodle) {
+  const sent = (byConnector: boolean) =>
+    moodle.requests
+      .filter(({ connector }) => connector === byConnector)
+      .flatMap(({ cookies }) => cookies);
+  assert.ok(sent(false).includes("JSESSIONID"), "the browser has it");
+  assert.deepEqual([...new Set(sent(true))], ["MoodleSession"]);
+}
+
 const profiles = (home: Home) =>
   home.files().filter((path) => /[\\/]browser-\d+-/.test(path));
 
@@ -101,6 +111,16 @@ async function startSignIn(moodle: FakeMoodle, home: Home) {
   };
 }
 
+/** Without the command, to choose how long to wait. */
+const directly = (moodle: FakeMoodle, home: Home, timeoutMs = 60_000) =>
+  signIn(
+    new MoodleSite(moodle.url),
+    join(home.folder, "data"),
+    new AbortController().signal,
+    () => {},
+    timeoutMs,
+  );
+
 async function assertCalendarWorks(moodle: FakeMoodle, home: Home) {
   await home.run(["calendar", "--key-file"], moodle.calendarUrl);
   assert.match(await home.ask("upcoming_deadlines"), /carte du ciel/);
@@ -129,6 +149,7 @@ test("signing in with a browser", {
             .filter((request) => request.connector === connector)
             .map(({ method, path }) => `${method} ${path}`);
         assert.deepEqual(sent(true), ["GET /moodle/my/"]);
+        assertOnlySessionSent(moodle);
         assert.deepEqual(
           sent(false).filter((request) => !request.startsWith("GET ")),
           ["POST /cas/login"],
@@ -240,17 +261,9 @@ test("signing in with a browser", {
 
     t.test("takes neither a wrong password nor a visitor for a sign-in", () =>
       trial(async (moodle, home) => {
-        const folder = join(home.folder, "data");
         const site = new MoodleSite(moodle.url);
         const { username } = moodle.credentials;
-        const wait = (timeoutMs = 4_000) =>
-          signIn(
-            site,
-            folder,
-            new AbortController().signal,
-            () => {},
-            timeoutMs,
-          );
+        const wait = (timeoutMs = 4_000) => directly(moodle, home, timeoutMs);
         const checks = () =>
           moodle.requests.filter(({ connector }) => connector).length;
         moodle.credentials.username = "somebody else";
@@ -284,6 +297,48 @@ test("signing in with a browser", {
         const cookies = await wait(60_000);
         const { problem } = await checkSession(site, cookies);
         assert.equal(problem, null, "the last cookie is the one kept");
+      }),
+    ),
+
+    t.test("keeps the one session that Moodle accepts", () =>
+      trial(async (moodle, home) => {
+        // The browser gives this one first: its path is longer.
+        moodle.signOnCookies.push({
+          name: "MoodleSessionOther",
+          path: "/moodle/my/",
+        });
+        const cookies = await directly(moodle, home);
+        assert.deepEqual(
+          cookies.map(({ name }) => name),
+          ["MoodleSession"],
+        );
+        const checks = moodle.requests.filter(({ connector }) => connector);
+        assert.deepEqual(
+          checks.map((check) => check.cookies),
+          [["MoodleSessionOther"], ["MoodleSession"]],
+          "one at a time",
+        );
+        const site = new MoodleSite(moodle.url);
+        assert.equal((await checkSession(site, cookies)).problem, null);
+      }),
+    ),
+
+    t.test("says when the site wants another cookie", () =>
+      trial(async (moodle, home) => {
+        // As a site behind several servers does, without the cookie of one.
+        moodle.addFault({
+          path: "/moodle/my/",
+          connectorOnly: true,
+          status: 303,
+          headers: { location: `${moodle.url}/login/index.php` },
+        });
+        const started = Date.now();
+        await assert.rejects(directly(moodle, home), {
+          code: "cookieNotEnough",
+        });
+        assert.ok(Date.now() - started < 20_000, "not after ten minutes");
+        assertOnlySessionSent(moodle);
+        assert.deepEqual(home.files(), []);
       }),
     ),
   ]);

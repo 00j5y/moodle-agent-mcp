@@ -125,6 +125,7 @@ Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordi
 À savoir avant de t'y fier :
 
 - Un programme lancé sous ton compte peut demander la clé au trousseau, comme le fait ce connecteur.
+- De tous les cookies de la fenêtre de connexion, seul le cookie de session de Moodle est gardé, et il ne repart que vers Moodle. Un site qui en exige un autre, par exemple derrière plusieurs serveurs, n'est pas utilisable ainsi : `signin` le dit.
 - Une session dure le temps décidé par ton établissement. Rien ici ne la prolonge.
 - `signout` n'envoie rien à Moodle : la session peut y rester valable jusqu'à son expiration.
 - La clé Moodle part vers ton site dans l'adresse d'une requête, en `https`. Le site peut écrire cette adresse dans son propre journal.

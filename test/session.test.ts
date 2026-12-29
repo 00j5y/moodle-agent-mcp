@@ -3,9 +3,10 @@ import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
+import type { BrowserCookie } from "../src/browser.ts";
 import { callMoodle, checkKey } from "../src/moodle-key.ts";
 import type { ProblemCode } from "../src/problem.ts";
-import { checkSession, isKept, isPastSignIn } from "../src/session.ts";
+import { checkSession, isPastSignIn, isSessionCookie } from "../src/session.ts";
 import { ownCookies } from "../src/sign-in.ts";
 import { MoodleSite } from "../src/site.ts";
 import type { Cookie } from "../src/vault.ts";
@@ -83,32 +84,66 @@ test("a session renewed by Moodle is kept, even when a failure follows", async (
   assert.deepEqual(cookies, [{ name: "MoodleSession", value: "renewed" }]);
 });
 
-test("only takes the cookies that Moodle gives to its whole site", async () => {
-  const cookies = [...(await signedIn()), { name: "gone", value: "1" }];
+test("only takes a new session, when Moodle gives it to its whole site", async () => {
+  const cookies = await signedIn();
+  const [{ value: old = "" } = {}] = cookies;
+  const after = async (...lines: string[]) => {
+    moodle.addFault({
+      path: DASHBOARD,
+      status: 200,
+      headers: { "set-cookie": lines },
+    });
+    const checked = await checkSession(site, cookies);
+    assert.equal(checked.problem, null);
+    moodle.clearFaults();
+    return checked.cookies;
+  };
+  const session = (value: string) => [{ name: "MoodleSession", value }];
+  for (const [attributes, value] of [
+    ["", "new"],
+    ["; path=/moodle", "new"],
+    ["; Domain=127.0.0.1; Path=/", "new"],
+    ["; Domain=.example.org", old],
+    ["; Path=/moodle/course/", old],
+  ] as const) {
+    assert.deepEqual(
+      await after(`MoodleSession=new${attributes}`),
+      session(value),
+      attributes,
+    );
+  }
+  assert.deepEqual(await after("MoodleSession=; Max-Age=0"), []);
+  assert.deepEqual(
+    await after("MoodleSession=1; Expires=Thu, 01 Jan 1970 00:00:01 GMT"),
+    [],
+  );
+  // Whoever gives them: nothing says that they are for Moodle.
+  assert.deepEqual(
+    await after("lang=fr", "TGC=1; Path=/", "JSESSIONID=1", "=1", "nothing"),
+    session(old),
+  );
+});
+
+test("a session taken away on one page and given on the next is kept", async () => {
+  const cookies = await signedIn();
   moodle.addFault({
     path: DASHBOARD,
-    status: 200,
+    status: 303,
     headers: {
-      "set-cookie": [
-        "language=fr; path=/moodle",
-        "host=1; Domain=127.0.0.1; Path=/",
-        "gone=; Max-Age=0",
-        "old=1; Expires=Thu, 01 Jan 1970 00:00:01 GMT",
-        "wide=1; Domain=.example.org",
-        "narrow=1; Path=/moodle/course/",
-        "TGC=1; Path=/",
-        "MOODLEID1_=demo; Path=/",
-        "=1",
-        "nothing",
-      ],
+      location: `${moodle.url}/course/view.php?id=2`,
+      "set-cookie": "MoodleSession=deleted; Max-Age=0; Path=/moodle/",
     },
   });
+  moodle.addFault({
+    path: "/moodle/course/view.php",
+    status: 200,
+    headers: { "set-cookie": "MoodleSession=new; Path=/moodle/" },
+  });
   const checked = await checkSession(site, cookies);
-  assert.equal(checked.problem, null);
-  assert.deepEqual(
-    checked.cookies.map(({ name }) => name),
-    ["MoodleSession", "language", "host"],
-  );
+  assert.deepEqual(checked, {
+    cookies: [{ name: "MoodleSession", value: "new" }],
+    problem: null,
+  });
 });
 
 test("tells an expired session from a site that fails", async () => {
@@ -277,39 +312,55 @@ test("knows which pages come after the sign-in", () => {
   assert.equal(past(`${new URL(moodle.url).origin}/cas/login`), false);
 });
 
-test("does not keep what is not needed to stay signed in to Moodle", () => {
+test("keeps the session cookie of Moodle, and no other", () => {
+  for (const name of ["MoodleSession", "MoodleSessionabc", "MoodleSession2"]) {
+    assert.equal(isSessionCookie(name), true, name);
+  }
   for (const name of [
-    "MoodleSession",
-    "MoodleSessionabc",
     "lang",
     "SERVERID",
+    "JSESSIONID",
+    "AUTHSSO",
+    "TGC",
+    "CASTGC",
+    "MOODLEID1_",
+    "SimpleSAMLAuthToken",
+    "OtherMoodleSession",
+    "MoodleSession-sso",
+    "moodlesession",
+    "",
   ]) {
-    assert.equal(isKept(name), true, name);
-  }
-  for (const name of ["TGC", "CASTGC", "MOODLEID1_", "SimpleSAMLAuthToken"]) {
-    assert.equal(isKept(name), false, name);
+    assert.equal(isSessionCookie(name), false, name);
   }
 });
 
-test("takes from the browser the cookies of Moodle only", () => {
-  const cookie = (name: string, domain: string) => ({
+test("takes from the browser the sessions sent to Moodle only", () => {
+  const cookie = (domain: string, name = "MoodleSession") => ({
     name,
     value: domain,
     domain,
   });
-  const cookies = [
-    cookie("MoodleSession", "moodle.example.org"),
-    cookie("lang", ".moodle.example.org"),
-    cookie("sso", ".example.org"),
-    cookie("sso", "cas.example.org"),
-    cookie("sso", "notmoodle.example.org"),
-    cookie("CASTGC", "moodle.example.org"),
-  ];
+  const taken = (host: string, ...cookies: BrowserCookie[]) =>
+    ownCookies(cookies, new MoodleSite(`https://${host}/moodle`)).map(
+      ({ value }) => value,
+    );
   assert.deepEqual(
-    ownCookies(cookies, new MoodleSite("https://moodle.example.org/moodle")),
-    [
-      { name: "MoodleSession", value: "moodle.example.org" },
-      { name: "lang", value: ".moodle.example.org" },
-    ],
+    taken(
+      "moodle.example.org",
+      cookie("moodle.example.org"),
+      cookie(".moodle.example.org"),
+      cookie(".Example.org"),
+      cookie("example.org"),
+      cookie("cas.example.org"),
+      cookie(".cas.example.org"),
+      cookie("notmoodle.example.org"),
+      cookie("moodle.example.org", "JSESSIONID"),
+      cookie(".example.org", "AUTHSSO"),
+    ),
+    ["moodle.example.org", ".moodle.example.org", ".Example.org"],
+  );
+  assert.deepEqual(
+    taken("notmoodle.example.org", cookie(".moodle.example.org")),
+    [],
   );
 });

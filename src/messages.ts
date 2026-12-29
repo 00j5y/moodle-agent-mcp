@@ -200,6 +200,8 @@ A link or a key can also come from standard input, never from the command.`,
       "The window was closed before the end of the sign-in. Nothing was saved.",
     signInTimeout: () =>
       "The sign-in was not finished in 10 minutes. Nothing was saved. If you did sign in, start again with the address your browser showed then.",
+    cookieNotEnough: () =>
+      "You did sign in, but this site wants more than the session cookie of Moodle, the only one this connector keeps. Nothing was saved. The calendar works without signing in.",
     cancelled: () => "Cancelled. Nothing was saved.",
     badUsage: () => `This command was not understood. See: ${run("--help")}`,
     secretInArguments: () =>
@@ -407,6 +409,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
       "La fenêtre a été fermée avant la fin de la connexion. Rien n'a été enregistré.",
     signInTimeout: () =>
       "La connexion n'a pas été terminée en 10 minutes. Rien n'a été enregistré. Si elle avait réussi, recommencer avec l'adresse que montrait alors le navigateur.",
+    cookieNotEnough: () =>
+      "La connexion a réussi, mais ce site exige plus que le cookie de session de Moodle, le seul que garde ce connecteur. Rien n'a été enregistré. Le calendrier fonctionne sans connexion.",
     cancelled: () => "Annulé. Rien n'a été enregistré.",
     badUsage: () => `Commande non comprise. Voir : ${run("--help")}`,
     secretInArguments: () =>

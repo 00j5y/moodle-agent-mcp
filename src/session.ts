@@ -11,14 +11,18 @@ const REQUIRED_STEP =
   /^\/(login\/|user\/policy\.php|admin\/tool\/(policy|mfa)\/)/;
 
 /**
- * Not needed to stay signed in to Moodle, and too powerful or too personal to
- * keep: tickets of sign-on services, and the user name Moodle remembers.
+ * The only cookie that is kept, and sent to Moodle. Any other one can belong
+ * to the sign-on service, which can share the address of Moodle. A site can
+ * add letters and digits to its name.
  */
-const NOT_KEPT =
-  /^(TGC|CASTGC|MOODLEID|MDL_SSP|SimpleSAML|_shib|_idp|shib_idp)/i;
+export function isSessionCookie(name: string): boolean {
+  return /^MoodleSession\w*$/.test(name);
+}
 
-export function isKept(name: string): boolean {
-  return !NOT_KEPT.test(name);
+/** Whether the browser sends a cookie of this domain to this host. */
+export function reaches(domain: string, host: string): boolean {
+  const wanted = domain.toLowerCase();
+  return wanted.startsWith(".") ? `.${host}`.endsWith(wanted) : wanted === host;
 }
 
 /** Whether this page of the site is one that people see once signed in. */
@@ -36,18 +40,21 @@ export async function checkSession(
   cookies: Cookie[],
   cancelled?: AbortSignal,
 ): Promise<{ cookies: Cookie[]; problem: Problem | null }> {
+  const known = new Set(cookies.map(({ name }) => name));
   let current = cookies;
   try {
     let url = site.page("/my/");
     for (let hops = 0; hops <= MAX_REDIRECTS; hops += 1) {
       const header = current.map(({ name, value }) => `${name}=${value}`);
       const answer = await get(url, { cookie: header.join("; "), cancelled });
-      current = renew(site, current, answer.setCookies);
+      current = renew(site, current, answer.setCookies, known);
       if (answer.location === null) {
         if (answer.status !== 200) {
           throw new Problem("httpStatus", `${answer.status}`);
         }
-        if (isForVisitors(answer.body)) throw new Problem("sessionExpired");
+        if (isForVisitors(answer.body)) {
+          throw new Problem("sessionExpired", FOR_VISITORS);
+        }
         return { cookies: current, problem: null };
       }
       url = nextPage(site, url, answer.location);
@@ -59,6 +66,9 @@ export async function checkSession(
     return { cookies: current, problem };
   }
 }
+
+/** The detail of an expired session on a site that visitors can look at. */
+export const FOR_VISITORS = "visitor";
 
 /** Never another site: the cookies would go with the request. */
 function nextPage(site: MoodleSite, from: URL, location: string): URL {
@@ -83,25 +93,28 @@ function isForVisitors(body: Buffer): boolean {
   );
 }
 
+/** Only gives new values to the cookies it had at first. */
 function renew(
   site: MoodleSite,
   cookies: Cookie[],
   setCookies: string[],
+  known: Set<string>,
 ): Cookie[] {
   const renewed = new Map(cookies.map(({ name, value }) => [name, value]));
   for (const line of setCookies) {
     const [pair = "", ...attributes] = line.split(";");
     const separator = pair.indexOf("=");
     const name = pair.slice(0, separator).trim();
-    if (separator < 1 || !isKept(name)) continue;
+    if (!known.has(name)) continue;
     const attribute = new Map(
       attributes.map((text) => {
         const [key = "", value = ""] = text.split("=", 2);
         return [key.trim().toLowerCase(), value.trim()];
       }),
     );
-    const domain = attribute.get("domain")?.replace(/^\./, "");
-    if (domain && domain.toLowerCase() !== site.host) continue;
+    // With or without a dot in front, it means the same here.
+    const domain = attribute.get("domain")?.replace(/^\.?/, ".");
+    if (domain && domain !== "." && !reaches(domain, site.host)) continue;
     if (!site.covers(attribute.get("path") || "/")) continue;
     if (isOver(attribute)) renewed.delete(name);
     else renewed.set(name, pair.slice(separator + 1).trim());

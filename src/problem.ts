@@ -42,6 +42,7 @@ export type ProblemCode =
   | "noScreen"
   | "signInClosed"
   | "signInTimeout"
+  | "cookieNotEnough"
   | "cancelled"
   | "badUsage"
   | "secretInArguments"

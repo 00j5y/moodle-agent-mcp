@@ -124,6 +124,7 @@ On Linux and macOS, these files are closed to the other users of the computer be
 What to know before you rely on it:
 
 - A program that runs under your account can ask the keychain for the key, as this connector does.
+- Of all the cookies in the sign-in window, only the session cookie of Moodle is kept, and it goes back to Moodle alone. A site that wants another one, for example behind several servers, cannot be used this way: `signin` says so.
 - A session lasts as long as your institution decides. Nothing here makes it last longer.
 - `signout` sends nothing to Moodle: the session can stay valid there until it expires.
 - The Moodle key goes to your site in the address of a request, over `https`. The site can write that address in its own log.

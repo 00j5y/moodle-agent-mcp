@@ -40,6 +40,7 @@ export interface LoggedRequest {
   method: string;
   path: string;
   params: string[];
+  cookies: string[];
   refused: boolean;
   /** Whether it says it comes from the connector. */
   connector: boolean;
@@ -60,6 +61,8 @@ export interface FakeMoodle {
   openToVisitors: boolean;
   /** Fills the sign-in form in the page, as its user would. */
   signInByItself: boolean;
+  /** What the sign-on service gives to the address that it shares with Moodle. */
+  signOnCookies: { name: string; path: string }[];
   /** Change these freely during a test: pages follow. */
   courses: FakeCourse[];
   events: FakeEvent[];
@@ -124,14 +127,14 @@ export async function startFakeMoodle(
   });
   // Node answers these by itself, so they would escape the log.
   server.on("connect", (req, socket) => {
-    log(req.method ?? "", "(proxy request)", [], true);
+    log({ method: req.method ?? "", path: "(proxy request)", refused: true });
     socket.destroy();
   });
   server.on("checkExpectation", (req, res) => refuse(req, res));
   server.on("clientError", (error: ParserError, socket) => {
     if (error.code?.startsWith("HPE_")) {
       const { method, path } = readRequestLine(error);
-      log(method, path, [], true);
+      log({ method, path, refused: true });
     }
     if (socket.writable) {
       socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
@@ -154,20 +157,32 @@ export async function startFakeMoodle(
   }
 
   function log(
-    method: string,
+    request: Pick<LoggedRequest, "method" | "path" | "refused"> &
+      Partial<LoggedRequest>,
+  ): void {
+    const unknown = { params: [], cookies: [], connector: false };
+    requests.push({ at: Date.now(), ...unknown, ...request });
+  }
+
+  function logRequest(
+    req: IncomingMessage,
     path: string,
     params: string[],
     refused: boolean,
-    connector = false,
   ): void {
-    requests.push({ at: Date.now(), method, path, params, refused, connector });
+    const cookies = (req.headers.cookie?.split("; ") ?? []).map(
+      (pair) => pair.split("=")[0] ?? "",
+    );
+    const connector = isConnector(req);
+    const method = req.method ?? "";
+    log({ method, path, params, cookies, refused, connector });
   }
 
   /** Logs the path as it was received, before any clean-up. */
   function refuse(req: IncomingMessage, res: ServerResponse): void {
     const [path = "", query = ""] = (req.url ?? "").split("?", 2);
     const params = [...new URLSearchParams(query).keys()];
-    log(req.method ?? "", path, params, true, isConnector(req));
+    logRequest(req, path, params, true);
     send(res, {
       status: 403,
       headers: { connection: "close" },
@@ -195,7 +210,7 @@ export async function startFakeMoodle(
     const url = acceptedUrl(req);
     if (!url) return refuse(req, res);
     const params = [...url.searchParams.keys()];
-    log(req.method ?? "", url.pathname, params, false, isConnector(req));
+    logRequest(req, url.pathname, params, false);
 
     const fault = takeFault(url.pathname, isConnector(req));
     if (fault?.delayMs) {
@@ -302,7 +317,7 @@ export async function startFakeMoodle(
   function casForm(status: number): Reply {
     const execution = secret();
     forms.add(execution);
-    return page(
+    const form = page(
       status,
       "Single sign-on",
       `<form method="post">
@@ -310,6 +325,10 @@ export async function startFakeMoodle(
 <input name="execution" type="hidden" value="${execution}">
 <button>Sign in</button></form>${fake.signInByItself && status === 200 ? fillForm() : ""}`,
     );
+    const cookies = fake.signOnCookies.map(
+      ({ name, path }) => `${name}=${secret()}; Path=${path}; HttpOnly`,
+    );
+    return { ...form, headers: { ...form.headers, "set-cookie": cookies } };
   }
 
   function fillForm(): string {
@@ -470,6 +489,7 @@ form.submit();
     renewSessions: false,
     openToVisitors: false,
     signInByItself: false,
+    signOnCookies: [{ name: "JSESSIONID", path: "/" }],
     courses,
     events,
     now,
