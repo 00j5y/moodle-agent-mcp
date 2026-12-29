@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isSnap } from "../src/browser.ts";
@@ -293,11 +293,14 @@ test("without a browser that works, says it and changes nothing", () =>
   trial(async (moodle, home) => {
     await home.run(["calendar", "--key-file"], moodle.calendarUrl);
     const vault = readFileSync(home.file("vault.db"));
-    const screen = isLinux ? { DISPLAY: ":987" } : {};
+    // It starts, then refuses what a browser would accept.
+    const failing = {
+      MOODLE_AGENT_BROWSER: process.execPath,
+      ...(isLinux && { DISPLAY: ":987" }),
+    };
     const trials: [NodeJS.ProcessEnv, RegExp][] = [
       [{ MOODLE_AGENT_BROWSER: join(home.folder, "none") }, /No browser/],
-      // It starts, then refuses what a browser would accept.
-      [{ MOODLE_AGENT_BROWSER: process.execPath, ...screen }, /did not start/],
+      [failing, /did not start/],
     ];
     if (isLinux) {
       trials.push([{ MOODLE_AGENT_BROWSER: process.execPath }, /no screen/]);
@@ -308,6 +311,19 @@ test("without a browser that works, says it and changes nothing", () =>
       assert.match(said, /The calendar works without signing in/);
       assert.deepEqual(profiles(home), []);
     }
+    // What a sign-in stopped by force left goes away with the next one.
+    const folder = dirname(home.file("vault.db"));
+    for (const pid of [99_999_999, process.pid]) {
+      const profile = join(folder, `browser-${pid}-left`);
+      mkdirSync(profile);
+      writeFileSync(join(profile, "file"), "");
+    }
+    await home.fail(["signin", moodle.url], "", failing);
+    assert.deepEqual(
+      profiles(home),
+      [join(folder, `browser-${process.pid}-left`, "file")],
+      "the one of a program that still runs is left alone",
+    );
     assert.deepEqual(readFileSync(home.file("vault.db")), vault);
     assert.match(await home.ask("upcoming_deadlines"), /carte du ciel/);
   }));
