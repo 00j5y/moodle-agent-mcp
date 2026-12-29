@@ -18,6 +18,8 @@ export class Home {
       USERPROFILE: this.folder,
       LOCALAPPDATA: join(this.folder, "local"),
       XDG_DATA_HOME: join(this.folder, "data"),
+      APPDATA: join(this.folder, "settings"),
+      XDG_CONFIG_HOME: join(this.folder, "settings"),
     };
   }
 

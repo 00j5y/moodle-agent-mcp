@@ -39,6 +39,8 @@ export interface LoggedRequest {
   path: string;
   params: string[];
   refused: boolean;
+  /** Whether it says it comes from the connector. */
+  connector: boolean;
 }
 
 export interface FakeMoodle {
@@ -46,6 +48,16 @@ export interface FakeMoodle {
   url: string;
   calendarUrl: string;
   credentials: { username: string; password: string };
+  /** The key of a Moodle that gives one to its users. */
+  key: string;
+  /** How the site offers access by key. "blocked" is Moodle's vague refusal. */
+  keyAccess: "on" | "off" | "blocked";
+  /** Gives a new session cookie with each page, as Moodle can. */
+  renewSessions: boolean;
+  /** Shows the dashboard to visitors instead of sending them to sign in. */
+  openToVisitors: boolean;
+  /** Fills the sign-in form in the page, as its user would. */
+  signInByItself: boolean;
   /** Change these freely during a test: pages follow. */
   courses: FakeCourse[];
   events: FakeEvent[];
@@ -135,15 +147,16 @@ export async function startFakeMoodle(
     path: string,
     params: string[],
     refused: boolean,
+    connector = false,
   ): void {
-    requests.push({ at: Date.now(), method, path, params, refused });
+    requests.push({ at: Date.now(), method, path, params, refused, connector });
   }
 
   /** Logs the path as it was received, before any clean-up. */
   function refuse(req: IncomingMessage, res: ServerResponse): void {
     const [path = "", query = ""] = (req.url ?? "").split("?", 2);
     const params = [...new URLSearchParams(query).keys()];
-    log(req.method ?? "", path, params, true);
+    log(req.method ?? "", path, params, true, isConnector(req));
     send(res, {
       status: 403,
       headers: { connection: "close" },
@@ -170,7 +183,8 @@ export async function startFakeMoodle(
   ): Promise<void> {
     const url = acceptedUrl(req);
     if (!url) return refuse(req, res);
-    log(req.method ?? "", url.pathname, [...url.searchParams.keys()], false);
+    const params = [...url.searchParams.keys()];
+    log(req.method ?? "", url.pathname, params, false, isConnector(req));
 
     const fault = takeFault(url.pathname);
     if (fault?.delayMs) {
@@ -209,12 +223,30 @@ export async function startFakeMoodle(
     if (url.pathname === "/moodle/calendar/export_execute.php") {
       return calendar(url);
     }
-    const signedIn = sessions.has(cookie(req, "MoodleSession"));
+    // So does the access by key.
+    if (url.pathname === "/moodle/webservice/rest/server.php") {
+      return webService(url);
+    }
+    const session = cookie(req, "MoodleSession");
+    const signedIn = sessions.has(session);
     if (url.pathname === "/moodle/login/index.php") {
       return moodleLogin(url, signedIn);
     }
+    if (url.pathname === "/moodle/my/" && !signedIn && fake.openToVisitors) {
+      return page(200, "Dashboard", `<a href="${loginUrl}">Log in</a>`);
+    }
     if (!signedIn) return redirect(loginUrl);
-    if (url.pathname === "/moodle/my/") return dashboard();
+    if (url.pathname === "/moodle/my/") {
+      if (!fake.renewSessions) return dashboard();
+      sessions.delete(session);
+      const renewed = secret();
+      sessions.add(renewed);
+      const { headers, ...reply } = dashboard();
+      return {
+        ...reply,
+        headers: { ...headers, "set-cookie": sessionCookie(renewed) },
+      };
+    }
     if (url.pathname === "/moodle/course/view.php") return coursePage(url);
     if (url.pathname === "/moodle/mod/resource/view.php") {
       return resourcePage(url);
@@ -261,8 +293,18 @@ export async function startFakeMoodle(
       `<form method="post">
 <input name="username"><input name="password" type="password">
 <input name="execution" type="hidden" value="${execution}">
-<button>Sign in</button></form>`,
+<button>Sign in</button></form>${fake.signInByItself && status === 200 ? fillForm() : ""}`,
     );
+  }
+
+  function fillForm(): string {
+    const { username, password } = credentials;
+    return `<script>
+const form = document.forms[0];
+form.username.value = ${JSON.stringify(username)};
+form.password.value = ${JSON.stringify(password)};
+form.submit();
+</script>`;
   }
 
   function grantTicket(headers: OutgoingHttpHeaders = {}): Reply {
@@ -297,7 +339,8 @@ export async function startFakeMoodle(
       ({ id, fullName }) =>
         `<li><a href="${site}/course/view.php?id=${id}">${escapeHtml(fullName)}</a></li>`,
     );
-    return page(200, "My courses", `<ul>${items.join("\n")}</ul>`);
+    const signOut = `<a href="${site}/login/logout.php?sesskey=${secret()}">Log out</a>`;
+    return page(200, "My courses", `<ul>${items.join("\n")}</ul>${signOut}`);
   }
 
   function coursePage(url: URL): Reply {
@@ -343,6 +386,35 @@ export async function startFakeMoodle(
     };
   }
 
+  /** Moodle answers 200 to nearly everything here, even its refusals. */
+  function webService(url: URL): Reply {
+    if (fake.keyAccess === "off") return { status: 403 };
+    const refusal = (errorcode: string) => ({
+      exception: "moodle_exception",
+      errorcode,
+      message: `Refused for ${credentials.username}`,
+    });
+    let answer: object = {
+      sitename: "Fake Moodle",
+      username: credentials.username,
+      userid: Number(USER_ID),
+      functions: [],
+    };
+    if (url.searchParams.get("wstoken") !== fake.key) {
+      answer = refusal("invalidtoken");
+    } else if (
+      fake.keyAccess === "blocked" ||
+      url.searchParams.get("wsfunction") !== "core_webservice_get_site_info"
+    ) {
+      answer = refusal("accessexception");
+    }
+    return {
+      status: 200,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(answer),
+    };
+  }
+
   function calendar(url: URL): Reply {
     if (
       url.searchParams.get("userid") !== USER_ID ||
@@ -378,6 +450,11 @@ export async function startFakeMoodle(
     url: site,
     calendarUrl: `${site}/calendar/export_execute.php?userid=${USER_ID}&authtoken=${calendarToken}&preset_what=all&preset_time=recentupcoming`,
     credentials,
+    key: secret(),
+    keyAccess: "on",
+    renewSessions: false,
+    openToVisitors: false,
+    signInByItself: false,
     courses,
     events,
     now,
@@ -472,6 +549,10 @@ async function readForm(
     chunks.push(chunk);
   }
   return new URLSearchParams(Buffer.concat(chunks).toString());
+}
+
+function isConnector(req: IncomingMessage): boolean {
+  return req.headers["user-agent"] === "moodle-agent-mcp";
 }
 
 function secret(): string {
