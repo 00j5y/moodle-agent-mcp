@@ -145,6 +145,7 @@ test("keeps the session that Moodle renews", async () => {
 test("a late answer does not replace what the user set meanwhile", async () => {
   const agent = await signIn();
   moodle.expireSessions();
+  moodle.key = "another";
   moodle.addFault({ path: "/moodle/", delayMs: 300 });
   now += READ_EVERY_MS;
   const late = agent.check(() => now);

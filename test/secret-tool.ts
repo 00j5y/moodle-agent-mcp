@@ -30,7 +30,8 @@ const isLocked = existsSync(join(folder, "locked"));
 
 if (action === "store") {
   if (isLocked) stop(1, "Cannot create an item in a locked collection");
-  entries[name] = readFileSync(0, "utf8");
+  const secret = readFileSync(0, "utf8");
+  if (!existsSync(join(folder, "forgetful"))) entries[name] = secret;
 } else if (action === "clear") {
   if (isLocked || !(name in entries)) stop(1);
   delete entries[name];

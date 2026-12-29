@@ -80,6 +80,22 @@ test(
 );
 
 test(
+  "a keychain that does not keep the key is noticed",
+  linuxOnly,
+  async () => {
+    keyring = new Keyring();
+    const { env } = keyring;
+    keyring.set("forgetful");
+    assert.match(
+      await home.fail(["calendar"], moodle.calendarUrl, env),
+      /keychain.*refused/s,
+    );
+    assert.deepEqual(moodle.requests, []);
+    assert.match(await home.ask("connection_status", env), /^Not configured/);
+  },
+);
+
+test(
   "a locked keychain is explained, and loses nothing",
   linuxOnly,
   async () => {

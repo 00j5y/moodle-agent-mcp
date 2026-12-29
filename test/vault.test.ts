@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   readFileSync,
   rmSync,
@@ -176,6 +177,25 @@ test("once erased, nothing comes back from a program still running", async () =>
   // A new vault gets a new key, that the running program finds.
   await filled({ calendar: `${LINK}&new` });
   assert.deepEqual(await vault.read(), { calendar: `${LINK}&new` });
+});
+
+test("a vault made again while its key was read is not taken for the old one", async () => {
+  const vault = await filled();
+  const old = [file, keyFile] as const;
+  file = join(home.folder, "other", "vault.db");
+  keyFile = join(home.folder, "other settings", "vault.key");
+  await filled({ calendar: `${LINK}&new` });
+
+  // Up to its first pause, `update` has only looked at the old vault.
+  const late = vault.update(({ calendar }) => {
+    assert.equal(calendar, `${LINK}&new`);
+  });
+  const db = new DatabaseSync(old[0]);
+  db.prepare("ATTACH ? AS new").run(file);
+  db.exec("REPLACE INTO main.vault SELECT * FROM new.vault");
+  db.close();
+  copyFileSync(keyFile, old[1]);
+  assert.equal(await late, true);
 });
 
 test("only its user can open the files, even restored from a copy", {

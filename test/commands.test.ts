@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { afterEach, beforeEach, test } from "node:test";
 import { messagesFor } from "../src/messages.ts";
+import { explain } from "../src/status.ts";
 import { Agent, cli, Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
@@ -73,9 +74,11 @@ test("a secret typed in the command is refused, and not repeated", async () => {
     assert.match(output, /must not be typed in the command/);
     assert.deepEqual(leaked([...moodle.secrets], output), []);
   }
-  // Glued to an option, it is not repeated either.
-  const output = await home.fail(["key", `--token=${moodle.key}`]);
-  assert.deepEqual(leaked([...moodle.secrets], output), []);
+  // Glued to an option, or taken for one, it is not repeated either.
+  for (const option of [`--token=${moodle.key}`, `--${moodle.key}`]) {
+    const output = await home.fail(["key", option]);
+    assert.deepEqual(leaked([...moodle.secrets], output), []);
+  }
   assert.deepEqual(moodle.requests, []);
   assert.deepEqual(home.files(), []);
 });
@@ -186,6 +189,13 @@ test("a secret typed in a terminal is not shown", {
   const screen = await inTerminal(["calendar", "--key-file"], typed);
   assert.match(screen, /Paste the calendar.*3 dates read/s);
   assert.deepEqual(leaked([...moodle.secrets, "authtoken"], screen), []);
+});
+
+test("an unknown error is not quoted: it could hold a secret", () => {
+  const messages = messagesFor("en", (name) => name);
+  const said = explain(messages, new Error(`failed on ${moodle.calendarUrl}`));
+  assert.deepEqual(leaked([...moodle.secrets, "authtoken"], said), []);
+  assert.equal(said, messages.problems.unexpected(""));
 });
 
 test("every command the texts give exists", () => {
