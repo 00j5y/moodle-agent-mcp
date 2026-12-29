@@ -5,9 +5,12 @@ import { Store } from "../src/store.ts";
 const [, , file = "", name = ""] = process.argv;
 
 await Store.use(file, async (store) => {
+  let took = 0;
   for (let turn = 0; ; ) {
-    // SQLite does not queue: a pause gives the other process its turn.
-    await sleep(5);
+    // SQLite does not queue: a pause as long as the writing, however slow the
+    // computer, gives the other process its turn.
+    await sleep(Math.max(5, took));
+    const started = performance.now();
     // A far later time each turn, so that the next reading is always due.
     const now = (store.state("shared")?.attemptedAt ?? 0) + 3_600_000;
     if (store.claimReading("shared", () => now) === null) continue;
@@ -24,6 +27,7 @@ await Store.use(file, async (store) => {
       changes: events.map((after) => ({ kind: "added", before: null, after })),
       missing: [],
     }));
+    took = performance.now() - started;
     if (turn === 1) console.log("writing");
   }
 });

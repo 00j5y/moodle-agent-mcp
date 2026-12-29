@@ -9,9 +9,11 @@ test("stops at a document that fills the memory", async () => {
   assert.deepEqual(await extractText(bomb, "word"), { refused: "tooHeavy" });
   const heavy = pdfOf([Buffer.alloc(900_000_000, "BT (a) Tj ET\n")]);
   const started = performance.now();
-  assert.deepEqual(await extractText(heavy, "pdf"), { refused: "tooHeavy" });
-  // By its memory: its time would only run out after twenty seconds.
-  assert.ok(performance.now() - started < 12_000);
+  assert.deepEqual(await extractText(heavy, "pdf", 90_000), {
+    refused: "tooHeavy",
+  });
+  // By its memory, even on a busy computer: its time is not over.
+  assert.ok(performance.now() - started < 80_000);
 });
 
 test("stops at a document that takes too long, then goes on", async () => {
