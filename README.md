@@ -163,7 +163,7 @@ npm run build
 | `npm run build`        | Compiles to `dist/`                                             |
 | `npm run fake-moodle`  | Starts the fake Moodle, with invented courses                   |
 
-After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST_SYSTEM=1`, the tests also use the real browser and keychain of the computer, in entries of their own. On Node.js 22, a warning about SQLite being experimental is normal.
+After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST_SYSTEM=1`, the tests also use the real browser and keychain of the computer, in entries of their own.
 
 </details>
 

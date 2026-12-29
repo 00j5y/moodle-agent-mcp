@@ -5,6 +5,14 @@ import { commandLine, runCommand } from "./commands.ts";
 import { messagesFor } from "./messages.ts";
 import { createServer } from "./server.ts";
 
+// Node.js 22 tells at each start that its SQLite is new: users can do nothing
+// about it, and it would hide what we say.
+const [show] = process.listeners("warning");
+process.removeAllListeners("warning");
+process.on("warning", (warning) => {
+  if (warning.name !== "ExperimentalWarning") show?.(warning);
+});
+
 const args = process.argv.slice(2);
 if (args.length > 0) {
   process.exitCode = await runCommand(args);
