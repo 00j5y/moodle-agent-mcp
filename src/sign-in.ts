@@ -1,4 +1,4 @@
-import { Browser } from "./browser.ts";
+import { Browser, type BrowserCookie } from "./browser.ts";
 import { Problem } from "./problem.ts";
 import { checkSession, isKept, isPastSignIn } from "./session.ts";
 import type { MoodleSite } from "./site.ts";
@@ -58,16 +58,23 @@ async function siteCookies(
   site: MoodleSite,
 ): Promise<Cookie[]> {
   try {
-    const cookies = await browser.cookiesFor(page, site.page("/my/"));
-    return cookies
-      .filter(({ name, domain }) => {
-        // Not those of a wider domain, shared with the sign-on service.
-        return domain.replace(/^\./, "") === site.host && isKept(name);
-      })
-      .map(({ name, value }) => ({ name, value }));
+    return ownCookies(await browser.cookiesFor(page, site.page("/my/")), site);
   } catch {
     return []; // The page went away meanwhile: the loop sees what is next.
   }
+}
+
+/** Not those of a wider domain, shared with the sign-on service. */
+export function ownCookies(
+  cookies: BrowserCookie[],
+  site: MoodleSite,
+): Cookie[] {
+  return cookies
+    .filter(
+      ({ name, domain }) =>
+        domain.replace(/^\./, "") === site.host && isKept(name),
+    )
+    .map(({ name, value }) => ({ name, value }));
 }
 
 function hasSession(cookies: Cookie[]): boolean {

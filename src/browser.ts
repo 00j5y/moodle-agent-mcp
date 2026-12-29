@@ -103,9 +103,11 @@ export class Browser extends EventEmitter {
         throw new Problem("browserFailed");
       });
     }
-    // Not in the arguments of the browser: other users could read them.
+    // Not in the arguments of the browser: other users could read them. The
+    // answer comes with the page: a slow site must not look like a failure.
     const [page] = this.pages();
-    await this.#onPage(page?.id ?? "", "Page.navigate", { url: address.href });
+    const url = address.href;
+    this.#onPage(page?.id ?? "", "Page.navigate", { url }).catch(() => {});
   }
 
   get isClosed(): boolean {
@@ -284,9 +286,12 @@ function findBrowser(): string {
 }
 
 function isUsable(path: string): boolean {
-  if (!existsSync(path)) return false;
-  // Snap hides our folder from its programs, and theirs from us.
-  return !/^\/(snap|usr\/bin\/snap)\b/.test(realpathSync(path));
+  return existsSync(path) && !isSnap(realpathSync(path));
+}
+
+/** Snap hides our folder from its programs, and theirs from us. */
+export function isSnap(path: string): boolean {
+  return /^\/(snap|usr\/bin\/snap)\b/.test(path);
 }
 
 function knownBrowsers(): string[] {

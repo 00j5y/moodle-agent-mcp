@@ -3,9 +3,10 @@ import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
-import { checkKey } from "../src/moodle-key.ts";
+import { callMoodle, checkKey } from "../src/moodle-key.ts";
 import type { ProblemCode } from "../src/problem.ts";
 import { checkSession, isKept, isPastSignIn } from "../src/session.ts";
+import { ownCookies } from "../src/sign-in.ts";
 import { MoodleSite } from "../src/site.ts";
 import type { Cookie } from "../src/vault.ts";
 import { Browser } from "./fake-moodle/browser.ts";
@@ -184,6 +185,14 @@ test("a Moodle key is checked with one read", async () => {
   );
 });
 
+test("a Moodle key is used for nothing else than reading", async () => {
+  for (const name of ["core_message_send_instant_messages", "", "toString"]) {
+    const call = callMoodle(site, moodle.key, name as never);
+    await assert.rejects(call, { code: "unexpected" });
+  }
+  assert.deepEqual(moodle.requests, []);
+});
+
 test("tells apart a refused key, a closed service and a site that fails", async () => {
   const told = async (code: ProblemCode, detail = "", key = moodle.key) => {
     const problem = await checkKey(site, key);
@@ -280,4 +289,27 @@ test("does not keep what is not needed to stay signed in to Moodle", () => {
   for (const name of ["TGC", "CASTGC", "MOODLEID1_", "SimpleSAMLAuthToken"]) {
     assert.equal(isKept(name), false, name);
   }
+});
+
+test("takes from the browser the cookies of Moodle only", () => {
+  const cookie = (name: string, domain: string) => ({
+    name,
+    value: domain,
+    domain,
+  });
+  const cookies = [
+    cookie("MoodleSession", "moodle.example.org"),
+    cookie("lang", ".moodle.example.org"),
+    cookie("sso", ".example.org"),
+    cookie("sso", "cas.example.org"),
+    cookie("sso", "notmoodle.example.org"),
+    cookie("CASTGC", "moodle.example.org"),
+  ];
+  assert.deepEqual(
+    ownCookies(cookies, new MoodleSite("https://moodle.example.org/moodle")),
+    [
+      { name: "MoodleSession", value: "moodle.example.org" },
+      { name: "lang", value: ".moodle.example.org" },
+    ],
+  );
 });

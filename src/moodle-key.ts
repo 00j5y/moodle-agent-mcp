@@ -32,7 +32,11 @@ export async function checkKey(
   token: string,
 ): Promise<Problem | null> {
   try {
-    const answer = await call(site, token, "core_webservice_get_site_info");
+    const answer = await callMoodle(
+      site,
+      token,
+      "core_webservice_get_site_info",
+    );
     if (!siteInfo.safeParse(answer).success) throw new Problem("notMoodle");
     return null;
   } catch (error) {
@@ -40,7 +44,8 @@ export async function checkKey(
   }
 }
 
-async function call(
+/** Throws before asking anything if this is not a function that only reads. */
+export async function callMoodle(
   site: MoodleSite,
   token: string,
   name: ReadFunction,

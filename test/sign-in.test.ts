@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isSnap } from "../src/browser.ts";
+import { checkSession } from "../src/session.ts";
 import { signIn } from "../src/sign-in.ts";
 import { MoodleSite } from "../src/site.ts";
 import { cli, Home } from "./agent.ts";
@@ -174,7 +176,9 @@ test("signing in with a browser", {
       () =>
         trial(async (moodle, home) => {
           const { stop } = await startSignIn(moodle, home);
+          const asked = Date.now();
           const { code, said } = await stop("SIGINT");
+          assert.ok(Date.now() - asked < 15_000, "does not wait for Moodle");
           assert.equal(code, 1);
           assert.match(said, /Cancelled\. Nothing was saved/);
           assert.deepEqual(profiles(home), []);
@@ -216,6 +220,8 @@ test("signing in with a browser", {
       () =>
         trial(async (moodle, home) => {
           moodle.signInByItself = false;
+          // Closed before the page has come: not a browser that fails.
+          moodle.addFault({ path: "/cas/login", delayMs: 60_000 });
           const { stop } = await startSignIn(moodle, home);
           const [browser] = running(home.folder).filter(
             ({ arguments: given }) =>
@@ -235,13 +241,15 @@ test("signing in with a browser", {
     t.test("takes neither a wrong password nor a visitor for a sign-in", () =>
       trial(async (moodle, home) => {
         const folder = join(home.folder, "data");
-        const wait = () =>
+        const site = new MoodleSite(moodle.url);
+        const { username } = moodle.credentials;
+        const wait = (timeoutMs = 4_000) =>
           signIn(
-            new MoodleSite(moodle.url),
+            site,
             folder,
             new AbortController().signal,
             () => {},
-            4_000,
+            timeoutMs,
           );
         const checks = () =>
           moodle.requests.filter(({ connector }) => connector).length;
@@ -267,6 +275,15 @@ test("signing in with a browser", {
         await assert.rejects(wait(), { code: "signInTimeout" });
         assert.equal(checks(), 1, "one question, not one after the other");
         assert.deepEqual(home.files(), []);
+
+        // Moodle can change the session as soon as it is checked.
+        moodle.clearFaults();
+        moodle.openToVisitors = false;
+        moodle.credentials.username = username;
+        moodle.renewSessions = true;
+        const cookies = await wait(60_000);
+        const { problem } = await checkSession(site, cookies);
+        assert.equal(problem, null, "the last cookie is the one kept");
       }),
     ),
   ]);
@@ -294,3 +311,12 @@ test("without a browser that works, says it and changes nothing", () =>
     assert.deepEqual(readFileSync(home.file("vault.db")), vault);
     assert.match(await home.ask("upcoming_deadlines"), /carte du ciel/);
   }));
+
+test("a browser from Snap cannot be used: it does not see our folder", () => {
+  for (const path of ["/snap/chromium/1/chrome", "/usr/bin/snap"]) {
+    assert.equal(isSnap(path), true, path);
+  }
+  for (const path of ["/opt/google/chrome/chrome", "/home/me/snap/chrome"]) {
+    assert.equal(isSnap(path), false, path);
+  }
+});
