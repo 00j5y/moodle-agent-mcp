@@ -114,9 +114,12 @@ function windowsCredentials(account: string, run: Run): KeyPlace {
 
 /**
  * Windows has no command that gives a secret back from its Credential Manager:
- * this calls the system functions. Kept to the C# that Windows ships with.
+ * this calls the system functions. Kept to the C# that Windows ships with. The
+ * module of Add-Type is named: otherwise PowerShell may read all of them to find
+ * it, which is long on a computer with many.
  */
-export const CREDENTIALS_SCRIPT = `$ErrorActionPreference = 'Stop'
+export const CREDENTIALS_SCRIPT = `Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Utility" -ErrorAction SilentlyContinue
+$ErrorActionPreference = 'Stop'
 Add-Type -Namespace Vault -Name Entry -MemberDefinition '
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 struct Credential {
