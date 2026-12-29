@@ -1,7 +1,13 @@
 import { chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Change, Comparison, KnownEvent } from "./changes.ts";
+import * as z from "zod";
+import {
+  CHANGE_KINDS,
+  type Change,
+  type Comparison,
+  type KnownEvent,
+} from "./changes.ts";
 import type { Calendar } from "./ical.ts";
 import { Problem, type ProblemCode } from "./problem.ts";
 
@@ -49,6 +55,22 @@ CREATE TABLE change (
 ) STRICT;
 PRAGMA user_version = ${VERSION};
 `;
+
+const time = z.string().refine((text) => !Number.isNaN(Date.parse(text)));
+const savedEvent = z.object({
+  uid: z.string(),
+  title: z.string(),
+  description: z.string(),
+  course: z.string(),
+  start: time,
+  end: time.nullable(),
+});
+const savedChange = z.object({
+  detectedAt: z.number(),
+  kind: z.enum(CHANGE_KINDS),
+  before: savedEvent.nullable(),
+  after: savedEvent.nullable(),
+});
 
 const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
@@ -156,16 +178,19 @@ export class Store {
   changes(calendar: string, since: number): DetectedChange[] {
     return this.#db
       .prepare(
-        `SELECT detected_at, kind, before, after FROM change
+        `SELECT detected_at AS detectedAt, kind, before, after FROM change
           WHERE calendar = ? AND detected_at >= ? ORDER BY id DESC`,
       )
       .all(calendar, since)
-      .map((row) => ({
-        detectedAt: Number(row.detected_at),
-        kind: row.kind as Change["kind"],
-        before: JSON.parse(`${row.before}`),
-        after: JSON.parse(`${row.after}`),
-      }));
+      .map((row) => {
+        try {
+          const before = JSON.parse(`${row.before}`);
+          const after = JSON.parse(`${row.after}`);
+          return savedChange.parse({ ...row, before, after });
+        } catch {
+          throw new Problem("storeUnreadable", this.#path);
+        }
+      });
   }
 
   /**

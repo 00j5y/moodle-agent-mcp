@@ -253,6 +253,31 @@ test("a damaged data file is explained, and kept", async () => {
   assert.equal(readFileSync(file, "utf8"), "damaged ".repeat(1000));
 });
 
+test("a damaged history is explained, and the deadlines still answer", async () => {
+  const agent = await start();
+  await ask(agent, "upcoming_deadlines");
+  const [file = ""] = files();
+  const event = { uid: "1", title: "", description: "", course: "", end: null };
+  for (const after of [
+    "{cut",
+    "{}",
+    JSON.stringify({ ...event, start: "soon" }),
+  ]) {
+    const db = new DatabaseSync(file);
+    db.prepare("DELETE FROM change").run();
+    db.prepare(
+      `INSERT INTO change (calendar, detected_at, kind, before, after)
+        SELECT id, read_at, 'added', 'null', ? FROM calendar`,
+    ).run(after);
+    db.close();
+    const { text, isError } = await agent.call("recent_changes");
+    assert.equal(isError, true, after);
+    assert.match(text, /damaged and cannot be read. Nothing was erased/);
+    assert.ok(text.includes(file));
+    assert.equal((await ask(agent, "upcoming_deadlines")).deadlines.length, 3);
+  }
+});
+
 test("the calendar link never gets out, even when everything fails", async () => {
   const key = new URL(moodle.calendarUrl).searchParams.get("authtoken") ?? "";
   assert.match(key, /^\w{32}$/);
