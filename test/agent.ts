@@ -10,6 +10,11 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 export const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
+/** The tests start our program hundreds of times: Node compiles it only once. */
+const compiled = fileURLToPath(
+  new URL("../node_modules/.cache/moodle-agent-mcp", import.meta.url),
+);
+
 /** A computer of its own for a test: an empty home folder. */
 export class Home {
   readonly folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-home-"));
@@ -22,6 +27,7 @@ export class Home {
     XDG_DATA_HOME: join(this.folder, "data"),
     APPDATA: join(this.folder, "settings"),
     XDG_CONFIG_HOME: join(this.folder, "settings"),
+    NODE_COMPILE_CACHE: compiled,
   };
 
   /** Runs a command that must work. Returns what it says. */

@@ -60,8 +60,7 @@ export async function trial(
       }
     },
     async () => {
-      await endAll(basename(home.folder));
-      await endAll(moodle.url);
+      await endAll(basename(home.folder), moodle.url);
       // Each trial has its own entry in the keychain.
       if (isWindows && home.file("vault.db")) await home.run(["signout"]);
       await moodle.close();

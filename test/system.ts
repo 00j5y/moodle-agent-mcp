@@ -20,10 +20,12 @@ export interface Running {
   arguments: string;
 }
 
-/** The programs whose arguments hold this text, on every system. */
-export async function running(text: string): Promise<Running[]> {
+/** The programs whose arguments hold one of these texts, on every system. */
+export async function running(...texts: string[]): Promise<Running[]> {
   const all = process.platform === "win32" ? await onWindows() : await onUnix();
-  return all.filter((program) => program.arguments.includes(text));
+  return all.filter((program) =>
+    texts.some((text) => program.arguments.includes(text)),
+  );
 }
 
 async function onUnix(): Promise<Running[]> {
@@ -37,7 +39,7 @@ async function onUnix(): Promise<Running[]> {
 async function onWindows(): Promise<Running[]> {
   const list: { ProcessId: number; CommandLine: string | null }[] = JSON.parse(
     await powershell(
-      "Get-CimInstance Win32_Process | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress",
+      "Get-CimInstance Win32_Process -Property ProcessId, CommandLine | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress",
     ),
   );
   return list.map(({ ProcessId, CommandLine }) => ({
@@ -71,10 +73,10 @@ async function ask(command: string, args: string[]): Promise<string> {
   return (await execute(command, args, options)).stdout;
 }
 
-/** Stops the programs whose arguments hold this text, and sees them end. */
-export async function endAll(text: string): Promise<void> {
+/** Stops the programs whose arguments hold one of these, and sees them end. */
+export async function endAll(...texts: string[]): Promise<void> {
   const isOver = async () => {
-    const programs = await running(text);
+    const programs = await running(...texts);
     for (const { pid } of programs) {
       try {
         process.kill(pid, "SIGKILL");

@@ -60,7 +60,7 @@ export interface FakeMoodle {
   /** Shows the dashboard to visitors instead of sending them to sign in. */
   openToVisitors: boolean;
   /** Fills the sign-in form in the page, as its user would. */
-  signInByItself: boolean;
+  signInByItself: boolean | "wrong password";
   /** What the sign-on service gives to the address that it shares with Moodle. */
   signOnCookies: { name: string; path: string }[];
   /** Change these freely during a test: pages follow. */
@@ -332,7 +332,9 @@ export async function startFakeMoodle(
   }
 
   function fillForm(): string {
-    const { username, password } = credentials;
+    const { username } = credentials;
+    const isWrong = fake.signInByItself === "wrong password";
+    const password = isWrong ? "wrong" : credentials.password;
     return `<script>
 const form = document.forms[0];
 form.username.value = ${JSON.stringify(username)};

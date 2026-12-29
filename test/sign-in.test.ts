@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isSnap } from "../src/browser.ts";
 import { checkSession } from "../src/session.ts";
 import { signIn } from "../src/sign-in.ts";
@@ -95,14 +96,42 @@ async function startSignIn(moodle: FakeMoodle, home: Home) {
 }
 
 /** Without the command, to choose how long to wait. */
-const directly = (moodle: FakeMoodle, home: Home, timeoutMs = 60_000) =>
+const directly = (
+  moodle: FakeMoodle,
+  home: Home,
+  timeoutMs = 60_000,
+  cancelled = new AbortController().signal,
+) =>
   signIn(
     new MoodleSite(moodle.url),
     dataOf(home),
-    new AbortController().signal,
+    cancelled,
     () => {},
     timeoutMs,
   );
+
+/** Long enough to take what it must not, or to ask once more. */
+const GRACE_MS = 2_500;
+
+/** Must still be waiting for the user, a while after Moodle has seen this. */
+async function assertKeepsWaiting(
+  moodle: FakeMoodle,
+  home: Home,
+  seen: (request: FakeMoodle["requests"][number]) => boolean,
+) {
+  const controller = new AbortController();
+  let isOver = false;
+  const signingIn = directly(moodle, home, undefined, controller.signal);
+  const ended = signingIn
+    .catch(() => {})
+    .then(() => {
+      isOver = true;
+    });
+  await until(() => isOver || moodle.requests.some(seen), "the browser");
+  await Promise.race([ended, sleep(GRACE_MS)]);
+  controller.abort();
+  await assert.rejects(signingIn, { code: "cancelled" });
+}
 
 async function assertCalendarWorks(moodle: FakeMoodle, home: Home) {
   await home.run(["calendar", ...KEY_PLACE], moodle.calendarUrl);
@@ -251,20 +280,19 @@ test("signing in with a browser", {
     t.test("takes neither a wrong password nor a visitor for a sign-in", (t) =>
       onDesktop(t, async (moodle, home) => {
         const site = new MoodleSite(moodle.url);
-        const { username } = moodle.credentials;
-        const wait = (timeoutMs = 4_000) => directly(moodle, home, timeoutMs);
         const checks = () =>
           moodle.requests.filter(({ connector }) => connector).length;
-        moodle.credentials.username = "somebody else";
-        moodle.addFault({
-          path: "/cas/login",
-          status: 401,
-          body: "Wrong password",
-        });
-        await assert.rejects(wait(), { code: "signInTimeout" });
+        moodle.signInByItself = "wrong password";
+        await assertKeepsWaiting(
+          moodle,
+          home,
+          ({ method, path }) => method === "POST" && path === "/cas/login",
+        );
         assert.equal(checks(), 0);
+        await assert.rejects(directly(moodle, home, 500), {
+          code: "signInTimeout",
+        });
 
-        moodle.clearFaults();
         moodle.openToVisitors = true;
         moodle.addFault({
           path: "/moodle/login/index.php",
@@ -274,16 +302,16 @@ test("signing in with a browser", {
             "set-cookie": "MoodleSession=visitor; Path=/moodle/",
           },
         });
-        await assert.rejects(wait(), { code: "signInTimeout" });
+        await assertKeepsWaiting(moodle, home, ({ connector }) => connector);
         assert.equal(checks(), 1, "one question, not one after the other");
         assert.deepEqual(home.files(), []);
 
         // Moodle can change the session as soon as it is checked.
         moodle.clearFaults();
         moodle.openToVisitors = false;
-        moodle.credentials.username = username;
+        moodle.signInByItself = true;
         moodle.renewSessions = true;
-        const cookies = await wait(60_000);
+        const cookies = await directly(moodle, home);
         const { problem } = await checkSession(site, cookies);
         assert.equal(problem, null, "the last cookie is the one kept");
       }),
