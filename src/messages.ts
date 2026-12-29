@@ -33,18 +33,26 @@ const en = {
   } satisfies Record<ChangeKind, string>,
   missing:
     "No longer visible in the calendar. That does not prove it was cancelled: check on Moodle.",
+  unconfirmed:
+    "Not confirmed: the last reading did not have this date, and could not tell whether it was removed. Check on Moodle.",
   noDeadlines: "The calendar was read, and it has no date in this period.",
+  noReadableDeadlines:
+    "No date was found in this period, but part of the calendar could not be understood.",
   noChanges: "No change was seen in this period.",
+  noVisibleChanges:
+    "No change was seen in this period, but removed dates cannot be detected at the moment.",
   onlyReference:
     "The calendar has been read only once. That reading is the reference: changes will show from the next one.",
   unreadable: (count: number) =>
-    `Calendar entries left out because they could not be understood: ${count}.`,
+    `Calendar entries left out because they could not be understood: ${count}. As long as there are any, removed dates cannot be detected.`,
   oldData: (problem: string, date: string) =>
     `The last reading failed, so this data dates from ${date}. ${problem}`,
 
   connected: "The Moodle calendar is connected.",
   lastRead: (date: string) => `Last read: ${date}.`,
   known: (count: number) => `Upcoming dates known: ${count}.`,
+  unconfirmedCount: (count: number) =>
+    `Of these, not confirmed by the last reading: ${count}.`,
   emptyCalendar: "The calendar was read, and it is empty.",
   timezone: (name: string) => `Time zone: ${name}.`,
   dataFile: (path: string) => `Local data: ${path}`,
@@ -114,19 +122,27 @@ const fr: Messages = {
   },
   missing:
     "Plus visible dans le calendrier. Cela ne prouve pas une annulation : vérifier sur Moodle.",
+  unconfirmed:
+    "Non confirmée : la dernière lecture n'avait pas cette date, et ne pouvait pas dire si elle a été retirée. Vérifier sur Moodle.",
   noDeadlines:
     "Le calendrier a été lu, et il n'a aucune date sur cette période.",
+  noReadableDeadlines:
+    "Aucune date trouvée sur cette période, mais une partie du calendrier est incompréhensible.",
   noChanges: "Aucun changement vu sur cette période.",
+  noVisibleChanges:
+    "Aucun changement vu sur cette période, mais les dates retirées ne peuvent pas être détectées pour le moment.",
   onlyReference:
     "Le calendrier n'a été lu qu'une fois. Cette lecture sert de référence : les changements apparaîtront à partir de la prochaine.",
   unreadable: (count) =>
-    `Éléments du calendrier laissés de côté, car incompréhensibles : ${count}.`,
+    `Éléments du calendrier laissés de côté, car incompréhensibles : ${count}. Tant qu'il y en a, les dates retirées ne peuvent pas être détectées.`,
   oldData: (problem, date) =>
     `La dernière lecture a échoué, ces données datent donc du ${date}. ${problem}`,
 
   connected: "Le calendrier Moodle est connecté.",
   lastRead: (date) => `Dernière lecture : ${date}.`,
   known: (count) => `Dates à venir connues : ${count}.`,
+  unconfirmedCount: (count) =>
+    `Dont non confirmées par la dernière lecture : ${count}.`,
   emptyCalendar: "Le calendrier a été lu, et il est vide.",
   timezone: (name) => `Fuseau horaire : ${name}.`,
   dataFile: (path) => `Données locales : ${path}`,

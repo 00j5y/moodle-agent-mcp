@@ -35,6 +35,7 @@ CREATE TABLE event (
   course TEXT NOT NULL,
   start TEXT NOT NULL,
   "end" TEXT,
+  seen_at INTEGER NOT NULL,
   missing_since INTEGER,
   PRIMARY KEY (calendar, uid)
 ) STRICT;
@@ -146,7 +147,7 @@ export class Store {
     return this.#db
       .prepare(
         `SELECT uid, title, description, course, start, "end",
-          missing_since AS missingSince FROM event WHERE calendar = ?`,
+          seen_at AS seenAt, missing_since AS missingSince FROM event WHERE calendar = ?`,
       )
       .all(calendar) as unknown as KnownEvent[];
   }
@@ -226,12 +227,21 @@ export class Store {
         .run(unreadable, calendar);
       const saveEvent = this.#db.prepare(
         `INSERT OR REPLACE INTO event
-          (calendar, uid, title, description, course, start, "end")
-          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          (calendar, uid, title, description, course, start, "end", seen_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const event of events) {
         const { uid, title, description, course, start, end } = event;
-        saveEvent.run(calendar, uid, title, description, course, start, end);
+        saveEvent.run(
+          calendar,
+          uid,
+          title,
+          description,
+          course,
+          start,
+          end,
+          claimedAt,
+        );
       }
       const markMissing = this.#db.prepare(
         "UPDATE event SET missing_since = ? WHERE calendar = ? AND uid = ?",

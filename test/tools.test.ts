@@ -131,6 +131,53 @@ test("every agent sees the changes, as often as it asks", async () => {
   assert.match(deadlines[0].state, /No longer visible/);
 });
 
+test("says that removals cannot be checked while an entry is unreadable", async () => {
+  const agent = await start();
+  await ask(agent, "upcoming_deadlines");
+  const calendar = await (await fetch(moodle.calendarUrl)).text();
+  moodle.addFault({
+    path: CALENDAR,
+    status: 200,
+    // The first date is gone, and an entry makes no sense.
+    body: calendar.replace(/DTSTART:/, "DTSTART:soon"),
+  });
+  forgetLastReading();
+
+  const seen = await ask(agent, "recent_changes");
+  assert.deepEqual(seen.changes, [], "nothing is called removed");
+  assert.match(seen.message, /No change.*but removed dates cannot be detected/);
+  const { deadlines, leftOut } = await ask(agent, "upcoming_deadlines");
+  assert.match(leftOut, /: 1\. As long as.*removed dates cannot be detected/);
+  assert.match(deadlines[0].title, /^TP1/);
+  assert.match(deadlines[0].state, /^Not confirmed/);
+  assert.equal(deadlines[1].state, undefined);
+  const none = await ask(agent, "upcoming_deadlines", { days: 1 });
+  assert.match(none.message, /part of the calendar could not be understood/);
+  const status = (await agent.call("connection_status")).text;
+  assert.match(status, /known: 3\.\nOf these, not confirmed.*: 1\.\n/);
+  assert.match(status, /removed dates cannot be detected/);
+
+  // Once everything can be read again, the answers are firm again.
+  moodle.clearFaults();
+  moodle.events.shift();
+  forgetLastReading();
+  const [change] = (await ask(agent, "recent_changes")).changes;
+  assert.equal(change.change, "no longer visible in the calendar");
+  const later = await ask(agent, "upcoming_deadlines");
+  assert.equal(later.leftOut, undefined);
+  assert.match(later.deadlines[0].state, /^No longer visible/);
+});
+
+test("a calendar with nothing but unreadable entries is not called empty", async () => {
+  moodle.events.splice(1);
+  const calendar = await (await fetch(moodle.calendarUrl)).text();
+  const body = calendar.replace(/DTSTART:/, "DTSTART:soon");
+  moodle.addFault({ path: CALENDAR, status: 200, body });
+  const status = (await (await start()).call("connection_status")).text;
+  assert.match(status, /known: 0\./);
+  assert.doesNotMatch(status, /empty/);
+});
+
 test("two agents opened together read the calendar once", async () => {
   moodle.addFault({ path: CALENDAR, delayMs: 500 });
   const pair = await Promise.all([start(), start()]);
