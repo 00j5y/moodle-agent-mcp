@@ -118,6 +118,68 @@ test("the first reading is the reference, then each change is told once", async 
   assert.equal(moved?.after?.start, "2027-03-30T21:59:00.000Z");
 });
 
+test("a date that only enters the exported period is not called new", async () => {
+  add(1, 65, "Old");
+  add(2, 62, "Seen late");
+  await read();
+  assert.deepEqual(await news(), []);
+
+  // The connector stays closed for ten days, but for one failed reading.
+  now += 8 * DAY_MS;
+  moodle.addFault({ path: CALENDAR, status: 503, times: 1 });
+  assert.equal((await read()).problem?.code, "httpStatus");
+  add(3, 45, "New");
+  add(4, 55, "Not sure it is new");
+  assert.deepEqual((await readLater(2 * DAY_MS)).sort(), [
+    "added New",
+    "entered Not sure it is new",
+    "entered Old",
+    "entered Seen late",
+  ]);
+});
+
+test("a date near the end of the exported period leaves a doubt", async () => {
+  await read();
+  const end = now + 60 * DAY_MS;
+  const minute = 60_000;
+  for (const [id, start] of [
+    [1, end - 11 * minute],
+    [2, end - 9 * minute],
+    [3, end + 9 * minute],
+    [4, end + 11 * minute],
+  ] as const) {
+    add(id, (start - now) / DAY_MS);
+  }
+  assert.deepEqual((await readLater()).sort(), [
+    "added Event 1",
+    "appeared Event 2",
+    "appeared Event 3",
+    "entered Event 4",
+  ]);
+});
+
+test("a first sight is not called new when nothing proves it", async () => {
+  // This link does not say how far the export goes.
+  const custom = moodle.calendarUrl.replace("recentupcoming", "custom");
+  await read(custom);
+  add(1, 3);
+  now += READ_EVERY_MS;
+  await read(custom);
+  assert.deepEqual(await news(custom), ["appeared Event 1"]);
+
+  // The entry that could not be read may be the one that shows up.
+  const text = await (await fetch(moodle.calendarUrl)).text();
+  const body = text.replace(/DTSTART:20270326\w+/, "DTSTART:soon");
+  moodle.addFault({ path: CALENDAR, status: 200, body, times: 1 });
+  await read();
+  assert.deepEqual(await readLater(), [`appeared ${event(101).summary}`]);
+
+  // The date of the last reading makes no sense any more.
+  now -= 10 * DAY_MS;
+  add(2, 5);
+  assert.equal((await readLater(0))[0], "appeared Event 2");
+});
+
 test("a longer event counts as moved, a new description does not", async () => {
   await read();
   event(103).minutes = 120;
@@ -174,6 +236,10 @@ test("links to next week or next month drop future dates in silence", async () =
     now += READ_EVERY_MS;
     await read(url);
     assert.deepEqual(await news(url), [], preset);
+    add(3, 4);
+    now += READ_EVERY_MS;
+    await read(url);
+    assert.deepEqual(await news(url), ["appeared Event 3"], preset);
   }
 });
 

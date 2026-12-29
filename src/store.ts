@@ -202,7 +202,10 @@ export class Store {
     calendar: string,
     claimedAt: number,
     { events, unreadable }: Calendar,
-    compareWith: (known: Map<string, KnownEvent>) => Comparison,
+    compareWith: (
+      known: Map<string, KnownEvent>,
+      previous: CalendarState,
+    ) => Comparison,
   ): void {
     this.#atomically(() => {
       const state = this.state(calendar);
@@ -212,6 +215,7 @@ export class Store {
       const known = this.events(calendar);
       const { changes, missing } = compareWith(
         new Map(known.map((event) => [event.uid, event])),
+        state,
       );
       this.#db
         .prepare(
