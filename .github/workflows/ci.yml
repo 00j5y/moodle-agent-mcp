@@ -17,6 +17,9 @@ jobs:
     name: ${{ matrix.os }}, Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      # These computers are thrown away: use their real browser and keychain.
+      MOODLE_AGENT_TEST_SYSTEM: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +39,17 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      - if: runner.os != 'Linux'
+        run: npm test
+      - name: Install a keychain and a screen
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes gnome-keyring libsecret-tools xvfb
+      - name: npm test, with a keychain and a screen
+        if: runner.os == 'Linux'
+        run: >-
+          xvfb-run --auto-servernum dbus-run-session -- bash -c
+          'printf test | gnome-keyring-daemon --unlock --components=secrets && npm test'
       - run: npm run build
       - run: npm run test:package
