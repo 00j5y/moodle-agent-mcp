@@ -17,7 +17,7 @@ import { formatOf } from "./formats.ts";
 import { KeyWay } from "./key-way.ts";
 import { Memory } from "./memory.ts";
 import type { Pace } from "./pace.ts";
-import { isPassing, Problem } from "./problem.ts";
+import { Problem } from "./problem.ts";
 import { SessionWay } from "./session-way.ts";
 import { MoodleSite } from "./site.ts";
 
@@ -28,7 +28,7 @@ const MAX_PAGES = 60;
 const MAX_DOCUMENTS = 8;
 const MAX_NAME = 500;
 
-/** What another way may still give when this one does not. */
+/** What another way may still give when this one does not. Not an outage. */
 const NOT_THIS_WAY = [
   "keyRefused",
   "keyBlocked",
@@ -210,7 +210,7 @@ export class Courses {
       try {
         return { site: source.site, answer: await question(source) };
       } catch (error) {
-        if (!(error instanceof Problem) || isPassing(error)) throw error;
+        if (!(error instanceof Problem)) throw error;
         if (!NOT_THIS_WAY.includes(error.code)) throw error;
         problem = NOTHING_THERE.includes(error.detail)
           ? new Problem("notAllowed")

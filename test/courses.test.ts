@@ -247,6 +247,18 @@ for (const way of WAYS) {
         id: 32,
         files: [{ name: "film.mp4", type: "video/mp4", body: "?" }],
       },
+      {
+        ...plain,
+        id: 33,
+        files: [
+          {
+            name: "piege.pdf",
+            type: "",
+            body: "",
+            leadsTo: `${moodle.url}/mod/assign/view.php?id=13&action=submit&sesskey=x`,
+          },
+        ],
+      },
     );
     const { courses } = await agent(way);
     const unread = async (id: number) =>
@@ -260,6 +272,8 @@ for (const way of WAYS) {
     assert.equal(sent().length, before, "refused without asking Moodle");
 
     assert.equal(await unread(31), "external");
+    assert.equal(await unread(33), "external");
+    assert.ok(!moodle.requests.some(({ path }) => path.includes("assign")));
     assert.equal(await unread(32), "unsupported");
     assert.ok(!sent().some((path) => path.endsWith("film.mp4")));
   });
@@ -304,6 +318,7 @@ for (const way of WAYS) {
 
 test("both ways describe a course in the same way", async () => {
   const answers = [];
+  item(12).name = "Plan & <cours>";
   for (const way of WAYS) {
     const { courses } = await agent(way);
     const sections = [
@@ -320,6 +335,7 @@ test("both ways describe a course in the same way", async () => {
     );
   }
   assert.deepEqual(answers[0], answers[1]);
+  assert.equal(answers[1]?.[1]?.items[0]?.name, "Plan & <cours>");
 });
 
 test("a course shown section by section is read one section at a time", async () => {

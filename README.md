@@ -115,9 +115,9 @@ It protects less: whoever can read your files can read everything. Signing in al
 
 Once you are signed in, or once a key is set, ask your agent as you would ask a classmate:
 
-- *What is in the astronomy course this week?*
-- *What do the instructions of the first assignment ask for, and by when?*
-- *Read the lecture on comets, and tell me which page explains their tail.*
+- _What is in the astronomy course this week?_
+- _What do the instructions of the first assignment ask for, and by when?_
+- _Read the lecture on comets, and tell me which page explains their tail._
 
 It has three more tools for that:
 

@@ -115,6 +115,27 @@ test("an agent finds a course, sees what it has and reads a document, the same b
   assert.equal(quiz.header.address, "SITE/mod/quiz/view.php?id=17");
 });
 
+test("a secret that a course repeats is not shown", async () => {
+  const moodle = await startFakeMoodle();
+  const home = new Home();
+  const { vault } = await connect(home, moodle, "session", "key");
+  const { session, key } = await vault.read();
+  const secrets = [session?.cookies[0]?.value ?? "", key?.token ?? ""];
+  const [course] = moodle.courses;
+  assert.ok(course && secrets.every(({ length }) => length >= 16));
+  course.fullName = `Astronomie ${secrets.join(" ")}`;
+  const agent = await Agent.start(home.env);
+  try {
+    const { text } = await agent.call("my_courses");
+    assert.match(text, /"Astronomie … …"/);
+    assert.deepEqual(leaked(secrets, text), []);
+  } finally {
+    await agent.close();
+    await moodle.close();
+    home.remove();
+  }
+});
+
 test("a session that ends does not stop the calendar", async () => {
   const moodle = await startFakeMoodle();
   const home = new Home();

@@ -116,9 +116,9 @@ Cela protège moins : qui peut lire tes fichiers peut tout lire. Se connecter de
 
 Une fois connecté, ou une fois la clé enregistrée, demande à ton agent comme à un camarade :
 
-- *Qu'y a-t-il cette semaine dans le cours d'astronomie ?*
-- *Que demande la consigne du premier devoir, et pour quand ?*
-- *Lis le cours sur les comètes, et dis-moi quelle page explique leur queue.*
+- _Qu'y a-t-il cette semaine dans le cours d'astronomie ?_
+- _Que demande la consigne du premier devoir, et pour quand ?_
+- _Lis le cours sur les comètes, et dis-moi quelle page explique leur queue._
 
 Il a trois outils de plus pour cela :
 
