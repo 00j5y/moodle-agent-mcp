@@ -149,12 +149,13 @@ test("a Moodle key is checked, saved and followed", async () => {
 });
 
 test("no tool asks for a secret, or can receive one", async () => {
+  const notSecret = ["days", "course", "section", "item", "file", "part"];
   const agent = await Agent.start(home.env);
   try {
     for (const { name, inputSchema } of await agent.tools()) {
       const asked = Object.keys(inputSchema.properties ?? {});
       assert.ok(
-        asked.every((property) => property === "days"),
+        asked.every((property) => notSecret.includes(property)),
         name,
       );
     }
