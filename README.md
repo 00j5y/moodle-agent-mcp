@@ -60,7 +60,9 @@ Your agent then has three tools:
 | `recent_changes`     | Dates added, moved, renamed or no longer visible, over 7 days or the period you ask for |
 | `connection_status`  | Whether the calendar answers, and how old the data is                                   |
 
-A date that leaves the calendar is never called cancelled: Moodle does not say why it went away. Dates further than the exported period are unknown to the connector.
+A date that leaves the calendar is never called cancelled: Moodle does not say why it went away. While an entry of the calendar cannot be understood, removed dates cannot be detected: the answers say so, and a date missing from the last reading is marked as not confirmed.
+
+Dates further than the exported period are unknown to the connector, and every day brings some of them into view. With the 60-day link of step 2, they are told apart from the dates just added. When nothing settles it, for example with another period, the answer says that the date may be new or not.
 
 | Setting                     | Use                                                             |
 | --------------------------- | --------------------------------------------------------------- |
@@ -70,7 +72,7 @@ A date that leaves the calendar is never called cancelled: Moodle does not say w
 
 ## What stays on your computer
 
-The dates and their changes are kept in one file, shared by all your agents. The connector never writes the link there, nor in its messages. Moodle is asked at most once every 15 minutes, or one minute after a failure, and only when an agent asks a question.
+The dates and their changes are kept in one file, shared by all your agents. On Linux and macOS, it is closed to the other users of the computer before anything is written to it. The connector never writes the link there, nor in its messages. Moodle is asked at most once every 15 minutes, or one minute after a failure, and only when an agent asks a question.
 
 | System  | Folder                                                       |
 | ------- | ------------------------------------------------------------ |

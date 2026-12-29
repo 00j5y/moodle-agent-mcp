@@ -61,7 +61,9 @@ Ton agent a alors trois outils :
 | `recent_changes`     | Les dates ajoutées, déplacées, renommées ou plus visibles, sur 7 jours ou la période demandée |
 | `connection_status`  | Si le calendrier répond, et de quand datent les données                                       |
 
-Une date qui quitte le calendrier n'est jamais dite annulée : Moodle n'explique pas pourquoi elle a disparu. Les dates au-delà de la période exportée sont inconnues du connecteur.
+Une date qui quitte le calendrier n'est jamais dite annulée : Moodle n'explique pas pourquoi elle a disparu. Tant qu'un élément du calendrier est incompréhensible, les dates retirées ne peuvent pas être détectées : les réponses le disent, et une date absente de la dernière lecture est signalée comme non confirmée.
+
+Les dates au-delà de la période exportée sont inconnues du connecteur, et chaque jour en fait apparaître de nouvelles. Avec le lien sur 60 jours de l'étape 2, elles sont distinguées de celles qui viennent d'être ajoutées. Quand rien ne permet de trancher, par exemple avec une autre période, la réponse dit que la date est peut-être nouvelle, ou pas.
 
 | Réglage                     | Usage                                                              |
 | --------------------------- | ------------------------------------------------------------------ |
@@ -71,7 +73,7 @@ Une date qui quitte le calendrier n'est jamais dite annulée : Moodle n'explique
 
 ## Ce qui reste sur ton ordinateur
 
-Les dates et leurs changements sont gardés dans un seul fichier, commun à tous tes agents. Le connecteur n'y écrit jamais le lien, ni dans ses messages. Moodle est interrogé au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question.
+Les dates et leurs changements sont gardés dans un seul fichier, commun à tous tes agents. Sous Linux et macOS, il est fermé aux autres utilisateurs de l'ordinateur avant toute écriture. Le connecteur n'y écrit jamais le lien, ni dans ses messages. Moodle est interrogé au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question.
 
 | Système | Dossier                                                     |
 | ------- | ----------------------------------------------------------- |
