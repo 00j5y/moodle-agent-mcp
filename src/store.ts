@@ -206,12 +206,18 @@ export class Store {
    * Books the next reading, for one process only, and says when. Null when the
    * last one is recent enough or still going on. The clock is read once the
    * file is ours: another process may have read the calendar while we waited.
+   * A calendar that is not there is only created if `mayCreate`: what the user
+   * has just erased must not come back.
    */
-  claimReading(calendar: string, clock: () => number): number | null {
+  claimReading(
+    calendar: string,
+    clock: () => number,
+    mayCreate = true,
+  ): number | null {
     return atomically(this.#db, () => {
       const now = clock();
       const state = this.state(calendar);
-      if (state && !isReadingDue(state, now)) return null;
+      if (state ? !isReadingDue(state, now) : !mayCreate) return null;
       this.#db
         .prepare(
           `INSERT INTO calendar (id, attempted_at, running) VALUES (?, ?, 1)
@@ -220,6 +226,19 @@ export class Store {
         )
         .run(calendar, now);
       return now;
+    });
+  }
+
+  /** Undoes `claimReading`, as if nobody had asked. */
+  giveUpReading(calendar: string, claimedAt: number): void {
+    const claimed = "id = ? AND attempted_at = ? AND running = 1";
+    atomically(this.#db, () => {
+      this.#db
+        .prepare(`DELETE FROM calendar WHERE ${claimed} AND read_at IS NULL`)
+        .run(calendar, claimedAt);
+      this.#db
+        .prepare(`UPDATE calendar SET running = 0 WHERE ${claimed}`)
+        .run(calendar, claimedAt);
     });
   }
 

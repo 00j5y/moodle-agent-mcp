@@ -151,6 +151,8 @@ A link or a key can also come from standard input, never from the command.`,
       `The local data file cannot be used. Check the free space and the access rights: ${path}`,
     storeBusy: () =>
       "Another moodle-agent-mcp command is still running. Finish it, then try again.",
+    interrupted: () =>
+      "The connections of this computer were erased or changed while the calendar was being read. Nothing was kept from it. Ask again.",
     keychainMissing: () =>
       process.platform === "linux"
         ? "No keychain answers on this computer, so nothing was saved. On a Linux desktop, install secret-tool (package libsecret-tools or libsecret) and unlock the keyring. On a server, the --key-file option keeps the encryption key in a file of your account: it protects less, because whoever can read your files can read everything."
@@ -360,6 +362,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
       `Le fichier de données local est inutilisable. Vérifier la place libre et les droits d'accès : ${path}`,
     storeBusy: () =>
       "Une autre commande moodle-agent-mcp est encore en cours. La terminer, puis réessayer.",
+    interrupted: () =>
+      "Les connexions de cet ordinateur ont été effacées ou changées pendant la lecture du calendrier. Rien n'en a été gardé. Redemander.",
     keychainMissing: () =>
       process.platform === "linux"
         ? "Aucun trousseau ne répond sur cet ordinateur : rien n'a été enregistré. Sur un bureau Linux, installer secret-tool (paquet libsecret-tools ou libsecret) et déverrouiller le trousseau. Sur un serveur, l'option --key-file garde la clé de chiffrement dans un fichier du compte : cela protège moins, car qui peut lire vos fichiers peut tout lire."

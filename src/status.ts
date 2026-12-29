@@ -22,8 +22,16 @@ export async function withCalendar(
   use: (calendar: Calendar) => string,
 ): Promise<string> {
   const link = await connections.calendarLink();
+  const isCurrent = () =>
+    connections.calendarLink().then(
+      ({ id }) => id === link.id,
+      (error) => {
+        if (isNotSet(error)) return false;
+        throw error;
+      },
+    );
   return Store.use(dataFile, async (store) => {
-    const state = await updateCalendar(store, link, zone);
+    const state = await updateCalendar(store, link, zone, Date.now, isCurrent);
     if (state.readAt === null) throw state.problem ?? new Problem("unexpected");
     const now = Date.now();
     const present = new Presentation(messages, zone, now);
@@ -52,13 +60,15 @@ export async function connectionStatus(
     ({ store, state, id, present }) =>
       present.status(state, store.events(id), settings.dataFile),
   ).catch((error) => {
-    const { code } = error as Partial<Problem>;
     const text = explain(messages, error);
-    return code === "notConfigured" || code === "calendarNotSet"
-      ? text
-      : messages.calendarFailing(text);
+    return isNotSet(error) ? text : messages.calendarFailing(text);
   });
   return [calendar, ...(await others)].join("\n");
+}
+
+function isNotSet(error: unknown): boolean {
+  const { code } = error as Partial<Problem>;
+  return code === "notConfigured" || code === "calendarNotSet";
 }
 
 /** Never the message of an unknown error: it could quote anything. */

@@ -18,6 +18,7 @@ export type ProblemCode =
   | "storeNotPrivate"
   | "storeUnavailable"
   | "storeBusy"
+  | "interrupted"
   | "keychainMissing"
   | "keychainRefused"
   | "keyPlace"

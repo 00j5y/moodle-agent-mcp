@@ -4,12 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { CalendarLink } from "../src/calendar-link.ts";
+import type { Connections } from "../src/connections.ts";
 import { messagesFor } from "../src/messages.ts";
 import { Presentation } from "../src/presentation.ts";
 import { Problem, type ProblemCode } from "../src/problem.ts";
 import { updateCalendar } from "../src/reading.ts";
+import type { Settings } from "../src/settings.ts";
 import { READ_EVERY_MS, RETRY_AFTER_MS } from "../src/spacing.ts";
+import { withCalendar } from "../src/status.ts";
 import { type CalendarState, Store } from "../src/store.ts";
 import { TimeZone } from "../src/timezone.ts";
 import type { FakeEvent } from "./fake-moodle/data.ts";
@@ -408,6 +412,71 @@ test("reads once per interval, sooner after a failure", async () => {
   assert.equal(await count(RETRY_AFTER_MS - 1), 0);
   assert.equal(await count(1), 1);
   assert.equal(await count(-DAY_MS), 1, "the clock was set back");
+});
+
+test("signing out during a reading leaves nothing behind", async () => {
+  const link = new CalendarLink(moodle.calendarUrl);
+  const left = () =>
+    Store.use(file, (store) => [store.state(link.id), store.events(link.id)]);
+  // The very first reading: the second agent waits for the first one.
+  moodle.addFault({ path: CALENDAR, delayMs: 1_500, times: 1 });
+  const readings = Promise.allSettled([read(), read()]);
+  while (moodle.requests.length === 0) await sleep(10);
+  await Store.erase(file);
+  for (const reading of await readings) {
+    assert.equal(reading.status, "rejected");
+    assert.equal(reading.reason.code, "interrupted");
+  }
+  assert.deepEqual(await left(), [null, []]);
+
+  // The link had been taken, and was erased before the reading was booked.
+  moodle.requests.length = 0;
+  const readAfter = (isCurrent: () => Promise<boolean>) =>
+    Store.use(file, (store) =>
+      updateCalendar(store, link, zone, () => now, isCurrent),
+    );
+  const interrupted = { code: "interrupted" };
+  await assert.rejects(
+    readAfter(async () => false),
+    interrupted,
+  );
+  await assert.rejects(
+    readAfter(() => Promise.reject(new Problem("storeBusy"))),
+    { code: "storeBusy" },
+  );
+  assert.deepEqual(moodle.requests, []);
+  assert.deepEqual(await left(), [null, []]);
+
+  // A link that was only changed keeps its history.
+  await read();
+  now += READ_EVERY_MS;
+  await assert.rejects(
+    readAfter(async () => false),
+    interrupted,
+  );
+  assert.equal(moodle.requests.length, 1);
+  assert.deepEqual(await known(), ["101", "102", "103"]);
+  now += READ_EVERY_MS;
+  assert.equal((await read()).readAt, now, "nothing is left as going on");
+});
+
+test("a tool that took the link before signing out keeps nothing", async () => {
+  const link = new CalendarLink(moodle.calendarUrl);
+  let asked = 0;
+  const connections = {
+    async calendarLink() {
+      asked += 1;
+      if (asked > 1) throw new Problem("notConfigured");
+      return link;
+    },
+  } as unknown as Connections;
+  const settings = { zone, dataFile: file } as Settings;
+  await assert.rejects(
+    withCalendar(connections, settings, messagesFor("en"), () => "read"),
+    { code: "interrupted" },
+  );
+  assert.deepEqual(moodle.requests, []);
+  assert.equal(await Store.use(file, (store) => store.state(link.id)), null);
 });
 
 test("a reading whose process died, or slept, does no harm", async () => {
