@@ -70,6 +70,8 @@ const en = {
       `The local data file is damaged and cannot be read. Nothing was erased. To start again without it, move it elsewhere: ${path}`,
     storeTooNew: (path) =>
       `The local data file comes from a newer version of moodle-agent-mcp. Update it. File: ${path}`,
+    storeNotPrivate: (path) =>
+      `Other users of this computer can open the local data file, and the system refused to change that. Nothing was written to it. Give access to your user account only, or move it elsewhere: ${path}`,
     storeUnavailable: (path) =>
       `The local data file cannot be used. Check the free space and the access rights: ${path}`,
   } as Record<ProblemCode, (detail: string) => string>,
@@ -146,6 +148,8 @@ const fr: Messages = {
       `Le fichier de données local est abîmé et illisible. Rien n'a été effacé. Pour repartir sans lui, le déplacer ailleurs : ${path}`,
     storeTooNew: (path) =>
       `Le fichier de données local vient d'une version plus récente de moodle-agent-mcp. Le mettre à jour. Fichier : ${path}`,
+    storeNotPrivate: (path) =>
+      `D'autres utilisateurs de cet ordinateur peuvent ouvrir le fichier de données local, et le système a refusé de changer cela. Rien n'y a été écrit. Réserver l'accès à son propre compte, ou le déplacer ailleurs : ${path}`,
     storeUnavailable: (path) =>
       `Le fichier de données local est inutilisable. Vérifier la place libre et les droits d'accès : ${path}`,
   },
