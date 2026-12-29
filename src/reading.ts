@@ -19,10 +19,8 @@ export async function updateCalendar(
   clock: () => number = Date.now,
 ): Promise<CalendarState> {
   for (;;) {
-    const now = clock();
-    if (store.claimReading(link.id, now)) {
-      await readCalendar(store, link, zone, now);
-    }
+    const claimedAt = store.claimReading(link.id, clock);
+    if (claimedAt !== null) await readCalendar(store, link, zone, claimedAt);
     const state = store.state(link.id);
     if (!state) throw new Problem("unexpected");
     // Another agent is doing the very first reading: nothing to show before.

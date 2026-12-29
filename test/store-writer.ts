@@ -10,7 +10,7 @@ await Store.use(file, async (store) => {
     await sleep(5);
     // A far later time each turn, so that the next reading is always due.
     const now = (store.state("shared")?.attemptedAt ?? 0) + 3_600_000;
-    if (!store.claimReading("shared", now)) continue;
+    if (store.claimReading("shared", () => now) === null) continue;
     turn++;
     const events = Array.from({ length: 300 }, (_, index) => ({
       uid: `${index}`,
