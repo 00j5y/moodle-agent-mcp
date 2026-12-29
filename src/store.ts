@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import * as z from "zod";
 import {
@@ -7,16 +8,18 @@ import {
   type KnownEvent,
 } from "./changes.ts";
 import type { Calendar } from "./ical.ts";
-import { atomically, fileProblem, openDatabase } from "./private-file.ts";
+import {
+  atomically,
+  fileProblem,
+  isBeyondUse,
+  openDatabase,
+  removeDatabase,
+} from "./private-file.ts";
 import { Problem, type ProblemCode } from "./problem.ts";
+import { isDue, wasSetBack } from "./spacing.ts";
 
-/** After a good reading, and after a failed one. */
-export const READ_EVERY_MS = 15 * 60_000;
-export const RETRY_AFTER_MS = 60_000;
 /** Longer than a download can last: past this, its process has died. */
 const ABANDONED_AFTER_MS = 30_000;
-/** Computers adjust their clock by a little all the time: not a set back. */
-const CLOCK_ADJUSTMENT_MS = 60_000;
 
 // Reminders will read this file from another process. Instants are in
 // milliseconds since 1970; see `EventTime` for the start and end of events.
@@ -110,6 +113,23 @@ export class Store {
     }
   }
 
+  /** Forgets every calendar, even if the file is damaged. */
+  static async erase(path: string): Promise<void> {
+    if (!existsSync(path)) return;
+    try {
+      await Store.use(path, (store) =>
+        atomically(store.#db, () =>
+          store.#db.exec(
+            "DELETE FROM change; DELETE FROM event; DELETE FROM calendar",
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!isBeyondUse(error)) throw error;
+      removeDatabase(path);
+    }
+  }
+
   state(calendar: string): CalendarState | null {
     const row = this.#db
       .prepare("SELECT * FROM calendar WHERE id = ?")
@@ -174,6 +194,17 @@ export class Store {
         .run(calendar, now);
       return now;
     });
+  }
+
+  /** The link was changed: what went wrong with the last one is over. */
+  forgetFailure(calendar: string): void {
+    this.#db
+      .prepare(
+        `UPDATE calendar SET attempted_at = 0, problem = NULL,
+          problem_detail = NULL
+          WHERE id = ? AND running = 0 AND problem IS NOT NULL`,
+      )
+      .run(calendar);
   }
 
   /** `claimedAt` is the time given by `claimReading`. */
@@ -255,8 +286,8 @@ export class Store {
 }
 
 function isReadingDue(state: CalendarState, now: number): boolean {
-  const age = now - state.attemptedAt;
-  if (age < -CLOCK_ADJUSTMENT_MS) return true; // The clock was set back.
-  if (state.running) return age >= ABANDONED_AFTER_MS;
-  return age >= (state.problem ? RETRY_AFTER_MS : READ_EVERY_MS);
+  if (state.running && !wasSetBack(state.attemptedAt, now)) {
+    return now - state.attemptedAt >= ABANDONED_AFTER_MS;
+  }
+  return isDue(state.attemptedAt, state.problem !== null, now);
 }

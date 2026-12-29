@@ -9,12 +9,8 @@ import { messagesFor } from "../src/messages.ts";
 import { Presentation } from "../src/presentation.ts";
 import { Problem, type ProblemCode } from "../src/problem.ts";
 import { updateCalendar } from "../src/reading.ts";
-import {
-  type CalendarState,
-  READ_EVERY_MS,
-  RETRY_AFTER_MS,
-  Store,
-} from "../src/store.ts";
+import { READ_EVERY_MS, RETRY_AFTER_MS } from "../src/spacing.ts";
+import { type CalendarState, Store } from "../src/store.ts";
 import { TimeZone } from "../src/timezone.ts";
 import type { FakeEvent } from "./fake-moodle/data.ts";
 import {
