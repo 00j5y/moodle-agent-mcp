@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,6 +10,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CalendarLink } from "../src/calendar-link.ts";
 import type { Connections } from "../src/connections.ts";
+import { get } from "../src/http.ts";
 import { messagesFor } from "../src/messages.ts";
 import { Presentation } from "../src/presentation.ts";
 import { Problem, type ProblemCode } from "../src/problem.ts";
@@ -328,7 +332,8 @@ test("a failed reading keeps what was known and says what went wrong", async () 
     now += READ_EVERY_MS;
     const readAt = now;
     const { problem, readAt: lastGood } = await read();
-    assert.equal(problem?.code, code, JSON.stringify(fault).slice(0, 80));
+    const said = `${problem?.detail} after ${JSON.stringify(fault).slice(0, 80)}`;
+    assert.equal(problem?.code, code, said);
     assert.ok(lastGood && lastGood < readAt, "the data keeps its age");
     assert.deepEqual(await known(), ["101", "102", "103"]);
     moodle.clearFaults();
@@ -336,6 +341,28 @@ test("a failed reading keeps what was known and says what went wrong", async () 
     assert.equal((await read()).problem, null);
   }
   assert.deepEqual(await news(), [], "no failure looks like a change");
+});
+
+test("a connection that Moodle has closed since is not used again", async () => {
+  const served = new Set<Socket>();
+  const server = createServer(({ socket }, response) => {
+    if (served.has(socket)) return socket.resetAndDestroy();
+    served.add(socket);
+    response.setHeader("connection", "keep-alive");
+    response.end("");
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const { port } = server.address() as AddressInfo;
+  try {
+    for (const _ of [1, 2, 3]) {
+      const { status } = await get(new URL(`http://127.0.0.1:${port}/`));
+      assert.equal(status, 200);
+    }
+    assert.equal(served.size, 3);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test("a slow Moodle is given up on", async () => {

@@ -42,7 +42,13 @@ export async function get(
   try {
     const response = await fetch(url, {
       redirect: "manual",
-      headers: { "user-agent": USER_AGENT, ...(cookie && { cookie }) },
+      headers: {
+        "user-agent": USER_AGENT,
+        // A connection kept from the last request may be closed at the other
+        // end, unnoticed after a computer slept: Moodle would look down.
+        connection: "close",
+        ...(cookie && { cookie }),
+      },
       signal: cancelled ? AbortSignal.any([cancelled, timeout]) : timeout,
     });
     const { status, headers } = response;
