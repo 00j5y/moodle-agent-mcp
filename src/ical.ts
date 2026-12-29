@@ -1,0 +1,122 @@
+import { Problem } from "./problem.ts";
+import { type EventTime, isAllDay, TimeZone } from "./timezone.ts";
+
+export interface CalendarEvent {
+  uid: string;
+  title: string;
+  description: string;
+  /** Short name of the course, empty when there is none. */
+  course: string;
+  start: EventTime;
+  /** Null for a deadline. For whole days, the day after the last one. */
+  end: EventTime | null;
+}
+
+export interface Calendar {
+  events: CalendarEvent[];
+  /** Entries left out because their date or identifier made no sense. */
+  unreadable: number;
+}
+
+interface Property {
+  params: string;
+  value: string;
+}
+
+const DAY_MS = 86_400_000;
+const LINE = /^([\w-]+)((?:;(?:"[^"]*"|[^":])*)?):(.*)$/;
+const DATE = /^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)(Z?))?$/;
+/** Moodle writes each date of a series apart and never sends these. */
+const RECURRENCE = ["RRULE", "RDATE", "RECURRENCE-ID"];
+
+/** `zone` is used for the rare times written without any time zone. */
+export function parseCalendar(text: string, zone: TimeZone): Calendar {
+  if (!/^BEGIN:VCALENDAR\r?\n/i.test(text)) throw new Problem("notCalendar");
+
+  const events = new Map<string, CalendarEvent>();
+  const open: string[] = [];
+  let properties = new Map<string, Property>();
+  let unreadable = 0;
+  // A line that starts with a space or a tab continues the previous one.
+  for (const line of text.replace(/\r?\n[ \t]/g, "").split(/\r?\n/)) {
+    const [, rawName = "", params = "", value = ""] = LINE.exec(line) ?? [];
+    const name = rawName.toUpperCase();
+    if (name === "BEGIN") {
+      open.push(value.toUpperCase());
+      if (open.at(-1) === "VEVENT") properties = new Map();
+    } else if (name === "END") {
+      const component = open.pop();
+      if (component !== value.toUpperCase()) throw new Problem("truncated");
+      if (component !== "VEVENT") continue;
+      const event = toEvent(properties, zone);
+      if (event) events.set(event.uid, event);
+      else unreadable += 1;
+    } else if (open.at(-1) === "VEVENT") {
+      properties.set(name, { params, value });
+    }
+  }
+  if (open.length > 0) throw new Problem("truncated");
+  return { events: [...events.values()], unreadable };
+}
+
+function toEvent(
+  properties: Map<string, Property>,
+  zone: TimeZone,
+): CalendarEvent | null {
+  const text = (name: string) =>
+    unescapeText(properties.get(name)?.value ?? "");
+  const uid = text("UID");
+  const start = toTime(properties.get("DTSTART"), zone);
+  if (!uid || !start || RECURRENCE.some((name) => properties.has(name))) {
+    return null;
+  }
+  const end = toTime(properties.get("DTEND"), zone);
+  return {
+    uid,
+    title: text("SUMMARY"),
+    description: text("DESCRIPTION"),
+    course: text("CATEGORIES"),
+    start,
+    end: end && lasts(start, end) ? end : null,
+  };
+}
+
+/** Moodle ends a deadline when it starts; a single whole day needs no end. */
+function lasts(start: EventTime, end: EventTime): boolean {
+  if (isAllDay(start) !== isAllDay(end)) return false;
+  const length = Date.parse(end) - Date.parse(start);
+  return length > (isAllDay(start) ? DAY_MS : 0);
+}
+
+function toTime(
+  property: Property | undefined,
+  defaultZone: TimeZone,
+): EventTime | null {
+  const [, year, month, day, hour, minute, second, utc] =
+    DATE.exec(property?.value ?? "") ?? [];
+  if (!property || !year) return null;
+  const date = `${year}-${month}-${day}`;
+  const wall = `${date}T${hour ?? "00"}:${minute ?? "00"}:${second ?? "00"}.000Z`;
+  const local = Date.parse(wall);
+  // Refuses 31 February, which Date.parse can turn into 3 March.
+  if (Number.isNaN(local) || new Date(local).toISOString() !== wall) {
+    return null;
+  }
+  if (!hour) return date;
+  if (utc) return wall;
+  const [, quoted, plain] =
+    /;TZID=(?:"([^"]*)"|([^;]*))/i.exec(property.params) ?? [];
+  const name = quoted ?? plain;
+  try {
+    const zone = name ? new TimeZone(name) : defaultZone;
+    return new Date(zone.toInstant(local)).toISOString();
+  } catch {
+    return null;
+  }
+}
+
+function unescapeText(value: string): string {
+  return value.replace(/\\([\\,;nN])/g, (_, character: string) =>
+    character.toLowerCase() === "n" ? "\n" : character,
+  );
+}
