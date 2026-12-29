@@ -7,7 +7,7 @@ import type { BrowserCookie } from "../src/browser.ts";
 import { callMoodle, checkKey } from "../src/moodle-key.ts";
 import type { ProblemCode } from "../src/problem.ts";
 import { checkSession, isPastSignIn, isSessionCookie } from "../src/session.ts";
-import { ownCookies } from "../src/sign-in.ts";
+import { ownCookies, tryEach } from "../src/sign-in.ts";
 import { MoodleSite } from "../src/site.ts";
 import type { Cookie } from "../src/vault.ts";
 import { Browser } from "./fake-moodle/browser.ts";
@@ -332,6 +332,30 @@ test("keeps the session cookie of Moodle, and no other", () => {
   ]) {
     assert.equal(isSessionCookie(name), false, name);
   }
+});
+
+test("tries the sessions one at a time, and keeps the one that works", async () => {
+  const [good] = await signedIn();
+  assert.ok(good);
+  const other = { name: "MoodleSessionOther", value: "of another site" };
+  const { signal } = new AbortController();
+  // A browser gives them in no order.
+  for (const [cookies, checks] of [
+    [[good, other], 1],
+    [[other, good], 2],
+  ] as const) {
+    moodle.requests.length = 0;
+    const { accepted } = await tryEach(site, [...cookies], signal);
+    assert.deepEqual(accepted, [good]);
+    assert.equal(moodle.requests.length, checks);
+    assert.ok(moodle.requests.every((request) => request.cookies.length === 1));
+  }
+  const { accepted, problems } = await tryEach(site, [other], signal);
+  assert.equal(accepted, null);
+  assert.deepEqual(
+    problems.map(({ code }) => code),
+    ["sessionExpired"],
+  );
 });
 
 test("takes from the browser the sessions sent to Moodle only", () => {

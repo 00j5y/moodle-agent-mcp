@@ -74,7 +74,11 @@ export async function signIn(
  * Each one alone: there can be one of Moodle and one of a wider domain, that
  * another site gave. Only the one that opens the dashboard is kept.
  */
-async function tryEach(site: MoodleSite, cookies: Cookie[], over: AbortSignal) {
+export async function tryEach(
+  site: MoodleSite,
+  cookies: Cookie[],
+  over: AbortSignal,
+) {
   const problems: Problem[] = [];
   for (const cookie of cookies) {
     const checked = await checkSession(site, [cookie], over);
