@@ -1,12 +1,15 @@
 import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
+import { Connections } from "./connections.ts";
 import type { Messages } from "./messages.ts";
-import { Presentation } from "./presentation.ts";
-import { Problem } from "./problem.ts";
-import { updateCalendar } from "./reading.ts";
 import { readSettings } from "./settings.ts";
-import { type CalendarState, Store } from "./store.ts";
+import {
+  type Calendar,
+  connectionStatus,
+  explain,
+  withCalendar,
+} from "./status.ts";
 
 const { name, version } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -15,47 +18,39 @@ const { name, version } = JSON.parse(
 const DAY_MS = 86_400_000;
 const annotations = { readOnlyHint: true, openWorldHint: true };
 
-interface Context {
-  store: Store;
-  state: CalendarState;
-  calendar: string;
-  dataFile: string;
-  now: number;
-  present: Presentation;
-}
-
 export function createServer(
   messages: Messages,
   env: NodeJS.ProcessEnv,
 ): McpServer {
   const server = new McpServer({ name, version });
 
+  let connections: Connections | undefined;
+
+  /** The environment does not change, so the keychain is asked only once. */
+  function open() {
+    const settings = readSettings(env);
+    connections ??= new Connections(settings);
+    return { connections, settings };
+  }
+
   /** Answers from an up-to-date calendar, or explains why it cannot. */
-  async function answer(write: (context: Context) => string) {
+  async function answer(write: (calendar: Calendar) => string) {
     try {
-      const { link, zone, dataFile } = readSettings(env);
-      const text = await Store.use(dataFile, async (store) => {
-        const state = await updateCalendar(store, link, zone);
-        if (state.readAt === null) {
-          throw state.problem ?? new Problem("unexpected");
-        }
-        const now = Date.now();
-        const present = new Presentation(messages, zone, now);
-        return write({
-          store,
-          state,
-          calendar: link.id,
-          dataFile,
-          now,
-          present,
-        });
-      });
+      const { connections, settings } = open();
+      const text = await withCalendar(connections, settings, messages, write);
       return { content: [{ type: "text" as const, text }] };
     } catch (error) {
-      const { code, detail } =
-        error instanceof Problem ? error : new Problem("unexpected");
-      const text = messages.problems[code](detail);
+      const text = explain(messages, error);
       return { content: [{ type: "text" as const, text }], isError: true };
+    }
+  }
+
+  async function status(): Promise<string> {
+    try {
+      const { connections, settings } = open();
+      return await connectionStatus(connections, settings, messages);
+    } catch (error) {
+      return explain(messages, error);
     }
   }
 
@@ -66,14 +61,8 @@ export function createServer(
       description: messages.statusDescription,
       annotations,
     },
-    async () => {
-      const status = await answer(
-        ({ store, state, calendar, dataFile, present }) =>
-          present.status(state, store.events(calendar), dataFile),
-      );
-      // Saying that something is wrong is what this tool is for.
-      return { content: status.content };
-    },
+    // Saying that something is wrong is what this tool is for: no error.
+    async () => ({ content: [{ type: "text", text: await status() }] }),
   );
 
   server.registerTool(
@@ -93,8 +82,8 @@ export function createServer(
       annotations,
     },
     ({ days }) =>
-      answer(({ store, state, calendar, present }) =>
-        present.deadlines(state, store.events(calendar), days),
+      answer(({ store, state, id, present }) =>
+        present.deadlines(state, store.events(id), days),
       ),
   );
 
@@ -115,8 +104,8 @@ export function createServer(
       annotations,
     },
     ({ days }) =>
-      answer(({ store, state, calendar, now, present }) =>
-        present.changes(state, store.changes(calendar, now - days * DAY_MS)),
+      answer(({ store, state, id, now, present }) =>
+        present.changes(state, store.changes(id, now - days * DAY_MS)),
       ),
   );
 

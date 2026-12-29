@@ -1,6 +1,7 @@
 import type { KnownEvent } from "./changes.ts";
 import type { CalendarEvent } from "./ical.ts";
 import type { Messages } from "./messages.ts";
+import type { ProblemCode } from "./problem.ts";
 import type { CalendarState, DetectedChange } from "./store.ts";
 import {
   addDays,
@@ -9,6 +10,7 @@ import {
   isAllDay,
   type TimeZone,
 } from "./timezone.ts";
+import type { Health, MoodleKey, Session } from "./vault.ts";
 
 const DAY_MS = 86_400_000;
 const MAX_ITEMS = 50;
@@ -95,6 +97,33 @@ export class Presentation {
       text.timezone(this.#zone.name),
       text.dataFile(path),
     ].join("\n");
+  }
+
+  session(session: Session | undefined): string {
+    const { moodleSession, sessionNotSet } = this.#messages;
+    if (!session) return sessionNotSet;
+    return this.#connection(moodleSession, session.site, session.health);
+  }
+
+  key(key: MoodleKey | undefined): string {
+    const { moodleKey, keyNotSet } = this.#messages;
+    if (!key) return keyNotSet;
+    return this.#connection(moodleKey, key.site, key.health);
+  }
+
+  /** Its state, the date of the last check and what to do. */
+  #connection(name: string, site: string, health: Health): string {
+    const { active, expired, failing, lastCheck, lastSuccess } = this.#messages;
+    const { attemptedAt, okAt, problem } = health;
+    const isOver =
+      problem?.code === "sessionExpired" || problem?.code === "keyRefused";
+    const explain = this.#messages.problems[problem?.code as ProblemCode];
+    return [
+      `${name} (${site}): ${problem ? (isOver ? expired : failing) : active}`,
+      ...(problem && explain ? [explain(problem.detail)] : []),
+      lastCheck(this.#readable(attemptedAt)),
+      ...(problem && okAt !== null ? [lastSuccess(this.#readable(okAt))] : []),
+    ].join(" ");
   }
 
   /** JSON keeps texts from Moodle inside quotes: they cannot fake the rest. */
