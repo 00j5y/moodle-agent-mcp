@@ -15,6 +15,12 @@ export interface Answer {
   body: Buffer;
 }
 
+interface Options {
+  cookie?: string;
+  timeoutMs?: number | undefined;
+  cancelled?: AbortSignal | undefined;
+}
+
 /** `https`, or this computer itself. Nothing is sent to other addresses. */
 export function isSafe({ protocol, hostname }: URL): boolean {
   return (
@@ -29,15 +35,15 @@ export function isSafe({ protocol, hostname }: URL): boolean {
  */
 export async function get(
   url: URL,
-  cookie = "",
-  timeoutMs = TIMEOUT_MS,
+  { cookie = "", timeoutMs = TIMEOUT_MS, cancelled }: Options = {},
 ): Promise<Answer> {
   if (!isSafe(url)) throw new Problem("insecureLink");
+  const timeout = AbortSignal.timeout(timeoutMs);
   try {
     const response = await fetch(url, {
       redirect: "manual",
       headers: { "user-agent": USER_AGENT, ...(cookie && { cookie }) },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: cancelled ? AbortSignal.any([cancelled, timeout]) : timeout,
     });
     const { status, headers } = response;
     if (status !== 200) await response.body?.cancel();

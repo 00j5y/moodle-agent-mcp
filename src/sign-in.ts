@@ -36,8 +36,9 @@ export async function signIn(
       const attempt = JSON.stringify([page?.url, cookies]);
       if (hasSession(cookies) && attempt !== tried) {
         tried = attempt;
-        const checked = await checkSession(site, cookies);
+        const checked = await checkSession(site, cookies, over);
         if (!checked.problem) return checked.cookies;
+        if (over.aborted) stop();
         // A visitor, or somebody with one more step to go through.
         const { code } = checked.problem;
         if (code !== "sessionExpired" && code !== "stepRequired") {

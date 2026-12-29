@@ -34,13 +34,14 @@ export function isPastSignIn(site: MoodleSite, url: URL): boolean {
 export async function checkSession(
   site: MoodleSite,
   cookies: Cookie[],
+  cancelled?: AbortSignal,
 ): Promise<{ cookies: Cookie[]; problem: Problem | null }> {
   let current = cookies;
   try {
     let url = site.page("/my/");
     for (let hops = 0; hops <= MAX_REDIRECTS; hops += 1) {
       const header = current.map(({ name, value }) => `${name}=${value}`);
-      const answer = await get(url, header.join("; "));
+      const answer = await get(url, { cookie: header.join("; "), cancelled });
       current = renew(site, current, answer.setCookies);
       if (answer.location === null) {
         if (answer.status !== 200) {

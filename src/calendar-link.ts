@@ -39,7 +39,7 @@ export class CalendarLink {
 
   /** Reads the calendar with a single GET. Throws only `Problem`s. */
   async download(timeoutMs?: number): Promise<Buffer> {
-    const { status, location, body } = await get(this.#url, "", timeoutMs);
+    const { status, location, body } = await get(this.#url, { timeoutMs });
     // A redirect could take the key to another site: never followed.
     if (location !== null) throw new Problem("redirected");
     if (status !== 200) throw new Problem("httpStatus", `${status}`);
