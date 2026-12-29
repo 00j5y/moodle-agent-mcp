@@ -21,7 +21,7 @@ Il lit les dates de rendu de ton calendrier. Il n'écrit jamais sur Moodle.</p>
 </div>
 
 > [!IMPORTANT]
-> En développement, et pas sur npm : pour l'instant, il faut le compiler soi-même. Il n'a été essayé que sur un faux Moodle, jamais sur un vrai site.
+> En développement, et pas sur npm : pour l'instant, il faut le compiler soi-même. Il n'a été essayé que sur un faux Moodle et sur un vrai, installé pour cela avec des données inventées, jamais sur le site d'un établissement.
 
 ## Lecture seule par construction
 
@@ -171,7 +171,7 @@ Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGE
 
 ## État
 
-**Fonctionne aujourd'hui :** prochaines échéances et changements, à partir d'un lien d'export de calendrier. Réglage par commandes, connexion par navigateur et clé Moodle, essayés sous Linux avec un faux Moodle.
+**Fonctionne aujourd'hui :** prochaines échéances et changements, à partir d'un lien d'export de calendrier. Réglage par commandes, connexion par navigateur et clé Moodle, essayés sous Linux avec un faux Moodle et un Moodle de test.
 
 **Pas encore là :** cours, documents et rappels.
 

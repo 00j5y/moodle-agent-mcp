@@ -21,7 +21,7 @@ It reads the due dates in your calendar. It never writes to Moodle.</p>
 </div>
 
 > [!IMPORTANT]
-> In development, and not on npm: for now you build it yourself. It has only been tried against a fake Moodle, never against a real site.
+> In development, and not on npm: for now you build it yourself. It has only been tried on a fake Moodle, and on a real one installed for that with invented data, never on the site of an institution.
 
 ## Read only by design
 
@@ -170,7 +170,7 @@ After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST
 
 ## Status
 
-**Works today:** upcoming deadlines and changes, from a calendar export link. Setup by command, sign-in with a browser and Moodle key, tried on Linux with a fake Moodle.
+**Works today:** upcoming deadlines and changes, from a calendar export link. Setup by command, sign-in with a browser and Moodle key, tried on Linux with a fake Moodle and a test Moodle.
 
 **Not there yet:** courses, documents and reminders.
 
