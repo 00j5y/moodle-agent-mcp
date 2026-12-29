@@ -115,8 +115,8 @@ A link or a key can also come from standard input, never from the command.`,
     `The encryption key is in a file of your account: ${path}. Whoever can read your files can read everything saved here.`,
   signedOut:
     "Erased from this computer: the calendar link, the session, the Moodle key and the known dates. Nothing was sent to Moodle: the session can stay valid there until it expires. If an agent's settings hold MOODLE_AGENT_CALENDAR_URL, remove it there too.",
-  keyLeft: (problem: string) =>
-    `The encryption key could not be erased from the keychain. Alone, it opens nothing. To remove it by hand, look for "moodle-agent-mcp" in the keychain. ${problem}`,
+  keyLeft:
+    'The encryption key could not be erased from the keychain, which is locked, refused access or does not answer. Alone, it opens nothing. To remove it by hand, unlock the keychain and look for "moodle-agent-mcp" there.',
 
   problems: {
     notConfigured: () =>
@@ -327,8 +327,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
     `La clé de chiffrement est dans un fichier du compte : ${path}. Qui peut lire vos fichiers peut lire tout ce qui est enregistré ici.`,
   signedOut:
     "Effacés de cet ordinateur : le lien du calendrier, la session, la clé Moodle et les dates connues. Rien n'a été envoyé à Moodle : la session peut y rester valable jusqu'à son expiration. Si les réglages d'un agent contiennent MOODLE_AGENT_CALENDAR_URL, l'enlever là aussi.",
-  keyLeft: (problem) =>
-    `La clé de chiffrement n'a pas pu être effacée du trousseau. Seule, elle n'ouvre rien. Pour l'enlever à la main, chercher « moodle-agent-mcp » dans le trousseau. ${problem}`,
+  keyLeft:
+    "La clé de chiffrement n'a pas pu être effacée du trousseau, qui est verrouillé, a refusé l'accès ou ne répond pas. Seule, elle n'ouvre rien. Pour l'enlever à la main, déverrouiller le trousseau et y chercher « moodle-agent-mcp ».",
 
   problems: {
     notConfigured: () =>

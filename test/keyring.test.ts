@@ -178,6 +178,7 @@ test(
     keyring.set("locked");
     const left = await home.run(["signout"], "", env);
     assert.match(left, /Erased.*could not be erased from the keychain/s);
+    assert.doesNotMatch(left, /Nothing was erased/);
     keyring.set("open");
     assert.match(await home.ask("connection_status", env), /^Not configured/);
   },

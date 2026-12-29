@@ -192,7 +192,7 @@ async function signout(context: Context): Promise<void> {
   }
   say(messages.signedOut);
   if (keyProblem.status === "fulfilled" && keyProblem.value) {
-    say(messages.keyLeft(explain(messages, keyProblem.value)));
+    say(messages.keyLeft);
   }
   if (profiles.status === "fulfilled" && profiles.value.length > 0) {
     throw new Problem("profileLeft", profiles.value.join(", "));
