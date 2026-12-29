@@ -271,9 +271,11 @@ test("signing in with a browser", {
           assert.equal(code, 1);
           assert.match(said, /window was closed/);
           assert.deepEqual(profiles(home), []);
+          // The program that saves the crash ends a little after the browser.
+          await browserGone(home);
+          assert.deepEqual(profileFolders(home), [], "nothing came back");
           assert.ok(!home.files().some((path) => path.endsWith(".dmp")));
           assertNothingLeaked(moodle, home, said);
-          assert.deepEqual(await browserOf(home), []);
         }),
     ),
 
