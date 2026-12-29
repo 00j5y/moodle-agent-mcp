@@ -3,6 +3,8 @@ import { Problem } from "./problem.ts";
 export const USER_AGENT = "moodle-agent-mcp";
 const TIMEOUT_MS = 20_000;
 const MAX_BYTES = 5_000_000;
+/** For a document, instead of a page. */
+export const DOWNLOAD = { maxBytes: 50_000_000, timeoutMs: 25_000 };
 const REDIRECTS = [301, 302, 303, 307, 308];
 const LOOPBACK = ["127.0.0.1", "[::1]", "localhost"];
 
@@ -11,13 +13,16 @@ export interface Answer {
   /** Where a redirect leads. Never followed here: it could be another site. */
   location: string | null;
   setCookies: string[];
+  /** Without its parameters. */
+  contentType: string;
   /** Empty unless the status is 200. */
   body: Buffer;
 }
 
-interface Options {
+export interface Options {
   cookie?: string;
   timeoutMs?: number | undefined;
+  maxBytes?: number | undefined;
   cancelled?: AbortSignal | undefined;
 }
 
@@ -35,7 +40,12 @@ export function isSafe({ protocol, hostname }: URL): boolean {
  */
 export async function get(
   url: URL,
-  { cookie = "", timeoutMs = TIMEOUT_MS, cancelled }: Options = {},
+  {
+    cookie = "",
+    timeoutMs = TIMEOUT_MS,
+    maxBytes = MAX_BYTES,
+    cancelled,
+  }: Options = {},
 ): Promise<Answer> {
   if (!isSafe(url)) throw new Problem("insecureLink");
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -51,19 +61,21 @@ export async function get(
       status,
       location: REDIRECTS.includes(status) ? headers.get("location") : null,
       setCookies: headers.getSetCookie(),
-      body: status === 200 ? await readBody(response) : Buffer.alloc(0),
+      contentType: (headers.get("content-type") ?? "").replace(/\s*;.*/s, ""),
+      body:
+        status === 200 ? await readBody(response, maxBytes) : Buffer.alloc(0),
     };
   } catch (error) {
     throw error instanceof Problem ? error : networkProblem(error);
   }
 }
 
-async function readBody(response: Response): Promise<Buffer> {
+async function readBody(response: Response, maxBytes: number): Promise<Buffer> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of response.body ?? []) {
     size += chunk.length;
-    if (size > MAX_BYTES) throw new Problem("tooBig");
+    if (size > maxBytes) throw new Problem("tooBig");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);

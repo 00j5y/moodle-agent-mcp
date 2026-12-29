@@ -23,6 +23,15 @@ export function hasClass(element: HtmlElement, name: string): boolean {
   return (element.attribs.class ?? "").split(/\s+/).includes(name);
 }
 
+/** The nearest element around this one that passes the test. */
+export function closest(element: HtmlElement, test: Test): HtmlElement | null {
+  let { parent } = element;
+  while (parent && !("attribs" in parent && test(parent))) {
+    parent = parent.parent;
+  }
+  return parent as HtmlElement | null;
+}
+
 /** What readers do not see, or that is not text. */
 const LEFT_OUT = new Set(
   "head title script style noscript template svg iframe object select textarea".split(

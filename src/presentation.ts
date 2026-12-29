@@ -1,4 +1,5 @@
 import type { KnownEvent } from "./changes.ts";
+import { clean } from "./cleaning.ts";
 import type { CalendarEvent } from "./ical.ts";
 import type { Messages } from "./messages.ts";
 import type { ProblemCode } from "./problem.ts";
@@ -205,19 +206,4 @@ export class Presentation {
  */
 function isUnconfirmed(state: CalendarState, event: KnownEvent): boolean {
   return state.readAt !== null && event.seenAt !== state.readAt;
-}
-
-/** Only changes how the character before them looks, as in some emojis. */
-const VARIATIONS = /\p{Variation_Selector}/gu;
-/** Invisible or blank, but Unicode does not count the last two as such. */
-const INVISIBLE =
-  /[^\P{C}\n]|\p{Z}|\p{Default_Ignorable_Code_Point}|[\u2800\u{1d159}]/gu;
-
-/** Drops invisible characters, which can hide text from the user. */
-function clean(text: string, maxLength: number): string {
-  const visible = text.replace(VARIATIONS, "").replace(INVISIBLE, " ");
-  const characters = [...visible.trim()];
-  return characters.length > maxLength
-    ? `${characters.slice(0, maxLength).join("")}…`
-    : characters.join("");
 }

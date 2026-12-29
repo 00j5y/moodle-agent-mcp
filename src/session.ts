@@ -1,4 +1,4 @@
-import { get } from "./http.ts";
+import { get, type Options } from "./http.ts";
 import { Problem } from "./problem.ts";
 import type { MoodleSite } from "./site.ts";
 import type { Cookie } from "./vault.ts";
@@ -27,6 +27,39 @@ export function isPastSignIn(site: MoodleSite, url: URL): boolean {
   return site.contains(url) && !SIGN_IN.test(path) && !REQUIRED_STEP.test(path);
 }
 
+/** The cookies of a session. Moodle can renew them with each answer. */
+export interface Jar {
+  cookies: Cookie[];
+}
+
+export interface Reply {
+  /** Where Moodle leads instead of answering: not followed yet. */
+  next: URL | null;
+  contentType: string;
+  body: Buffer;
+}
+
+/**
+ * Asks Moodle for one page, signed in. The jar follows what Moodle does to
+ * the cookies, even when it throws.
+ */
+export async function ask(
+  site: MoodleSite,
+  jar: Jar,
+  url: URL,
+  options: Pick<Options, "cancelled" | "maxBytes" | "timeoutMs"> = {},
+): Promise<Reply> {
+  const pairs = jar.cookies.map(({ name, value }) => `${name}=${value}`);
+  const answer = await get(url, { ...options, cookie: pairs.join("; ") });
+  jar.cookies = renew(site, jar.cookies, answer.setCookies);
+  const { status, location, contentType, body } = answer;
+  if (location !== null) {
+    return { next: nextPage(site, url, location), contentType, body };
+  }
+  if (status !== 200) throw new Problem("httpStatus", `${status}`);
+  return { next: null, contentType, body };
+}
+
 /**
  * Opens the dashboard to see if the session still works. Returns the cookies
  * to use from now on: Moodle can renew them, even when something fails later.
@@ -36,27 +69,22 @@ export async function checkSession(
   cookies: Cookie[],
   cancelled?: AbortSignal,
 ): Promise<{ cookies: Cookie[]; problem: Problem | null }> {
-  let current = cookies;
+  const jar = { cookies };
   try {
     let url = site.page("/my/");
     for (let hops = 0; hops <= MAX_REDIRECTS; hops += 1) {
-      const header = current.map(({ name, value }) => `${name}=${value}`);
-      const answer = await get(url, { cookie: header.join("; "), cancelled });
-      current = renew(site, current, answer.setCookies);
-      if (answer.location === null) {
-        if (answer.status !== 200) {
-          throw new Problem("httpStatus", `${answer.status}`);
-        }
-        if (isForVisitors(answer.body)) throw new Problem("sessionExpired");
-        return { cookies: current, problem: null };
+      const { next, body } = await ask(site, jar, url, { cancelled });
+      if (!next) {
+        if (isForVisitors(body)) throw new Problem("sessionExpired");
+        return { ...jar, problem: null };
       }
-      url = nextPage(site, url, answer.location);
+      url = next;
     }
     throw new Problem("tooManyRedirects");
   } catch (error) {
     const problem =
       error instanceof Problem ? error : new Problem("unexpected");
-    return { cookies: current, problem };
+    return { ...jar, problem };
   }
 }
 
@@ -76,7 +104,7 @@ function nextPage(site: MoodleSite, from: URL, location: string): URL {
 }
 
 /** Some sites show the dashboard to visitors, with a link to sign in. */
-function isForVisitors(body: Buffer): boolean {
+export function isForVisitors(body: Buffer): boolean {
   const html = body.toString();
   return (
     html.includes("/login/index.php") && !html.includes("/login/logout.php")

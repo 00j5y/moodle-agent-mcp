@@ -50,6 +50,12 @@ export class CalendarLink {
     return body;
   }
 
+  /** Takes the key of this link out of a text, in case Moodle repeats it. */
+  hideIn(text: string): string {
+    const key = this.#url.searchParams.get("authtoken");
+    return key ? text.replaceAll(key, "…") : text;
+  }
+
   /** The Moodle site this calendar comes from. */
   get site(): string {
     return this.#url.origin + this.#url.pathname;
