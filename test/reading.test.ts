@@ -266,6 +266,7 @@ test("a failed reading keeps what was known and says what went wrong", async () 
     ["truncated", { status: 200, body: text.slice(0, text.length / 2) }],
     ["tooBig", { status: 200, body: text + "X".repeat(5_000_000) }],
     ["httpStatus", { status: 503 }],
+    ["httpStatus", { status: 304 }],
     ["redirected", { status: 303, headers: { location: moodle.url } }],
     ["network", { drop: "before" }],
     ["network", { drop: "midway" }],

@@ -54,3 +54,16 @@ test("no invisible character gets through, and visible ones stay", () => {
   }
   assert.equal(titleOf("❤\ufe0f TP"), "❤ TP", "no gap after an emoji");
 });
+
+test("a whole day ends at midnight, even when the clocks change", () => {
+  for (const [day, midnight] of [
+    ["2027-03-27", "2027-03-27T23:00:00Z"],
+    ["2027-03-28", "2027-03-28T22:00:00Z"], // 23 hours
+    ["2027-10-31", "2027-10-31T23:00:00Z"], // 25 hours
+  ] as const) {
+    const listed = (now: number) =>
+      deadlines([event({ start: day })], now).deadlines.length;
+    const end = Date.parse(midnight);
+    assert.deepEqual([listed(end - 1), listed(end)], [1, 0], day);
+  }
+});

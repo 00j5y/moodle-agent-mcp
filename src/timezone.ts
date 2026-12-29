@@ -68,6 +68,12 @@ export function isAllDay(time: EventTime): boolean {
   return !time.includes("T");
 }
 
+/** `day` is a whole day, like `2027-03-26`. */
+export function addDays(day: EventTime, count: number): EventTime {
+  const date = new Date(Date.parse(day) + count * DAY_MS);
+  return date.toISOString().slice(0, 10);
+}
+
 /** When it starts: for a whole day, midnight in the user's time zone. */
 export function instantOf(time: EventTime, zone: TimeZone): number {
   const instant = Date.parse(time);

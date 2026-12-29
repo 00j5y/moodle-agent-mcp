@@ -5,6 +5,7 @@ const DAY_MS = 86_400_000;
 const LOOPBACK = ["127.0.0.1", "[::1]", "localhost"];
 const TIMEOUT_MS = 20_000;
 const MAX_BYTES = 5_000_000;
+const REDIRECTS = [301, 302, 303, 307, 308];
 
 /**
  * Moodle's calendar export link. It opens the user's calendar to anyone who
@@ -53,7 +54,7 @@ export class CalendarLink {
       if (response.status !== 200) {
         await response.body?.cancel();
         // A redirect could take the key to another site: never followed.
-        throw response.status >= 300 && response.status < 400
+        throw REDIRECTS.includes(response.status)
           ? new Problem("redirected")
           : new Problem("httpStatus", `${response.status}`);
       }
