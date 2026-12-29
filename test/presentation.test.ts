@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { KnownEvent } from "../src/changes.ts";
+import { messagesFor } from "../src/messages.ts";
+import { Presentation } from "../src/presentation.ts";
+import type { CalendarState } from "../src/store.ts";
+import { TimeZone } from "../src/timezone.ts";
+
+const NOW = Date.parse("2027-03-20T12:00:00Z");
+const paris = new TimeZone("Europe/Paris");
+const state: CalendarState = {
+  attemptedAt: NOW,
+  running: false,
+  firstReadAt: NOW,
+  readAt: NOW,
+  unreadable: 0,
+  problem: null,
+};
+
+function event(changes: Partial<KnownEvent> = {}): KnownEvent {
+  return {
+    uid: "1",
+    title: "TP1",
+    description: "",
+    course: "",
+    start: "2027-03-26T22:59:00.000Z",
+    end: null,
+    seenAt: NOW,
+    missingSince: null,
+    ...changes,
+  };
+}
+
+function deadlines(events: KnownEvent[], now = NOW) {
+  const present = new Presentation(messagesFor("en"), paris, now);
+  return JSON.parse(present.deadlines(state, events, 366));
+}
+
+test("no invisible character gets through, and visible ones stay", () => {
+  const titleOf = (title: string) =>
+    deadlines([event({ title })]).deadlines[0].title;
+  const hidden = [
+    0x07, 0xad, 0x34f, 0x115f, 0x1160, 0x17b4, 0x180b, 0x200b, 0x2028, 0x202e,
+    0x2800, 0x3164, 0xfe00, 0xfe0f, 0xfeff, 0xffa0, 0x1d159, 0xe0041, 0xe0100,
+    0xe01ef,
+  ];
+  for (const code of hidden) {
+    const character = String.fromCodePoint(code);
+    const title = titleOf(`a${character}b`);
+    assert.match(title, /^a ?b$/, `U+${code.toString(16)}`);
+  }
+  for (const text of ["Résumé n° 1", "日本語 한국어 العربية", "TP 🌍 ½ ⠿"]) {
+    assert.equal(titleOf(text), text);
+  }
+  assert.equal(titleOf("❤\ufe0f TP"), "❤ TP", "no gap after an emoji");
+});
