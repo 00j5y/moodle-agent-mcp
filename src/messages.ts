@@ -136,7 +136,7 @@ A link or a key can also come from standard input, never from the command.`,
     httpStatus: (status) => `Moodle answered with an error (HTTP ${status}).`,
     tooBig: () => "Moodle's answer is too big to be read safely.",
     linkRefused: () =>
-      "Moodle refuses this calendar link. It may have changed, for example with the password: copy the calendar export link from Moodle again.",
+      `Moodle refuses this calendar link. It may have changed, for example with the password, or at the first sign-in through the page of the institution. Copy the calendar export link from Moodle again, then give it to this command in a terminal, never in a conversation: ${run("calendar")}`,
     notCalendar: () =>
       "Moodle answered with something that is not a calendar. Check the export link.",
     truncated: () => "The calendar arrived incomplete.",
@@ -349,7 +349,7 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
     tooBig: () =>
       "La réponse de Moodle est trop grosse pour être lue sans risque.",
     linkRefused: () =>
-      "Moodle refuse ce lien de calendrier. Il a pu changer, par exemple avec le mot de passe : recopier le lien d'export du calendrier depuis Moodle.",
+      `Moodle refuse ce lien de calendrier. Il a pu changer, par exemple avec le mot de passe, ou à la première connexion par la page de l'établissement. Recopier le lien d'export du calendrier depuis Moodle, puis le donner à cette commande dans un terminal, jamais dans une conversation : ${run("calendar")}`,
     notCalendar: () =>
       "Moodle a répondu autre chose qu'un calendrier. Vérifier le lien d'export.",
     truncated: () => "Le calendrier est arrivé incomplet.",
