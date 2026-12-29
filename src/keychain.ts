@@ -240,7 +240,9 @@ function runProgram(
       // The messages of `secret-tool` are read above.
       env: { ...withSessionBus(environmentForOthers()), LC_ALL: "C" },
       stdio: "pipe",
-      timeout: TIMEOUT_MS,
+      // With the `timeout` option, Node.js 22 waits for the whole of it when the
+      // program is not installed.
+      signal: AbortSignal.timeout(TIMEOUT_MS),
       killSignal: "SIGKILL",
       windowsHide: true,
     });
@@ -251,9 +253,11 @@ function runProgram(
     child.stderr.setEncoding("utf8").on("data", (text) => {
       result.stderr += text;
     });
-    child.on("error", (error: NodeJS.ErrnoException) =>
-      error.code === "ENOENT" ? resolve(null) : reject(error),
-    );
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") resolve(null);
+      // Stopped for taking too long: "close" follows.
+      else if (error.code !== "ABORT_ERR") reject(error);
+    });
     child.on("close", (code) => resolve({ ...result, code }));
     // A program that stops early does not read it: its exit code tells.
     child.stdin.on("error", () => {});

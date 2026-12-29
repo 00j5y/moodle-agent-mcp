@@ -80,6 +80,23 @@ test(
 );
 
 test(
+  "a computer without the program of the keychain does not wait for it",
+  linuxOnly,
+  async () => {
+    const env = { PATH: home.folder };
+    const started = performance.now();
+    assert.match(
+      await home.fail(["calendar"], moodle.calendarUrl, env),
+      /No keychain answers/,
+    );
+    assert.ok(
+      performance.now() - started < 20_000,
+      "ends once it has answered",
+    );
+  },
+);
+
+test(
   "a keychain that does not keep the key is noticed",
   linuxOnly,
   async () => {
