@@ -56,9 +56,7 @@ export async function checkSession(
   } catch (error) {
     const problem =
       error instanceof Problem ? error : new Problem("unexpected");
-    // Once signed out, Moodle hands out the cookie of a visitor.
-    const kept = problem.code === "sessionExpired" ? cookies : current;
-    return { cookies: kept, problem };
+    return { cookies: current, problem };
   }
 }
 

@@ -253,7 +253,6 @@ export class Vault {
     try {
       const cipher = createDecipheriv(CIPHER, key, row.nonce);
       cipher.setAuthTag(row.tag);
-      cipher.setAAD(context(row.key_place, row.key_id));
       const text = Buffer.concat([cipher.update(row.data), cipher.final()]);
       return secrets.parse(JSON.parse(text.toString()));
     } catch {
@@ -270,7 +269,6 @@ export class Vault {
     const id = idOf(key);
     const nonce = randomBytes(12);
     const cipher = createCipheriv(CIPHER, key, nonce);
-    cipher.setAAD(context(place, id));
     const data = Buffer.concat([
       cipher.update(JSON.stringify(content)),
       cipher.final(),
@@ -285,9 +283,4 @@ export class Vault {
 /** Tells keys apart, without helping to find them. */
 function idOf(key: Buffer): string {
   return createHash("sha256").update(key).digest("hex").slice(0, 16);
-}
-
-/** Not encrypted, but protected against changes with the rest. */
-function context(place: KeyPlaceName, keyId: string): Buffer {
-  return Buffer.from(`moodle-agent-mcp vault ${place} ${keyId}`);
 }
