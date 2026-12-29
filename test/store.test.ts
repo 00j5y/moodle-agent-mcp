@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import {
+import fs, {
+  chmodSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -9,8 +11,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -37,9 +40,15 @@ function openingFailsWith(code: ProblemCode) {
   );
 }
 
-test("only the user can read the data", {
+const needsModes = {
   skip: process.platform === "win32" && "Windows has no such file modes",
-}, async () => {
+};
+
+function modeOf(path: string): string {
+  return (statSync(path).mode & 0o777).toString(8);
+}
+
+test("only the user can read the data", needsModes, async () => {
   // The usual setting, which lets everyone read new files.
   const umask = process.umask(0o022);
   after(() => process.umask(umask));
@@ -57,6 +66,80 @@ test("only the user can read the data", {
     });
   });
 });
+
+/** Saves one reading, and gives the modes of the files SQLite has then. */
+function modesWhileWriting(): Promise<Record<string, string>> {
+  return Store.use(file, (store) => {
+    let modes: [string, string][] = [];
+    const now = store.claimReading("any", Date.now) ?? assert.fail("not due");
+    store.saveReading("any", now, { events: [], unreadable: 0 }, () => {
+      const names = readdirSync(dirname(file));
+      modes = names.map((name) => [name, modeOf(join(dirname(file), name))]);
+      return { changes: [], missing: [] };
+    });
+    return Object.fromEntries(modes);
+  });
+}
+
+test(
+  "a file others could read is closed to them before any writing",
+  needsModes,
+  async () => {
+    mkdirSync(dirname(file), { recursive: true });
+    for (const mode of [0o644, 0o666, 0o640]) {
+      // Someone's restored copy, with what a cut write leaves next to it.
+      for (const suffix of ["", "-journal", "-wal", "-shm"]) {
+        writeFileSync(file + suffix, "");
+        chmodSync(file + suffix, mode);
+      }
+      chmodSync(dirname(file), 0o755);
+      const modes = await modesWhileWriting();
+      assert.equal(modes["calendar.db"], "600");
+      assert.deepEqual([...new Set(Object.values(modes))], ["600"]);
+      assert.equal(modeOf(dirname(file)), "755", "this folder is not ours");
+      rmSync(file);
+    }
+  },
+);
+
+test(
+  "nothing is written to a file that stays open to others",
+  needsModes,
+  async (t) => {
+    await Store.use(file, () => {});
+    const good = readFileSync(file);
+    const refusals = [
+      () => {
+        throw Object.assign(new Error("refused"), { code: "EPERM" });
+      },
+      () => {}, // Some disks have no modes and do not say so.
+    ];
+    t.after(syncBuiltinESMExports);
+    for (const refusal of refusals) {
+      for (const suffix of ["", "-journal"]) {
+        for (const content of [good, Buffer.alloc(0)]) {
+          writeFileSync(file, content);
+          writeFileSync(file + suffix, suffix ? "" : content);
+          chmodSync(file + suffix, 0o644);
+          t.mock.method(fs, "chmodSync", refusal);
+          syncBuiltinESMExports();
+          await assert.rejects(
+            modesWhileWriting(),
+            (error) =>
+              error instanceof Problem &&
+              error.code === "storeNotPrivate" &&
+              error.detail.endsWith(`calendar.db${suffix}`),
+          );
+          t.mock.restoreAll();
+          syncBuiltinESMExports();
+          assert.deepEqual(readFileSync(file), content);
+          chmodSync(file, 0o600);
+          rmSync(`${file}-journal`, { force: true });
+        }
+      }
+    }
+  },
+);
 
 test("a reading is booked once, whatever process looked at its clock first", async () => {
   await Store.use(file, (store) => {

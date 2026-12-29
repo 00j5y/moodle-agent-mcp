@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Change, Comparison, KnownEvent } from "./changes.ts";
@@ -87,6 +87,7 @@ export class Store {
     let db: DatabaseSync | undefined;
     try {
       db = openPrivately(path);
+      keepPrivate(path);
       const store = new Store(db, path);
       store.#prepare();
       return await use(store);
@@ -268,6 +269,35 @@ function openPrivately(path: string): DatabaseSync {
   } finally {
     process.umask(umask);
   }
+}
+
+/** What SQLite can put next to its file. The file itself comes first. */
+const SQLITE_FILES = ["", "-journal", "-wal", "-shm"];
+
+/**
+ * Takes away the access other users have to a file that was already there, a
+ * restored copy for example. SQLite writes nothing before its first command.
+ */
+function keepPrivate(path: string): void {
+  // Windows has no such modes: the user's folder protects the file.
+  if (process.platform === "win32") return;
+  const realPath = realpathSync(path);
+  for (const suffix of SQLITE_FILES) {
+    const file = realPath + suffix;
+    if (isPrivate(file)) continue;
+    try {
+      chmodSync(file, 0o600);
+    } catch {
+      // Checked below: some disks refuse, others change nothing in silence.
+    }
+    if (!isPrivate(file)) throw new Problem("storeNotPrivate", file);
+  }
+}
+
+/** True for a file that does not exist. */
+function isPrivate(file: string): boolean {
+  const { mode = 0 } = statSync(file, { throwIfNoEntry: false }) ?? {};
+  return (mode & 0o077) === 0;
 }
 
 function storeProblem(error: unknown, path: string): unknown {

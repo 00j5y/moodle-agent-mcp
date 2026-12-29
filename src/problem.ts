@@ -14,6 +14,7 @@ export type ProblemCode =
   | "unexpected"
   | "storeUnreadable"
   | "storeTooNew"
+  | "storeNotPrivate"
   | "storeUnavailable";
 
 /**
