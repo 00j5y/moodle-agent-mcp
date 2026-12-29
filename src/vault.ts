@@ -1,0 +1,293 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import * as z from "zod";
+import { type KeyPlace, keyFile, systemKeychain } from "./keychain.ts";
+import {
+  atomically,
+  fileProblem,
+  isBeyondUse,
+  openDatabase,
+  removeDatabase,
+  whileLocked,
+} from "./private-file.ts";
+import { Problem } from "./problem.ts";
+
+const CIPHER = "aes-256-gcm";
+const KEY = /^[0-9a-f]{64}$/;
+
+const TABLES = `
+CREATE TABLE vault (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  key_place TEXT NOT NULL,
+  key_id TEXT NOT NULL,
+  nonce BLOB NOT NULL,
+  tag BLOB NOT NULL,
+  data BLOB NOT NULL
+) STRICT;
+`;
+const SCHEMA = { version: 1, tables: TABLES, waitMs: 5000 };
+
+const bytes = z.instanceof(Uint8Array);
+const vaultRow = z.object({
+  key_place: z.enum(["keychain", "file"]),
+  key_id: z.string(),
+  nonce: bytes,
+  tag: bytes.refine(({ length }) => length === 16),
+  data: bytes,
+});
+type VaultRow = z.infer<typeof vaultRow>;
+export type KeyPlaceName = VaultRow["key_place"];
+
+/** What the last checks of a connection said. Instants in milliseconds. */
+const health = z.object({
+  attemptedAt: z.number(),
+  okAt: z.number().nullable(),
+  problem: z.object({ code: z.string(), detail: z.string() }).nullable(),
+});
+export type Health = z.infer<typeof health>;
+
+const cookie = z.object({ name: z.string(), value: z.string() });
+export type Cookie = z.infer<typeof cookie>;
+
+const session = z.object({
+  site: z.string(),
+  cookies: z.array(cookie),
+  signedInAt: z.number(),
+  health,
+});
+export type Session = z.infer<typeof session>;
+
+const moodleKey = z.object({ site: z.string(), token: z.string(), health });
+export type MoodleKey = z.infer<typeof moodleKey>;
+
+const secrets = z.object({
+  calendar: z.string().optional(),
+  session: session.optional(),
+  key: moodleKey.optional(),
+});
+export type Secrets = z.infer<typeof secrets>;
+
+/**
+ * The calendar link, the session and the Moodle key, encrypted in one file.
+ * The key that opens it is kept elsewhere, in the keychain of the system. The
+ * encryption also proves that nobody changed the file.
+ */
+export class Vault {
+  readonly path: string;
+  readonly #keyFile: string;
+  /** Keys already read, so that the keychain is asked only once. */
+  readonly #keys = new Map<string, Buffer>();
+
+  constructor(path: string, keyFilePath: string) {
+    this.path = path;
+    this.#keyFile = keyFilePath;
+  }
+
+  async read(): Promise<Secrets> {
+    if (!existsSync(this.path)) return {};
+    return this.#use(async (db) => {
+      const row = this.#row(db);
+      return row ? this.#decrypt(row, await this.#keyOf(row)) : {};
+    });
+  }
+
+  /** Null when there is no vault. */
+  async keyPlace(): Promise<KeyPlaceName | null> {
+    if (!existsSync(this.path)) return null;
+    return this.#use(async (db) => this.#row(db)?.key_place ?? null);
+  }
+
+  /**
+   * Changes what is in the vault, with what other agents put there since.
+   * False when there is no vault.
+   */
+  async update(change: (secrets: Secrets) => void): Promise<boolean> {
+    if (!existsSync(this.path)) return false;
+    return this.#use(async (db) => {
+      for (;;) {
+        // The keychain may ask the user: nobody else must wait for that.
+        const opened = this.#row(db);
+        if (!opened) return false;
+        const key = await this.#keyOf(opened);
+        const done = atomically(db, () => {
+          const row = this.#row(db);
+          if (row?.key_id !== opened.key_id) return false;
+          const content = this.#decrypt(row, key);
+          change(content);
+          this.#save(db, content, key, row.key_place);
+          return true;
+        });
+        if (done) return true;
+      }
+    });
+  }
+
+  /**
+   * Makes sure that secrets can be kept, before asking the user for one. True
+   * if the vault is new. Never takes another place for the key by itself.
+   */
+  async prepare(place?: KeyPlaceName): Promise<boolean> {
+    return this.#use((db) =>
+      whileLocked(db, async () => {
+        const row = this.#row(db);
+        if (row) {
+          this.#decrypt(row, await this.#keyOf(row));
+          if (place && place !== row.key_place) throw new Problem("keyPlace");
+          return false;
+        }
+        const chosen = place ?? "keychain";
+        const key = randomBytes(32);
+        const keeper = this.#place(chosen);
+        await keeper.write(key.toString("hex"));
+        if ((await keeper.read()) !== key.toString("hex")) {
+          throw new Problem("keychainRefused");
+        }
+        this.#save(db, {}, key, chosen);
+        return true;
+      }),
+    );
+  }
+
+  /** Undoes `prepare`, unless something was put in the vault meanwhile. */
+  async discardIfEmpty(): Promise<void> {
+    await this.#use((db) =>
+      whileLocked(db, async () => {
+        const row = this.#row(db);
+        if (!row) return;
+        const content = this.#decrypt(row, await this.#keyOf(row));
+        if (Object.keys(content).length > 0) return;
+        await this.#place(row.key_place).erase();
+        db.exec("DELETE FROM vault");
+      }),
+    );
+  }
+
+  /**
+   * Erases the vault and its key, even when they cannot be read. Returns what
+   * kept the key from being erased: alone, it opens nothing.
+   */
+  async erase(): Promise<Problem | null> {
+    this.#keys.clear();
+    if (!existsSync(this.path)) {
+      await keyFile(this.#keyFile).erase();
+      return null;
+    }
+    // The key goes while nobody can create another vault with a new one.
+    const eraseKeys = async (places: KeyPlaceName[]) => {
+      let refused: Problem | null = null;
+      for (const place of places) {
+        await this.#place(place)
+          .erase()
+          .catch((error) => {
+            refused =
+              error instanceof Problem ? error : new Problem("unexpected");
+          });
+      }
+      return refused;
+    };
+    try {
+      return await this.#use((db) =>
+        whileLocked(db, async () => {
+          const used = db.prepare("SELECT key_place FROM vault").get();
+          db.exec("DELETE FROM vault");
+          if (!used) return null;
+          return eraseKeys(
+            used.key_place === "file" ? ["file"] : ["keychain", "file"],
+          );
+        }),
+      );
+    } catch (error) {
+      if (!isBeyondUse(error)) throw error;
+      const refused = await eraseKeys(["keychain", "file"]);
+      removeDatabase(this.path);
+      return refused;
+    }
+  }
+
+  async #use<T>(use: (db: DatabaseSync) => Promise<T>): Promise<T> {
+    let db: DatabaseSync | undefined;
+    try {
+      db = openDatabase(this.path, SCHEMA);
+      return await use(db);
+    } catch (error) {
+      throw fileProblem(error, this.path);
+    } finally {
+      db?.close();
+    }
+  }
+
+  #row(db: DatabaseSync): VaultRow | null {
+    const row = db.prepare("SELECT * FROM vault").get();
+    if (!row) return null;
+    const { success, data } = vaultRow.safeParse(row);
+    if (!success) throw new Problem("vaultDamaged", this.path);
+    return data;
+  }
+
+  #place(name: KeyPlaceName): KeyPlace {
+    if (name === "file") return keyFile(this.#keyFile);
+    // One entry per data folder: found again even if the vault is damaged.
+    const folder = realpathSync(dirname(this.path));
+    const account = createHash("sha256").update(folder).digest("hex");
+    return systemKeychain(`vault-${account.slice(0, 16)}`);
+  }
+
+  async #keyOf({ key_id, key_place }: VaultRow): Promise<Buffer> {
+    const known = this.#keys.get(key_id);
+    if (known) return known;
+    const text = await this.#place(key_place).read();
+    const key = Buffer.from(text && KEY.test(text) ? text : "", "hex");
+    if (idOf(key) !== key_id) throw new Problem("vaultKeyMissing", this.path);
+    this.#keys.set(key_id, key);
+    return key;
+  }
+
+  #decrypt(row: VaultRow, key: Buffer): Secrets {
+    try {
+      const cipher = createDecipheriv(CIPHER, key, row.nonce);
+      cipher.setAuthTag(row.tag);
+      cipher.setAAD(context(row.key_place, row.key_id));
+      const text = Buffer.concat([cipher.update(row.data), cipher.final()]);
+      return secrets.parse(JSON.parse(text.toString()));
+    } catch {
+      throw new Problem("vaultDamaged", this.path);
+    }
+  }
+
+  #save(
+    db: DatabaseSync,
+    content: Secrets,
+    key: Buffer,
+    place: KeyPlaceName,
+  ): void {
+    const id = idOf(key);
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv(CIPHER, key, nonce);
+    cipher.setAAD(context(place, id));
+    const data = Buffer.concat([
+      cipher.update(JSON.stringify(content)),
+      cipher.final(),
+    ]);
+    db.prepare(
+      `INSERT OR REPLACE INTO vault (id, key_place, key_id, nonce, tag, data)
+        VALUES (1, ?, ?, ?, ?, ?)`,
+    ).run(place, id, nonce, cipher.getAuthTag(), data);
+  }
+}
+
+/** Tells keys apart, without helping to find them. */
+function idOf(key: Buffer): string {
+  return createHash("sha256").update(key).digest("hex").slice(0, 16);
+}
+
+/** Not encrypted, but protected against changes with the rest. */
+function context(place: KeyPlaceName, keyId: string): Buffer {
+  return Buffer.from(`moodle-agent-mcp vault ${place} ${keyId}`);
+}

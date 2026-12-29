@@ -1,8 +1,9 @@
-import { chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Problem } from "./problem.ts";
 
+const SQLITE_BUSY = 5;
 const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
 
@@ -58,6 +59,25 @@ export function atomically<T>(db: DatabaseSync, run: () => T): T {
   }
 }
 
+/**
+ * Like `atomically`, when something else must be waited for in between. Never
+ * in the server: its other requests would block each other.
+ */
+export async function whileLocked<T>(
+  db: DatabaseSync,
+  run: () => Promise<T>,
+): Promise<T> {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = await run();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 /** What `create` makes is for this user only, where the system has a say. */
 export function createPrivately<T>(path: string, create: () => T): T {
   const umask = process.umask(0o077);
@@ -102,10 +122,22 @@ export function fileProblem(error: unknown, path: string): unknown {
     syscall?: string;
   };
   if (code === "ERR_SQLITE_ERROR") {
-    const damaged = [SQLITE_CORRUPT, SQLITE_NOTADB].includes(
-      (errcode ?? 0) & 0xff,
-    );
+    const reason = (errcode ?? 0) & 0xff;
+    if (reason === SQLITE_BUSY) return new Problem("storeBusy", path);
+    const damaged = [SQLITE_CORRUPT, SQLITE_NOTADB].includes(reason);
     return new Problem(damaged ? "storeUnreadable" : "storeUnavailable", path);
   }
   return syscall ? new Problem("storeUnavailable", path) : error;
+}
+
+/** Nothing in this file can be erased separately: only the whole of it. */
+export function isBeyondUse(error: unknown): boolean {
+  return (
+    error instanceof Problem &&
+    (error.code === "storeUnreadable" || error.code === "storeTooNew")
+  );
+}
+
+export function removeDatabase(path: string): void {
+  for (const suffix of SQLITE_FILES) rmSync(path + suffix, { force: true });
 }

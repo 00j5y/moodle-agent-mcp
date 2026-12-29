@@ -4,23 +4,32 @@ import { CalendarLink } from "./calendar-link.ts";
 import { Problem } from "./problem.ts";
 import { TimeZone } from "./timezone.ts";
 
-export interface Settings {
-  link: CalendarLink;
-  zone: TimeZone;
+/** Everything the connector writes is there. */
+export interface Paths {
+  folder: string;
   dataFile: string;
+  vaultFile: string;
+  /** Only exists when the user asked for it, and never next to the vault. */
+  keyFile: string;
+}
+
+export interface Settings extends Paths {
+  /** Null when the environment does not give one: the vault may have it. */
+  link: CalendarLink | null;
+  zone: TimeZone;
 }
 
 export function readSettings(env: NodeJS.ProcessEnv): Settings {
-  const link = env.MOODLE_AGENT_CALENDAR_URL?.trim();
-  if (!link) throw new Problem("notConfigured");
-  return {
-    link: new CalendarLink(link),
-    zone: readTimeZone(env.MOODLE_AGENT_TIMEZONE?.trim()),
-    dataFile: join(dataFolder(env), "moodle-agent-mcp", "calendar.db"),
-  };
+  return { link: readLink(env), zone: readTimeZone(env), ...readPaths(env) };
 }
 
-function readTimeZone(name: string | undefined): TimeZone {
+export function readLink(env: NodeJS.ProcessEnv): CalendarLink | null {
+  const link = env.MOODLE_AGENT_CALENDAR_URL?.trim();
+  return link ? new CalendarLink(link) : null;
+}
+
+export function readTimeZone(env: NodeJS.ProcessEnv): TimeZone {
+  const name = env.MOODLE_AGENT_TIMEZONE?.trim();
   try {
     return new TimeZone(
       name || Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -28,6 +37,24 @@ function readTimeZone(name: string | undefined): TimeZone {
   } catch {
     throw new Problem("badTimezone");
   }
+}
+
+export function readPaths(env: NodeJS.ProcessEnv): Paths {
+  const folder = join(dataFolder(env), "moodle-agent-mcp");
+  return {
+    folder,
+    dataFile: join(folder, "calendar.db"),
+    vaultFile: join(folder, "vault.db"),
+    keyFile: join(configFolder(env), "moodle-agent-mcp", "vault.key"),
+  };
+}
+
+/** For the programs we start: without the settings that are only for us. */
+export function environmentForOthers(): NodeJS.ProcessEnv {
+  const others = Object.entries(process.env).filter(
+    ([name]) => !name.toUpperCase().startsWith("MOODLE_AGENT_"),
+  );
+  return Object.fromEntries(others);
 }
 
 /** Where each system keeps the data of the user's applications. */
@@ -40,4 +67,13 @@ function dataFolder(env: NodeJS.ProcessEnv): string {
   }
   const folder = env.XDG_DATA_HOME ?? "";
   return isAbsolute(folder) ? folder : join(homedir(), ".local", "share");
+}
+
+/** Where each system keeps settings. On macOS, a hidden folder of the user. */
+function configFolder(env: NodeJS.ProcessEnv): string {
+  if (process.platform === "win32") {
+    return env.APPDATA || join(homedir(), "AppData", "Roaming");
+  }
+  const folder = env.XDG_CONFIG_HOME ?? "";
+  return isAbsolute(folder) ? folder : join(homedir(), ".config");
 }

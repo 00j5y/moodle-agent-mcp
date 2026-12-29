@@ -1,14 +1,17 @@
 import type { ChangeKind } from "./changes.ts";
 import type { ProblemCode } from "./problem.ts";
 
+/** How to start one of our commands, on this computer. */
+type Command = (name: string) => string;
+
 /** Every text a user can see. English is the reference; others must match it. */
-const en = {
+const english = (run: Command) => ({
   locale: "en-GB",
   ready: "moodle-agent-mcp (unofficial): MCP server ready on stdio",
 
   statusTitle: "Connection status",
   statusDescription:
-    "Tells whether the Moodle calendar is set up and answers, and how old its data is. Read-only: changes nothing on Moodle.",
+    "Tells whether the Moodle calendar, session and key are set up and work, when they were last checked, and what to do otherwise. It never asks for a password, a link or a key: the user gives them in a terminal, outside this conversation. Read-only: changes nothing on Moodle.",
   deadlinesTitle: "Upcoming deadlines",
   deadlinesDescription:
     "Lists the coming dates of the user's Moodle calendar, soonest first. Moodle only exports a limited period, often 60 days: later dates can be missing. Read-only: changes nothing on Moodle.",
@@ -56,12 +59,72 @@ const en = {
   emptyCalendar: "The calendar was read, and it is empty.",
   timezone: (name: string) => `Time zone: ${name}.`,
   dataFile: (path: string) => `Local data: ${path}`,
+  calendarFailing: (problem: string) =>
+    `The Moodle calendar could not be read. ${problem}`,
+  vaultFailing: (problem: string) =>
+    `Moodle session and key: state unknown. ${problem}`,
+  moodleSession: "Moodle session",
+  moodleKey: "Moodle key",
+  active: "active.",
+  expired: "expired or refused.",
+  failing: "failing.",
+  lastCheck: (date: string) => `Last check: ${date}.`,
+  lastSuccess: (date: string) => `It last worked on ${date}.`,
+  sessionNotSet: `Moodle session: not set. To sign in: ${run("signin")}`,
+  keyNotSet: `Moodle key: not set. If your institution gives one: ${run("key")}`,
+
+  help: `moodle-agent-mcp (unofficial): your Moodle deadlines, for your AI agents.
+It only reads Moodle. Without a command, it starts the MCP server for an agent.
+
+Usage: ${run("<command>")}
+
+  calendar
+      Set the calendar export link. It is asked for, and stays hidden.
+  signin [site]
+      Sign in to Moodle in a browser window. Your password is never read.
+  key [site]
+      Set a Moodle key, if your institution gives one. It stays hidden too.
+  status
+      Show the state of each connection.
+  signout
+      Erase the link, the session, the key and the dates from this computer.
+
+[site] is the address of Moodle, like https://moodle.example.org
+
+  --key-file   With calendar, signin or key, on a computer without a keychain:
+               keep the encryption key in a file of your account. It protects
+               less: whoever can read your files can read everything.
+  --lang fr    Texts in French.
+  --help       This text.
+
+A link or a key can also come from standard input, never from the command.`,
+  askCalendar:
+    "Paste the calendar export link, then press Enter. It stays hidden: ",
+  askKey: "Paste the Moodle key, then press Enter. It stays hidden: ",
+  calendarSaved: (count: number) =>
+    `The calendar answers: ${count} dates read. Its link is saved, encrypted.`,
+  savedUnchecked: (problem: string) =>
+    `Saved, encrypted, but not checked. ${problem} It will be tried again when an agent needs it.`,
+  environmentFirst:
+    "The MOODLE_AGENT_CALENDAR_URL environment variable is set here. It comes before the saved link: remove it to use the saved one.",
+  signInOpens: (host: string) =>
+    `A browser window opens on ${host}. Sign in there as usual: the window closes by itself. To give up, close it.`,
+  signedIn: "Signed in. The session is saved, encrypted.",
+  keySaved: "Moodle accepts this key. It is saved, encrypted.",
+  keptInFile: (path: string) =>
+    `The encryption key is in a file of your account: ${path}. Whoever can read your files can read everything saved here.`,
+  signedOut:
+    "Erased from this computer: the calendar link, the session, the Moodle key and the known dates. Nothing was sent to Moodle: the session can stay valid there until it expires. If an agent's settings hold MOODLE_AGENT_CALENDAR_URL, remove it there too.",
+  keyLeft: (problem: string) =>
+    `The encryption key could not be erased from the keychain. Alone, it opens nothing. To remove it by hand, look for "moodle-agent-mcp" in the keychain. ${problem}`,
 
   problems: {
     notConfigured: () =>
-      "Not configured: no Moodle site is set up yet. Put the calendar export link in the MOODLE_AGENT_CALENDAR_URL environment variable.",
+      `Not configured: no Moodle site is set up yet. The user must run this in a terminal, and never give the link here: ${run("calendar")}`,
+    calendarNotSet: () =>
+      `Moodle calendar: not set. The user must run this in a terminal, and never give the link here: ${run("calendar")}`,
     badLink: () =>
-      "MOODLE_AGENT_CALENDAR_URL does not hold a valid address. Copy the calendar export link from Moodle again.",
+      "The calendar link is not a valid address. Copy the calendar export link from Moodle again.",
     insecureLink: () =>
       "The calendar link must start with https://. It was not used.",
     badTimezone: () =>
@@ -71,7 +134,7 @@ const en = {
     redirected: () =>
       "Moodle sent this link to another address, which was not followed. Copy the calendar export link from Moodle again.",
     httpStatus: (status) => `Moodle answered with an error (HTTP ${status}).`,
-    tooBig: () => "The calendar is too big to be read safely.",
+    tooBig: () => "Moodle's answer is too big to be read safely.",
     linkRefused: () =>
       "Moodle refuses this calendar link. It may have changed, for example with the password: copy the calendar export link from Moodle again.",
     notCalendar: () =>
@@ -86,18 +149,75 @@ const en = {
       `Other users of this computer can open the local data file, and the system refused to change that. Nothing was written to it. Give access to your user account only, or move it elsewhere: ${path}`,
     storeUnavailable: (path) =>
       `The local data file cannot be used. Check the free space and the access rights: ${path}`,
+    storeBusy: () =>
+      "Another moodle-agent-mcp command is still running. Finish it, then try again.",
+    keychainMissing: () =>
+      process.platform === "linux"
+        ? "No keychain answers on this computer, so nothing was saved. On a Linux desktop, install secret-tool (package libsecret-tools or libsecret) and unlock the keyring. On a server, the --key-file option keeps the encryption key in a file of your account: it protects less, because whoever can read your files can read everything."
+        : "The keychain of this computer does not answer. The --key-file option keeps the encryption key in a file of your account instead: it protects less, because whoever can read your files can read everything.",
+    keychainRefused: () =>
+      "The keychain of this computer is locked, or it refused access. Nothing was erased. Unlock it or allow access, then try again.",
+    keyPlace: () =>
+      `Secrets are already saved here, with their encryption key in another place. To change that place, erase them first: ${run("signout")}`,
+    vaultKeyMissing: (path) =>
+      `The encryption key of the saved secrets is no longer where it was, so they cannot be read. Nothing was erased. To start again, erase them, then set up your connections: ${run("signout")}. File: ${path}`,
+    vaultDamaged: (path) =>
+      `The file with the saved secrets was damaged or changed, so it was not used. Nothing was erased. To start again, erase it, then set up your connections: ${run("signout")}. File: ${path}`,
+
+    badSite: () =>
+      "This is not the address of a Moodle site. Copy it from your browser, like https://moodle.example.org",
+    insecureSite: () =>
+      "The address of the Moodle site must start with https://. It was not used.",
+    siteNeeded: () =>
+      "Which Moodle site? Add its address at the end of the command, like https://moodle.example.org",
+    siteMoved: () =>
+      "Moodle sends to another address, which was not followed. Set up this connection again with the address your browser shows.",
+    notMoodle: () =>
+      "The site answered with something that does not come from Moodle. Check its address.",
+    tooManyRedirects: () => "Moodle keeps sending from one page to another.",
+    maintenance: () => "Moodle is closed for maintenance.",
+    moodleError: (code) =>
+      `Moodle answered with an error${code && ` (${code})`}.`,
+    sessionExpired: () =>
+      `The calendar goes on without it. To sign in again: ${run("signin")}`,
+    stepRequired: () =>
+      `Moodle asks for something before going on, such as a new password or accepting its rules. Do it in the window that this opens: ${run("signin")}`,
+    keyRefused: () =>
+      `Moodle refuses this key: it was deleted, it expired or the account is closed. To set another one: ${run("key")}`,
+    keyBlocked: () =>
+      `Moodle does not let this key in: it may have expired, or its service may be turned off. If it lasts, set another one: ${run("key")}`,
+    serviceDisabled: () =>
+      "This Moodle site does not offer access by key. The calendar and the session do not need it.",
+    badKey: () =>
+      "This does not look like a Moodle key: letters and digits only, usually 32 of them.",
+    browserMissing: () =>
+      "No browser to sign in with was found. Install Chrome, Edge, Brave or Chromium (not as a Snap), or put the path of one in MOODLE_AGENT_BROWSER. The calendar works without signing in.",
+    browserFailed: () =>
+      "The browser did not start, or refused to be driven. An institution can forbid it on its computers. The calendar works without signing in.",
+    noScreen: () =>
+      "There is no screen here to show a browser window. Run this command from a desktop session. The calendar works without signing in.",
+    signInClosed: () =>
+      "The window was closed before the end of the sign-in. Nothing was saved.",
+    signInTimeout: () =>
+      "The sign-in was not finished in 10 minutes. Nothing was saved. If you did sign in, start again with the address your browser showed then.",
+    cancelled: () => "Cancelled. Nothing was saved.",
+    badUsage: () => `This command was not understood. See: ${run("--help")}`,
+    secretInArguments: () =>
+      "Nothing was done. A link or a key must not be typed in the command: the terminal keeps it, and other programs can read it. Run the command without it, it will be asked for. If it was a real one, change it on Moodle.",
+    secretMissing: () =>
+      "Nothing was given, or far too much. Nothing was saved.",
   } as Record<ProblemCode, (detail: string) => string>,
-};
+});
 
-export type Messages = typeof en;
+export type Messages = ReturnType<typeof english>;
 
-const fr: Messages = {
+const french = (run: Command): Messages => ({
   locale: "fr-FR",
   ready: "moodle-agent-mcp (non officiel) : serveur MCP prêt sur stdio",
 
   statusTitle: "État de la connexion",
   statusDescription:
-    "Indique si le calendrier Moodle est réglé et répond, et de quand datent ses données. Lecture seule : ne change rien sur Moodle.",
+    "Indique si le calendrier, la session et la clé Moodle sont réglés et fonctionnent, la date du dernier contrôle, et quoi faire sinon. Ne demande jamais de mot de passe, de lien ni de clé : l'utilisateur les donne dans un terminal, hors de cette conversation. Lecture seule : ne change rien sur Moodle.",
   deadlinesTitle: "Prochaines échéances",
   deadlinesDescription:
     "Liste les dates à venir du calendrier Moodle de l'utilisateur, la plus proche d'abord. Moodle n'exporte qu'une période limitée, souvent 60 jours : des dates plus lointaines peuvent manquer. Lecture seule : ne change rien sur Moodle.",
@@ -146,12 +266,71 @@ const fr: Messages = {
   emptyCalendar: "Le calendrier a été lu, et il est vide.",
   timezone: (name) => `Fuseau horaire : ${name}.`,
   dataFile: (path) => `Données locales : ${path}`,
+  calendarFailing: (problem) =>
+    `Le calendrier Moodle n'a pas pu être lu. ${problem}`,
+  vaultFailing: (problem) => `Session et clé Moodle : état inconnu. ${problem}`,
+  moodleSession: "Session Moodle",
+  moodleKey: "Clé Moodle",
+  active: "active.",
+  expired: "expirée ou refusée.",
+  failing: "en panne.",
+  lastCheck: (date) => `Dernier contrôle : ${date}.`,
+  lastSuccess: (date) => `Dernier contrôle réussi : ${date}.`,
+  sessionNotSet: `Session Moodle : non réglée. Pour se connecter : ${run("signin")}`,
+  keyNotSet: `Clé Moodle : non réglée. Si l'établissement en donne une : ${run("key")}`,
+
+  help: `moodle-agent-mcp (non officiel) : les échéances Moodle, pour vos agents IA.
+Il ne fait que lire Moodle. Sans commande, il démarre le serveur MCP d'un agent.
+
+Utilisation : ${run("<commande>")}
+
+  calendar
+      Régler le lien d'export du calendrier. Il est demandé, et reste masqué.
+  signin [site]
+      Se connecter à Moodle dans un navigateur. Le mot de passe n'est jamais lu.
+  key [site]
+      Régler une clé Moodle, si l'établissement en donne. Masquée elle aussi.
+  status
+      Voir l'état de chaque connexion.
+  signout
+      Effacer de cet ordinateur le lien, la session, la clé et les dates.
+
+[site] est l'adresse de Moodle, comme https://moodle.example.org
+
+  --key-file   Avec calendar, signin ou key, sur un ordinateur sans trousseau :
+               garder la clé de chiffrement dans un fichier du compte. Cela
+               protège moins : qui peut lire vos fichiers peut tout lire.
+  --lang fr    Textes en français.
+  --help       Ce texte.
+
+Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la commande.`,
+  askCalendar:
+    "Coller le lien d'export du calendrier, puis Entrée. Il reste masqué : ",
+  askKey: "Coller la clé Moodle, puis Entrée. Elle reste masquée : ",
+  calendarSaved: (count) =>
+    `Le calendrier répond : ${count} dates lues. Son lien est enregistré, chiffré.`,
+  savedUnchecked: (problem) =>
+    `Enregistré, chiffré, mais pas contrôlé. ${problem} Nouvel essai quand un agent en aura besoin.`,
+  environmentFirst:
+    "La variable d'environnement MOODLE_AGENT_CALENDAR_URL est présente ici. Elle passe avant le lien enregistré : la retirer pour utiliser celui-ci.",
+  signInOpens: (host) =>
+    `Une fenêtre de navigateur s'ouvre sur ${host}. S'y connecter comme d'habitude : elle se ferme toute seule. Pour abandonner, la fermer.`,
+  signedIn: "Connecté. La session est enregistrée, chiffrée.",
+  keySaved: "Moodle accepte cette clé. Elle est enregistrée, chiffrée.",
+  keptInFile: (path) =>
+    `La clé de chiffrement est dans un fichier du compte : ${path}. Qui peut lire vos fichiers peut lire tout ce qui est enregistré ici.`,
+  signedOut:
+    "Effacés de cet ordinateur : le lien du calendrier, la session, la clé Moodle et les dates connues. Rien n'a été envoyé à Moodle : la session peut y rester valable jusqu'à son expiration. Si les réglages d'un agent contiennent MOODLE_AGENT_CALENDAR_URL, l'enlever là aussi.",
+  keyLeft: (problem) =>
+    `La clé de chiffrement n'a pas pu être effacée du trousseau. Seule, elle n'ouvre rien. Pour l'enlever à la main, chercher « moodle-agent-mcp » dans le trousseau. ${problem}`,
 
   problems: {
     notConfigured: () =>
-      "Non configuré : aucun site Moodle n'est encore réglé. Mettre le lien d'export du calendrier dans la variable d'environnement MOODLE_AGENT_CALENDAR_URL.",
+      `Non configuré : aucun site Moodle n'est encore réglé. L'utilisateur doit lancer ceci dans un terminal, sans jamais donner le lien ici : ${run("calendar")}`,
+    calendarNotSet: () =>
+      `Calendrier Moodle : non réglé. L'utilisateur doit lancer ceci dans un terminal, sans jamais donner le lien ici : ${run("calendar")}`,
     badLink: () =>
-      "MOODLE_AGENT_CALENDAR_URL ne contient pas une adresse valable. Recopier le lien d'export du calendrier depuis Moodle.",
+      "Le lien du calendrier n'est pas une adresse valable. Recopier le lien d'export du calendrier depuis Moodle.",
     insecureLink: () =>
       "Le lien du calendrier doit commencer par https://. Il n'a pas été utilisé.",
     badTimezone: () =>
@@ -161,7 +340,8 @@ const fr: Messages = {
     redirected: () =>
       "Moodle a renvoyé ce lien vers une autre adresse, qui n'a pas été suivie. Recopier le lien d'export du calendrier depuis Moodle.",
     httpStatus: (status) => `Moodle a répondu par une erreur (HTTP ${status}).`,
-    tooBig: () => "Le calendrier est trop gros pour être lu sans risque.",
+    tooBig: () =>
+      "La réponse de Moodle est trop grosse pour être lue sans risque.",
     linkRefused: () =>
       "Moodle refuse ce lien de calendrier. Il a pu changer, par exemple avec le mot de passe : recopier le lien d'export du calendrier depuis Moodle.",
     notCalendar: () =>
@@ -176,10 +356,70 @@ const fr: Messages = {
       `D'autres utilisateurs de cet ordinateur peuvent ouvrir le fichier de données local, et le système a refusé de changer cela. Rien n'y a été écrit. Réserver l'accès à son propre compte, ou le déplacer ailleurs : ${path}`,
     storeUnavailable: (path) =>
       `Le fichier de données local est inutilisable. Vérifier la place libre et les droits d'accès : ${path}`,
+    storeBusy: () =>
+      "Une autre commande moodle-agent-mcp est encore en cours. La terminer, puis réessayer.",
+    keychainMissing: () =>
+      process.platform === "linux"
+        ? "Aucun trousseau ne répond sur cet ordinateur : rien n'a été enregistré. Sur un bureau Linux, installer secret-tool (paquet libsecret-tools ou libsecret) et déverrouiller le trousseau. Sur un serveur, l'option --key-file garde la clé de chiffrement dans un fichier du compte : cela protège moins, car qui peut lire vos fichiers peut tout lire."
+        : "Le trousseau de cet ordinateur ne répond pas. L'option --key-file garde à la place la clé de chiffrement dans un fichier du compte : cela protège moins, car qui peut lire vos fichiers peut tout lire.",
+    keychainRefused: () =>
+      "Le trousseau de cet ordinateur est verrouillé, ou il a refusé l'accès. Rien n'a été effacé. Le déverrouiller ou autoriser l'accès, puis réessayer.",
+    keyPlace: () =>
+      `Des secrets sont déjà enregistrés ici, avec leur clé de chiffrement à un autre endroit. Pour changer d'endroit, les effacer d'abord : ${run("signout")}`,
+    vaultKeyMissing: (path) =>
+      `La clé de chiffrement des secrets enregistrés n'est plus à sa place : ils sont illisibles. Rien n'a été effacé. Pour repartir, les effacer, puis régler de nouveau les connexions : ${run("signout")}. Fichier : ${path}`,
+    vaultDamaged: (path) =>
+      `Le fichier des secrets enregistrés a été abîmé ou modifié : il n'a pas été utilisé. Rien n'a été effacé. Pour repartir, l'effacer, puis régler de nouveau les connexions : ${run("signout")}. Fichier : ${path}`,
+
+    badSite: () =>
+      "Ce n'est pas l'adresse d'un site Moodle. La copier depuis le navigateur, comme https://moodle.example.org",
+    insecureSite: () =>
+      "L'adresse du site Moodle doit commencer par https://. Elle n'a pas été utilisée.",
+    siteNeeded: () =>
+      "Quel site Moodle ? Ajouter son adresse à la fin de la commande, comme https://moodle.example.org",
+    siteMoved: () =>
+      "Moodle renvoie vers une autre adresse, qui n'a pas été suivie. Régler de nouveau cette connexion avec l'adresse affichée par le navigateur.",
+    notMoodle: () =>
+      "Le site a répondu autre chose que ce que répond Moodle. Vérifier son adresse.",
+    tooManyRedirects: () => "Moodle renvoie sans fin d'une page à l'autre.",
+    maintenance: () => "Moodle est fermé pour maintenance.",
+    moodleError: (code) =>
+      `Moodle a répondu par une erreur${code && ` (${code})`}.`,
+    sessionExpired: () =>
+      `Le calendrier continue sans elle. Pour se reconnecter : ${run("signin")}`,
+    stepRequired: () =>
+      `Moodle demande quelque chose avant de continuer, comme un nouveau mot de passe ou l'accord sur ses règles. Le faire dans la fenêtre ouverte par : ${run("signin")}`,
+    keyRefused: () =>
+      `Moodle refuse cette clé : elle a été supprimée, elle a expiré ou le compte est fermé. Pour en régler une autre : ${run("key")}`,
+    keyBlocked: () =>
+      `Moodle ne laisse pas entrer cette clé : elle a pu expirer, ou son service être arrêté. Si cela dure, en régler une autre : ${run("key")}`,
+    serviceDisabled: () =>
+      "Ce site Moodle ne propose pas l'accès par clé. Le calendrier et la session n'en ont pas besoin.",
+    badKey: () =>
+      "Cela ne ressemble pas à une clé Moodle : des lettres et des chiffres seulement, souvent 32.",
+    browserMissing: () =>
+      "Aucun navigateur utilisable pour se connecter. Installer Chrome, Edge, Brave ou Chromium (hors Snap), ou mettre le chemin de l'un d'eux dans MOODLE_AGENT_BROWSER. Le calendrier fonctionne sans connexion.",
+    browserFailed: () =>
+      "Le navigateur n'a pas démarré, ou a refusé d'être piloté. Un établissement peut l'interdire sur ses ordinateurs. Le calendrier fonctionne sans connexion.",
+    noScreen: () =>
+      "Il n'y a pas d'écran ici pour afficher un navigateur. Lancer cette commande depuis une session de bureau. Le calendrier fonctionne sans connexion.",
+    signInClosed: () =>
+      "La fenêtre a été fermée avant la fin de la connexion. Rien n'a été enregistré.",
+    signInTimeout: () =>
+      "La connexion n'a pas été terminée en 10 minutes. Rien n'a été enregistré. Si elle avait réussi, recommencer avec l'adresse que montrait alors le navigateur.",
+    cancelled: () => "Annulé. Rien n'a été enregistré.",
+    badUsage: () => `Commande non comprise. Voir : ${run("--help")}`,
+    secretInArguments: () =>
+      "Rien n'a été fait. Un lien ou une clé ne doit pas être écrit dans la commande : le terminal le garde, et d'autres programmes peuvent le lire. Lancer la commande sans lui, il sera demandé. S'il était vrai, le changer sur Moodle.",
+    secretMissing: () =>
+      "Rien n'a été donné, ou beaucoup trop. Rien n'a été enregistré.",
   },
-};
+});
 
 /** English unless French is asked for. */
-export function messagesFor(language: string | undefined): Messages {
-  return language?.toLowerCase().startsWith("fr") ? fr : en;
+export function messagesFor(
+  language: string | undefined,
+  run: Command = (name) => `moodle-agent-mcp ${name}`,
+): Messages {
+  return language?.toLowerCase().startsWith("fr") ? french(run) : english(run);
 }

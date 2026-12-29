@@ -1,5 +1,6 @@
 export type ProblemCode =
   | "notConfigured"
+  | "calendarNotSet"
   | "badLink"
   | "insecureLink"
   | "badTimezone"
@@ -15,10 +16,45 @@ export type ProblemCode =
   | "storeUnreadable"
   | "storeTooNew"
   | "storeNotPrivate"
-  | "storeUnavailable";
+  | "storeUnavailable"
+  | "storeBusy"
+  | "keychainMissing"
+  | "keychainRefused"
+  | "keyPlace"
+  | "vaultKeyMissing"
+  | "vaultDamaged"
+  | "badSite"
+  | "insecureSite"
+  | "siteNeeded"
+  | "siteMoved"
+  | "notMoodle"
+  | "tooManyRedirects"
+  | "maintenance"
+  | "moodleError"
+  | "sessionExpired"
+  | "stepRequired"
+  | "keyRefused"
+  | "keyBlocked"
+  | "serviceDisabled"
+  | "badKey"
+  | "browserMissing"
+  | "browserFailed"
+  | "noScreen"
+  | "signInClosed"
+  | "signInTimeout"
+  | "cancelled"
+  | "badUsage"
+  | "secretInArguments"
+  | "secretMissing";
+
+/** The answer may be another one in a while: what was given can be kept. */
+export function isPassing({ code, detail }: Problem): boolean {
+  if (code === "httpStatus") return Number(detail) >= 500;
+  return ["timeout", "network", "maintenance"].includes(code);
+}
 
 /**
- * A failure the user can be told about. It never carries the calendar link:
+ * A failure the user can be told about. It never carries a secret:
  * `detail` is only a status number, an error code or a local path.
  */
 export class Problem extends Error {
