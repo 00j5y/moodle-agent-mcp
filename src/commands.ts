@@ -286,7 +286,6 @@ async function readInput(): Promise<string> {
 }
 
 async function askHidden(question: string): Promise<string> {
-  process.stderr.write(question);
   const nowhere = new Writable({ write: (_chunk, _encoding, done) => done() });
   const lines = createInterface({
     input: process.stdin,
@@ -294,6 +293,8 @@ async function askHidden(question: string): Promise<string> {
     terminal: true,
     historySize: 0,
   });
+  // Only now: from here on, the terminal does not show what is typed.
+  process.stderr.write(question);
   try {
     return await untilCancelled(
       (signal) =>
