@@ -21,6 +21,11 @@ import { Home } from "./agent.ts";
 import { leaked } from "./leaks.ts";
 
 const LINK = "https://moodle.example.org/export.php?authtoken=0123456789abcdef";
+const KEY = {
+  site: "https://moodle.example.org",
+  token: "abcdef0123456789",
+  health: { attemptedAt: 0, okAt: null, problem: null },
+};
 const writer = fileURLToPath(new URL("vault-writer.ts", import.meta.url));
 
 let home: Home;
@@ -250,6 +255,21 @@ function startWriter(name: string, turns: number) {
     stdio: ["ignore", "pipe", "inherit"],
   });
 }
+
+test("a write starts from what another has just written, and holds it out", async () => {
+  await filled({});
+  // Both have opened the vault before one of them writes.
+  await Promise.all([
+    open().update(put({ calendar: LINK })),
+    open().update((secrets) => {
+      put({ key: KEY })(secrets);
+      const other = new DatabaseSync(file, { timeout: 0 });
+      assert.throws(() => other.exec("BEGIN IMMEDIATE"), /locked/);
+      other.close();
+    }),
+  ]);
+  assert.deepEqual(await open().read(), { calendar: LINK, key: KEY });
+});
 
 test("two programs that write together lose nothing", async () => {
   const writers = ["MoodleSessiona", "MoodleSessionb"].map((name) =>
