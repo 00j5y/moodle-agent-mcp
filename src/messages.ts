@@ -173,8 +173,8 @@ A link or a key can also come from standard input, never from the command.`,
     `The encryption key is in a file of your account: ${path}. Whoever can read your files can read everything saved here.`,
   signedOut:
     "Erased from this computer: the calendar link, the session, the Moodle key and the known dates. Nothing was sent to Moodle: the session can stay valid there until it expires. If an agent's settings hold MOODLE_AGENT_CALENDAR_URL, remove it there too.",
-  keyLeft: (problem: string) =>
-    `The encryption key could not be erased from the keychain. Alone, it opens nothing. To remove it by hand, look for "moodle-agent-mcp" in the keychain. ${problem}`,
+  keyLeft:
+    'The encryption key could not be erased from the keychain, which is locked, refused access or does not answer. Alone, it opens nothing. To remove it by hand, unlock the keychain and look for "moodle-agent-mcp" there.',
 
   problems: {
     notConfigured: () =>
@@ -194,7 +194,7 @@ A link or a key can also come from standard input, never from the command.`,
     httpStatus: (status) => `Moodle answered with an error (HTTP ${status}).`,
     tooBig: () => "Moodle's answer is too big to be read safely.",
     linkRefused: () =>
-      "Moodle refuses this calendar link. It may have changed, for example with the password: copy the calendar export link from Moodle again.",
+      `Moodle refuses this calendar link. It may have changed, for example with the password, or at the first sign-in through the page of the institution. Copy the calendar export link from Moodle again, then give it to this command in a terminal, never in a conversation: ${run("calendar")}`,
     notCalendar: () =>
       "Moodle answered with something that is not a calendar. Check the export link.",
     truncated: () => "The calendar arrived incomplete.",
@@ -209,6 +209,8 @@ A link or a key can also come from standard input, never from the command.`,
       `The local data file cannot be used. Check the free space and the access rights: ${path}`,
     storeBusy: () =>
       "Another moodle-agent-mcp command is still running. Finish it, then try again.",
+    interrupted: () =>
+      "The connections of this computer were erased or changed while the calendar was being read. Nothing was kept from it. Ask again.",
     keychainMissing: () =>
       process.platform === "linux"
         ? "No keychain answers on this computer, so nothing was saved. On a Linux desktop, install secret-tool (package libsecret-tools or libsecret) and unlock the keyring. On a server, the --key-file option keeps the encryption key in a file of your account: it protects less, because whoever can read your files can read everything."
@@ -250,14 +252,18 @@ A link or a key can also come from standard input, never from the command.`,
       "This does not look like a Moodle key: letters and digits only, usually 32 of them.",
     browserMissing: () =>
       "No browser to sign in with was found. Install Chrome, Edge, Brave or Chromium (not as a Snap), or put the path of one in MOODLE_AGENT_BROWSER. The calendar works without signing in.",
-    browserFailed: () =>
-      "The browser did not start, or refused to be driven. An institution can forbid it on its computers. The calendar works without signing in.",
+    browserFailed: (step) =>
+      `The browser did not start, or refused to be driven (${step}). An institution can forbid it on its computers. The calendar works without signing in.`,
+    profileLeft: (paths) =>
+      `Not everything could be erased: a sign-in left the temporary profile of its browser, which seems to be still in use. Close the sign-in window, then run this again: ${run("signout")}. If no such window is open, delete it by hand: ${paths}`,
     noScreen: () =>
       "There is no screen here to show a browser window. Run this command from a desktop session. The calendar works without signing in.",
     signInClosed: () =>
       "The window was closed before the end of the sign-in. Nothing was saved.",
     signInTimeout: () =>
       "The sign-in was not finished in 10 minutes. Nothing was saved. If you did sign in, start again with the address your browser showed then.",
+    cookieNotEnough: () =>
+      "You did sign in, but this site wants more than the session cookie of Moodle, the only one this connector keeps. Nothing was saved. The calendar works without signing in.",
     cancelled: () => "Cancelled. Nothing was saved.",
     badUsage: () => `This command was not understood. See: ${run("--help")}`,
     secretInArguments: () =>
@@ -454,8 +460,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
     `La clé de chiffrement est dans un fichier du compte : ${path}. Qui peut lire vos fichiers peut lire tout ce qui est enregistré ici.`,
   signedOut:
     "Effacés de cet ordinateur : le lien du calendrier, la session, la clé Moodle et les dates connues. Rien n'a été envoyé à Moodle : la session peut y rester valable jusqu'à son expiration. Si les réglages d'un agent contiennent MOODLE_AGENT_CALENDAR_URL, l'enlever là aussi.",
-  keyLeft: (problem) =>
-    `La clé de chiffrement n'a pas pu être effacée du trousseau. Seule, elle n'ouvre rien. Pour l'enlever à la main, chercher « moodle-agent-mcp » dans le trousseau. ${problem}`,
+  keyLeft:
+    "La clé de chiffrement n'a pas pu être effacée du trousseau, qui est verrouillé, a refusé l'accès ou ne répond pas. Seule, elle n'ouvre rien. Pour l'enlever à la main, déverrouiller le trousseau et y chercher « moodle-agent-mcp ».",
 
   problems: {
     notConfigured: () =>
@@ -476,7 +482,7 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
     tooBig: () =>
       "La réponse de Moodle est trop grosse pour être lue sans risque.",
     linkRefused: () =>
-      "Moodle refuse ce lien de calendrier. Il a pu changer, par exemple avec le mot de passe : recopier le lien d'export du calendrier depuis Moodle.",
+      `Moodle refuse ce lien de calendrier. Il a pu changer, par exemple avec le mot de passe, ou à la première connexion par la page de l'établissement. Recopier le lien d'export du calendrier depuis Moodle, puis le donner à cette commande dans un terminal, jamais dans une conversation : ${run("calendar")}`,
     notCalendar: () =>
       "Moodle a répondu autre chose qu'un calendrier. Vérifier le lien d'export.",
     truncated: () => "Le calendrier est arrivé incomplet.",
@@ -491,6 +497,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
       `Le fichier de données local est inutilisable. Vérifier la place libre et les droits d'accès : ${path}`,
     storeBusy: () =>
       "Une autre commande moodle-agent-mcp est encore en cours. La terminer, puis réessayer.",
+    interrupted: () =>
+      "Les connexions de cet ordinateur ont été effacées ou changées pendant la lecture du calendrier. Rien n'en a été gardé. Redemander.",
     keychainMissing: () =>
       process.platform === "linux"
         ? "Aucun trousseau ne répond sur cet ordinateur : rien n'a été enregistré. Sur un bureau Linux, installer secret-tool (paquet libsecret-tools ou libsecret) et déverrouiller le trousseau. Sur un serveur, l'option --key-file garde la clé de chiffrement dans un fichier du compte : cela protège moins, car qui peut lire vos fichiers peut tout lire."
@@ -532,14 +540,18 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
       "Cela ne ressemble pas à une clé Moodle : des lettres et des chiffres seulement, souvent 32.",
     browserMissing: () =>
       "Aucun navigateur utilisable pour se connecter. Installer Chrome, Edge, Brave ou Chromium (hors Snap), ou mettre le chemin de l'un d'eux dans MOODLE_AGENT_BROWSER. Le calendrier fonctionne sans connexion.",
-    browserFailed: () =>
-      "Le navigateur n'a pas démarré, ou a refusé d'être piloté. Un établissement peut l'interdire sur ses ordinateurs. Le calendrier fonctionne sans connexion.",
+    browserFailed: (step) =>
+      `Le navigateur n'a pas démarré, ou a refusé d'être piloté (${step}). Un établissement peut l'interdire sur ses ordinateurs. Le calendrier fonctionne sans connexion.`,
+    profileLeft: (paths) =>
+      `Tout n'a pas pu être effacé : une connexion a laissé le profil temporaire de son navigateur, qui semble encore utilisé. Fermer la fenêtre de connexion, puis relancer : ${run("signout")}. Si aucune fenêtre de ce genre n'est ouverte, le supprimer à la main : ${paths}`,
     noScreen: () =>
       "Il n'y a pas d'écran ici pour afficher un navigateur. Lancer cette commande depuis une session de bureau. Le calendrier fonctionne sans connexion.",
     signInClosed: () =>
       "La fenêtre a été fermée avant la fin de la connexion. Rien n'a été enregistré.",
     signInTimeout: () =>
       "La connexion n'a pas été terminée en 10 minutes. Rien n'a été enregistré. Si elle avait réussi, recommencer avec l'adresse que montrait alors le navigateur.",
+    cookieNotEnough: () =>
+      "La connexion a réussi, mais ce site exige plus que le cookie de session de Moodle, le seul que garde ce connecteur. Rien n'a été enregistré. Le calendrier fonctionne sans connexion.",
     cancelled: () => "Annulé. Rien n'a été enregistré.",
     badUsage: () => `Commande non comprise. Voir : ${run("--help")}`,
     secretInArguments: () =>

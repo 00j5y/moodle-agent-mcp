@@ -10,19 +10,32 @@ const POLL_MS = 200;
 
 /**
  * Reads the calendar again if the last reading is old enough. A failed reading
- * keeps what was known: the state then says what went wrong.
+ * keeps what was known: the state then says what went wrong. `isCurrent` tells
+ * whether the user still wants this calendar here: they may have signed out
+ * since the link was taken.
  */
 export async function updateCalendar(
   store: Store,
   link: CalendarLink,
   zone: TimeZone,
   clock: () => number = Date.now,
+  isCurrent: () => Promise<boolean> = async () => true,
 ): Promise<CalendarState> {
-  for (;;) {
-    const claimedAt = store.claimReading(link.id, clock);
-    if (claimedAt !== null) await readCalendar(store, link, zone, claimedAt);
+  for (let isFirst = true; ; isFirst = false) {
+    const claimedAt = store.claimReading(link.id, clock, isFirst);
+    if (claimedAt !== null) {
+      // Asked once the reading is booked: signing out erases the link, then
+      // the bookings. One of the two is always seen.
+      try {
+        if (!(await isCurrent())) throw new Problem("interrupted");
+      } catch (error) {
+        store.giveUpReading(link.id, claimedAt);
+        throw error;
+      }
+      await readCalendar(store, link, zone, claimedAt);
+    }
     const state = store.state(link.id);
-    if (!state) throw new Problem("unexpected");
+    if (!state) throw new Problem("interrupted");
     // Another agent is doing the very first reading: nothing to show before.
     if (!state.running || state.readAt !== null) return state;
     await sleep(POLL_MS);

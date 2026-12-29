@@ -91,7 +91,7 @@ test("a wrong link is not saved, a site that is down does not lose it", async ()
     ["x".repeat(20_000), /far too much/],
     ["not a link", /not a valid address/],
     ["http://moodle.example.org/export.php", /must start with https/],
-    [wrong, /refuses this calendar link/],
+    [wrong, /refuses this calendar link.*first sign-in.* calendar\s*$/],
   ] as const) {
     const output = await home.fail(["calendar", "--key-file"], input);
     assert.match(output, text);

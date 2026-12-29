@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { CalendarLink } from "../src/calendar-link.ts";
+import type { Connections } from "../src/connections.ts";
+import { get } from "../src/http.ts";
 import { messagesFor } from "../src/messages.ts";
 import { Presentation } from "../src/presentation.ts";
 import { Problem, type ProblemCode } from "../src/problem.ts";
 import { updateCalendar } from "../src/reading.ts";
+import type { Settings } from "../src/settings.ts";
 import { READ_EVERY_MS, RETRY_AFTER_MS } from "../src/spacing.ts";
+import { withCalendar } from "../src/status.ts";
 import { type CalendarState, Store } from "../src/store.ts";
 import { TimeZone } from "../src/timezone.ts";
 import type { FakeEvent } from "./fake-moodle/data.ts";
@@ -115,6 +123,34 @@ test("the first reading is the reference, then each change is told once", async 
   );
   assert.equal(moved?.before?.start, "2027-03-26T22:59:00.000Z");
   assert.equal(moved?.after?.start, "2027-03-30T21:59:00.000Z");
+});
+
+test("a history kept with the codes of a web page is not told as renamed", async () => {
+  add(104, 5, "Projet : graphes & chemins, n < 10");
+  add(105, 6, "La balise &lt;b&gt;");
+  await read();
+  event(102).summary = "R & D";
+  assert.deepEqual(await readLater(), ["renamed R & D"]);
+
+  // As the first version wrote it: the text of Moodle, not decoded.
+  const db = new DatabaseSync(file);
+  const encoded = (text: string) =>
+    `replace(replace(replace(${text}, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')`;
+  db.exec(`UPDATE event SET title = ${encoded("title")}, course = ${encoded("course")};
+    UPDATE change SET before = ${encoded("before")}, after = ${encoded("after")};
+    PRAGMA user_version = 1`);
+  const raw = () => JSON.stringify(db.prepare("SELECT title FROM event").all());
+  assert.match(raw(), /graphes &amp; chemins/);
+
+  assert.deepEqual(await readLater(), ["renamed R & D"], "nothing more");
+  assert.match(raw(), /graphes & chemins, n < 10/);
+  assert.match(raw(), /La balise <b>/);
+  db.close();
+  const [change] = await Store.use(file, (store) =>
+    store.changes(new CalendarLink(moodle.calendarUrl).id, 0),
+  );
+  assert.equal(change?.after?.course, "RES&PROTO");
+  assert.deepEqual(await readLater(), ["renamed R & D"], "decoded once only");
 });
 
 test("a date that only enters the exported period is not called new", async () => {
@@ -296,7 +332,8 @@ test("a failed reading keeps what was known and says what went wrong", async () 
     now += READ_EVERY_MS;
     const readAt = now;
     const { problem, readAt: lastGood } = await read();
-    assert.equal(problem?.code, code, JSON.stringify(fault).slice(0, 80));
+    const said = `${problem?.detail} after ${JSON.stringify(fault).slice(0, 80)}`;
+    assert.equal(problem?.code, code, said);
     assert.ok(lastGood && lastGood < readAt, "the data keeps its age");
     assert.deepEqual(await known(), ["101", "102", "103"]);
     moodle.clearFaults();
@@ -304,6 +341,28 @@ test("a failed reading keeps what was known and says what went wrong", async () 
     assert.equal((await read()).problem, null);
   }
   assert.deepEqual(await news(), [], "no failure looks like a change");
+});
+
+test("a connection that Moodle has closed since is not used again", async () => {
+  const served = new Set<Socket>();
+  const server = createServer(({ socket }, response) => {
+    if (served.has(socket)) return socket.resetAndDestroy();
+    served.add(socket);
+    response.setHeader("connection", "keep-alive");
+    response.end("");
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const { port } = server.address() as AddressInfo;
+  try {
+    for (const _ of [1, 2, 3]) {
+      const { status } = await get(new URL(`http://127.0.0.1:${port}/`));
+      assert.equal(status, 200);
+    }
+    assert.equal(served.size, 3);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test("a slow Moodle is given up on", async () => {
@@ -380,6 +439,71 @@ test("reads once per interval, sooner after a failure", async () => {
   assert.equal(await count(RETRY_AFTER_MS - 1), 0);
   assert.equal(await count(1), 1);
   assert.equal(await count(-DAY_MS), 1, "the clock was set back");
+});
+
+test("signing out during a reading leaves nothing behind", async () => {
+  const link = new CalendarLink(moodle.calendarUrl);
+  const left = () =>
+    Store.use(file, (store) => [store.state(link.id), store.events(link.id)]);
+  // The very first reading: the second agent waits for the first one.
+  moodle.addFault({ path: CALENDAR, delayMs: 1_500, times: 1 });
+  const readings = Promise.allSettled([read(), read()]);
+  while (moodle.requests.length === 0) await sleep(10);
+  await Store.erase(file);
+  for (const reading of await readings) {
+    assert.equal(reading.status, "rejected");
+    assert.equal(reading.reason.code, "interrupted");
+  }
+  assert.deepEqual(await left(), [null, []]);
+
+  // The link had been taken, and was erased before the reading was booked.
+  moodle.requests.length = 0;
+  const readAfter = (isCurrent: () => Promise<boolean>) =>
+    Store.use(file, (store) =>
+      updateCalendar(store, link, zone, () => now, isCurrent),
+    );
+  const interrupted = { code: "interrupted" };
+  await assert.rejects(
+    readAfter(async () => false),
+    interrupted,
+  );
+  await assert.rejects(
+    readAfter(() => Promise.reject(new Problem("storeBusy"))),
+    { code: "storeBusy" },
+  );
+  assert.deepEqual(moodle.requests, []);
+  assert.deepEqual(await left(), [null, []]);
+
+  // A link that was only changed keeps its history.
+  await read();
+  now += READ_EVERY_MS;
+  await assert.rejects(
+    readAfter(async () => false),
+    interrupted,
+  );
+  assert.equal(moodle.requests.length, 1);
+  assert.deepEqual(await known(), ["101", "102", "103"]);
+  now += READ_EVERY_MS;
+  assert.equal((await read()).readAt, now, "nothing is left as going on");
+});
+
+test("a tool that took the link before signing out keeps nothing", async () => {
+  const link = new CalendarLink(moodle.calendarUrl);
+  let asked = 0;
+  const connections = {
+    async calendarLink() {
+      asked += 1;
+      if (asked > 1) throw new Problem("notConfigured");
+      return link;
+    },
+  } as unknown as Connections;
+  const settings = { zone, dataFile: file } as Settings;
+  await assert.rejects(
+    withCalendar(connections, settings, messagesFor("en"), () => "read"),
+    { code: "interrupted" },
+  );
+  assert.deepEqual(moodle.requests, []);
+  assert.equal(await Store.use(file, (store) => store.state(link.id)), null);
 });
 
 test("a reading whose process died, or slept, does no harm", async () => {

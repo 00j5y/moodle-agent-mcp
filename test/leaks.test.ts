@@ -30,7 +30,7 @@ async function everything(moodle: FakeMoodle, home: Home, env = {}) {
 }
 
 /** Calls every tool, like an agent that has just been opened. */
-async function askAll(env: Record<string, string>): Promise<string> {
+async function askAll(env: NodeJS.ProcessEnv): Promise<string> {
   const agent = await Agent.start(env);
   let output = "";
   try {

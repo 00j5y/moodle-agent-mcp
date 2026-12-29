@@ -28,9 +28,12 @@ export class Keyring {
     };
   }
 
-  /** "locked" as by its user, "absent" as on a server, or keeping nothing. */
-  set(state: "open" | "locked" | "absent" | "forgetful"): void {
-    for (const other of ["locked", "absent", "forgetful"]) {
+  /**
+   * "locked" as by its user, "absent" as on a server, keeping nothing, or slow
+   * to erase.
+   */
+  set(state: "open" | "locked" | "absent" | "forgetful" | "slow"): void {
+    for (const other of ["locked", "absent", "forgetful", "slow"]) {
       rmSync(join(this.folder, other), { force: true });
     }
     if (state !== "open") writeFileSync(join(this.folder, state), "");

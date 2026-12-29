@@ -92,9 +92,9 @@ function toEvent(
   const end = toTime(properties.get("DTEND"), zone);
   return {
     uid,
-    title: text("SUMMARY"),
+    title: decodeHtml(text("SUMMARY")),
     description: text("DESCRIPTION"),
-    course: text("CATEGORIES"),
+    course: decodeHtml(text("CATEGORIES")),
     start,
     end: end && lasts(start, end) ? end : null,
   };
@@ -132,6 +132,31 @@ function toTime(
   } catch {
     return null;
   }
+}
+
+const NAMED: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  nbsp: "\u00a0",
+};
+
+/**
+ * Moodle writes titles and names of courses for a web page: "&" comes as
+ * "&amp;". Decoded once, as a browser does: what looks like code stays text.
+ */
+export function decodeHtml(text: string): string {
+  return text.replace(
+    /&(?:(amp|lt|gt|quot|nbsp)|#(\d{1,7})|#x([\da-f]{1,6}));/gi,
+    (entity, name?: string, decimal?: string, hexadecimal?: string) => {
+      if (name) return NAMED[name] ?? entity;
+      const code = Number(decimal ?? `0x${hexadecimal}`);
+      const character = code <= 0x10ffff ? String.fromCodePoint(code) : "";
+      // Neither a control character nor half of one.
+      return /^[^\p{Cc}\p{Cs}]$/u.test(character) ? character : entity;
+    },
+  );
 }
 
 function unescapeText(value: string): string {

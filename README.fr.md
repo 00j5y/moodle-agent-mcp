@@ -162,10 +162,11 @@ Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordi
 À savoir avant de t'y fier :
 
 - Un programme lancé sous ton compte peut demander la clé au trousseau, comme le fait ce connecteur.
+- De tous les cookies de la fenêtre de connexion, seul le cookie de session de Moodle est gardé, et il ne repart que vers Moodle. Un site qui en exige un autre, par exemple derrière plusieurs serveurs, n'est pas utilisable ainsi : `signin` le dit.
 - Une session dure le temps décidé par ton établissement. Rien ici ne la prolonge.
 - `signout` n'envoie rien à Moodle : la session peut y rester valable jusqu'à son expiration.
 - La clé Moodle part vers ton site dans l'adresse d'une requête, en `https`, y compris pour télécharger un document. Le site peut écrire cette adresse dans son propre journal.
-- Si la connexion est arrêtée de force, le profil temporaire du navigateur reste jusqu'au prochain `signin` ou `signout`.
+- Si la connexion est arrêtée de force, le profil temporaire du navigateur reste jusqu'au prochain `signin` ou `signout`. `signout` le nomme s'il n'a pas pu l'effacer, par exemple tant que le navigateur est ouvert.
 
 Les cours sont lus une requête à la fois, à une seconde d'écart au moins, pour tous les agents de l'ordinateur ensemble. Une question reposée dans les 15 minutes ne relit pas Moodle.
 
@@ -202,6 +203,8 @@ npm run build
 | `npm run test:package` | Empaquette le projet, puis le lance avec `npx` depuis un dossier vide |
 | `npm run build`        | Compile dans `dist/`                                                  |
 | `npm run fake-moodle`  | Démarre le faux Moodle, avec des cours inventés                       |
+
+Un titre de commit s'écrit `type: description`, en français, sans portée. `npm ci` installe le contrôle qui passe avant chaque commit.
 
 Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGENT_TEST_SYSTEM=1`, les tests utilisent aussi le vrai navigateur et le vrai trousseau de l'ordinateur, dans des entrées à eux.
 

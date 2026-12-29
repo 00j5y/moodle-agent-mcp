@@ -11,6 +11,8 @@ export interface Schema {
   version: number;
   /** Creates the tables. The version is set apart. */
   tables: string;
+  /** Brings the content of the previous version up to this one. */
+  upgrade?: (db: DatabaseSync) => void;
   /** How long to wait for another process that is writing. */
   waitMs: number;
 }
@@ -31,8 +33,10 @@ export function openDatabase(path: string, schema: Schema): DatabaseSync {
       atomically(db, () => {
         const version = versionOf(db);
         if (version > schema.version) throw new Problem("storeTooNew", path);
-        if (version > 0) return;
-        db.exec(`${schema.tables}; PRAGMA user_version = ${schema.version}`);
+        if (version === schema.version) return;
+        if (version === 0) db.exec(schema.tables);
+        else schema.upgrade?.(db);
+        db.exec(`PRAGMA user_version = ${schema.version}`);
       });
     }
     return db;
@@ -134,7 +138,7 @@ export function fileProblem(error: unknown, path: string): unknown {
 export function isBeyondUse(error: unknown): boolean {
   return (
     error instanceof Problem &&
-    (error.code === "storeUnreadable" || error.code === "storeTooNew")
+    ["storeUnreadable", "vaultDamaged", "storeTooNew"].includes(error.code)
   );
 }
 

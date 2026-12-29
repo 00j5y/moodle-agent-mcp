@@ -18,6 +18,7 @@ import {
   whileLocked,
 } from "./private-file.ts";
 import { Problem } from "./problem.ts";
+import { isSessionCookie } from "./session.ts";
 
 const CIPHER = "aes-256-gcm";
 const KEY = /^[0-9a-f]{64}$/;
@@ -58,7 +59,10 @@ export type Cookie = z.infer<typeof cookie>;
 
 const session = z.object({
   site: z.string(),
-  cookies: z.array(cookie),
+  // Older versions kept more: gone as soon as the vault is read.
+  cookies: z
+    .array(cookie)
+    .transform((all) => all.filter(({ name }) => isSessionCookie(name))),
   signedInAt: z.number(),
   health,
 });
@@ -150,6 +154,7 @@ export class Vault {
           throw new Problem("keychainRefused");
         }
         this.#save(db, {}, key, chosen);
+        this.#keys.set(idOf(key), key);
         return true;
       }),
     );
@@ -217,7 +222,11 @@ export class Vault {
       db = openDatabase(this.path, SCHEMA);
       return await use(db);
     } catch (error) {
-      throw fileProblem(error, this.path);
+      const problem = fileProblem(error, this.path);
+      const isDamaged =
+        problem instanceof Problem && problem.code === "storeUnreadable";
+      // Moving this file away would leave its key: `signout` erases both.
+      throw isDamaged ? new Problem("vaultDamaged", this.path) : problem;
     } finally {
       db?.close();
     }

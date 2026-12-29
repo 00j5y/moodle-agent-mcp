@@ -179,6 +179,6 @@ test("the environment comes first, without opening the vault", async () => {
   writeFileSync(agent.vault.path, "damaged ".repeat(1000));
   assert.equal((await connections(moodle.calendarUrl).calendarLink()).id, id);
   await assert.rejects(connections().calendarLink(), {
-    code: "storeUnreadable",
+    code: "vaultDamaged",
   });
 });

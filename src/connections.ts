@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { CalendarLink } from "./calendar-link.ts";
 import { checkKey } from "./moodle-key.ts";
 import { Problem } from "./problem.ts";
-import { checkSession, type Jar } from "./session.ts";
+import { checkSession, Jar } from "./session.ts";
 import type { Settings } from "./settings.ts";
 import { MoodleSite } from "./site.ts";
 import { isDue } from "./spacing.ts";
@@ -109,7 +109,7 @@ export class Connections {
     if (session.health.problem?.code === "sessionExpired") {
       throw new Problem("signInAgain");
     }
-    const jar = { cookies: session.cookies };
+    const jar = new Jar(session.cookies);
     try {
       return await use(new MoodleSite(session.site), jar);
     } finally {

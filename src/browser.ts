@@ -1,6 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -37,6 +43,7 @@ export class Browser extends EventEmitter {
   readonly #profile: string;
   readonly #pages = new Map<string, URL | null>();
   readonly #waiting = new Map<number, (answer: Message | null) => void>();
+  readonly #startedAt = Date.now();
   #lastId = 0;
   #hadPage = false;
 
@@ -98,9 +105,9 @@ export class Browser extends EventEmitter {
     await this.#send("Target.setDiscoverTargets", { discover: true });
     while (this.pages().length === 0) {
       const seen = this.changes;
-      if (this.isClosed) throw new Problem("browserFailed");
+      if (this.isClosed) throw this.#failedAt("first page");
       await this.changed(seen, AbortSignal.timeout(ANSWER_MS)).catch(() => {
-        throw new Problem("browserFailed");
+        throw this.#failedAt("first page");
       });
     }
     // Not in the arguments of the browser: other users could read them. The
@@ -166,7 +173,7 @@ export class Browser extends EventEmitter {
 
   async #send(method: string, params: object = {}, sessionId?: string) {
     if (this.#process.pid === undefined || this.#process.exitCode !== null) {
-      throw new Problem("browserFailed");
+      throw this.#failedAt(method);
     }
     this.#lastId += 1;
     const id = this.#lastId;
@@ -181,8 +188,21 @@ export class Browser extends EventEmitter {
       this.#waiting.set(id, settle);
       input.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
     });
-    if (!answer?.result) throw new Problem("browserFailed");
+    if (!answer?.result) throw this.#failedAt(method);
     return answer.result;
+  }
+
+  /** Tells what stopped, for a computer where nobody can look. No address. */
+  #failedAt(step: string): Problem {
+    const { pid, exitCode, signalCode } = this.#process;
+    const seconds = Math.round((Date.now() - this.#startedAt) / 1000);
+    const state =
+      pid === undefined
+        ? "not started"
+        : exitCode === null && signalCode === null
+          ? "still running"
+          : `exit ${exitCode ?? signalCode}`;
+    return new Problem("browserFailed", `${step}, ${seconds} s, ${state}`);
   }
 
   #receive(message: Message): void {
@@ -250,12 +270,35 @@ function newProfile(folder: string): string {
   }
 }
 
-/** Erases what a sign-in stopped by force left behind. */
-export async function removeProfiles(folder: string): Promise<void> {
-  if (!existsSync(folder)) return;
+/**
+ * Erases what sign-ins stopped by force left behind. Returns the profiles that
+ * stay: one of their programs seems to be running, or the system refused.
+ */
+export async function removeProfiles(folder: string): Promise<string[]> {
+  if (!existsSync(folder)) return [];
+  const left: string[] = [];
   for (const name of readdirSync(folder)) {
     const [, pid] = PROFILE.exec(name) ?? [];
-    if (pid && !isAlive(Number(pid))) await removeProfile(join(folder, name));
+    if (!pid) continue;
+    const profile = join(folder, name);
+    // The browser goes away a moment after the program that opened it.
+    const programs = [Number(pid), browserOf(profile)];
+    if (!programs.some((program) => program && isAlive(program))) {
+      await removeProfile(profile).catch(() => {});
+    }
+    if (existsSync(profile)) left.push(profile);
+  }
+  return left;
+}
+
+/** Windows has no such link: it refuses to erase what a program has opened. */
+function browserOf(profile: string): number | null {
+  try {
+    const [pid] =
+      /\d+$/.exec(readlinkSync(join(profile, "SingletonLock"))) ?? [];
+    return pid ? Number(pid) : null;
+  } catch {
+    return null;
   }
 }
 

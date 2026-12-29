@@ -7,7 +7,7 @@ import {
   type Comparison,
   type KnownEvent,
 } from "./changes.ts";
-import type { Calendar } from "./ical.ts";
+import { type Calendar, decodeHtml } from "./ical.ts";
 import {
   atomically,
   fileProblem,
@@ -55,7 +55,34 @@ CREATE TABLE change (
   after TEXT
 ) STRICT;
 `;
-const SCHEMA = { version: 1, tables: TABLES, waitMs: 5000 };
+const SCHEMA = {
+  version: 2,
+  tables: TABLES,
+  upgrade: decodeTitles,
+  waitMs: 5000,
+};
+
+/**
+ * Version 1 kept titles and courses as Moodle writes them, "&amp;" included.
+ * Without this, the next reading would call them renamed.
+ */
+function decodeTitles(db: DatabaseSync): void {
+  db.function("decode_html", { deterministic: true }, (text) =>
+    decodeHtml(`${text}`),
+  );
+  db.exec(
+    "UPDATE event SET title = decode_html(title), course = decode_html(course)",
+  );
+  for (const side of ["before", "after"]) {
+    // What is damaged stays so: reading it says it.
+    db.exec(
+      `UPDATE change SET ${side} = json_set(${side},
+        '$.title', decode_html(${side} ->> '$.title'),
+        '$.course', decode_html(${side} ->> '$.course'))
+        WHERE json_valid(${side}) AND json_type(${side}) = 'object'`,
+    );
+  }
+}
 
 const time = z.string().refine((text) => !Number.isNaN(Date.parse(text)));
 const savedEvent = z.object({
@@ -179,12 +206,18 @@ export class Store {
    * Books the next reading, for one process only, and says when. Null when the
    * last one is recent enough or still going on. The clock is read once the
    * file is ours: another process may have read the calendar while we waited.
+   * A calendar that is not there is only created if `mayCreate`: what the user
+   * has just erased must not come back.
    */
-  claimReading(calendar: string, clock: () => number): number | null {
+  claimReading(
+    calendar: string,
+    clock: () => number,
+    mayCreate = true,
+  ): number | null {
     return atomically(this.#db, () => {
       const now = clock();
       const state = this.state(calendar);
-      if (state && !isReadingDue(state, now)) return null;
+      if (state ? !isReadingDue(state, now) : !mayCreate) return null;
       this.#db
         .prepare(
           `INSERT INTO calendar (id, attempted_at, running) VALUES (?, ?, 1)
@@ -193,6 +226,19 @@ export class Store {
         )
         .run(calendar, now);
       return now;
+    });
+  }
+
+  /** Undoes `claimReading`, as if nobody had asked. */
+  giveUpReading(calendar: string, claimedAt: number): void {
+    const claimed = "id = ? AND attempted_at = ? AND running = 1";
+    atomically(this.#db, () => {
+      this.#db
+        .prepare(`DELETE FROM calendar WHERE ${claimed} AND read_at IS NULL`)
+        .run(calendar, claimedAt);
+      this.#db
+        .prepare(`UPDATE calendar SET running = 0 WHERE ${claimed}`)
+        .run(calendar, claimedAt);
     });
   }
 

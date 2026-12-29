@@ -34,6 +34,9 @@ if (action === "store") {
   if (!existsSync(join(folder, "forgetful"))) entries[name] = secret;
 } else if (action === "clear") {
   if (isLocked || !(name in entries)) stop(1);
+  if (existsSync(join(folder, "slow"))) {
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+  }
   delete entries[name];
 } else if (!(name in entries)) {
   stop(action === "search" ? 0 : 1);

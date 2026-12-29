@@ -161,10 +161,11 @@ On Linux and macOS, these files are closed to the other users of the computer be
 What to know before you rely on it:
 
 - A program that runs under your account can ask the keychain for the key, as this connector does.
+- Of all the cookies in the sign-in window, only the session cookie of Moodle is kept, and it goes back to Moodle alone. A site that wants another one, for example behind several servers, cannot be used this way: `signin` says so.
 - A session lasts as long as your institution decides. Nothing here makes it last longer.
 - `signout` sends nothing to Moodle: the session can stay valid there until it expires.
 - The Moodle key goes to your site in the address of a request, over `https`, also to download a document. The site can write that address in its own log.
-- If the sign-in is stopped by force, the temporary profile of the browser stays until the next `signin` or `signout`.
+- If the sign-in is stopped by force, the temporary profile of the browser stays until the next `signin` or `signout`. `signout` names it if it could not be erased, for example while the browser is still open.
 
 Courses are read one request at a time, at least one second apart, for all the agents of the computer together. A question asked again within 15 minutes does not read Moodle again.
 
@@ -201,6 +202,8 @@ npm run build
 | `npm run test:package` | Packs the project, then runs it with `npx` from an empty folder |
 | `npm run build`        | Compiles to `dist/`                                             |
 | `npm run fake-moodle`  | Starts the fake Moodle, with invented courses                   |
+
+A commit title reads `type: description`, in French, without a scope. `npm ci` sets up the check that runs before each commit.
 
 After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST_SYSTEM=1`, the tests also use the real browser and keychain of the computer, in entries of their own.
 

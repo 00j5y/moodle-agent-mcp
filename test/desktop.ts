@@ -1,0 +1,135 @@
+import { existsSync, readdirSync } from "node:fs";
+import { basename, join } from "node:path";
+import type { TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Home } from "./agent.ts";
+import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
+import { endAll, running, until, windowTitles, withCleanup } from "./system.ts";
+
+export const PASSWORD = "correct horse battery staple é&+";
+const isWindows = process.platform === "win32";
+
+/**
+ * A trial that waits for ever must still fail with its name. Each use of the
+ * keychain of Windows takes seconds.
+ */
+const LIMIT_MS = isWindows ? 110_000 : 45_000;
+/** A browser that has asked for nothing by then is in trouble. */
+const SILENCE_MS = 20_000;
+
+/**
+ * On Windows, the key of the vault would go to the real folder of the user:
+ * the keychain, where each trial has its own, is used instead.
+ */
+export const KEY_PLACE = isWindows ? [] : ["--key-file"];
+
+/** A Moodle and a computer of their own, so that tests can run together. */
+export async function trial(
+  t: TestContext,
+  run: (moodle: FakeMoodle, home: Home) => Promise<void>,
+): Promise<void> {
+  const moodle = await startFakeMoodle();
+  moodle.credentials.password = PASSWORD;
+  moodle.signInByItself = true;
+  const home = new Home();
+  const started = Date.now();
+  const report = async () => {
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    t.diagnostic(`${t.name}, ${seconds} s: ${await situation(moodle, home)}`);
+  };
+  const over = new AbortController();
+  const { signal } = over;
+  // A failure of these two is that of the trial, or comes after it.
+  const limit = sleep(LIMIT_MS, null, { signal }).then(() => {
+    throw new Error(`not over after ${LIMIT_MS / 1000} s`);
+  });
+  sleep(SILENCE_MS, null, { signal })
+    .then(() => (moodle.requests.length === 0 ? report() : undefined))
+    .catch(() => {});
+  await withCleanup(
+    async () => {
+      try {
+        await Promise.race([run(moodle, home), limit]);
+        const isOver = async () => (await browserOf(home)).length === 0;
+        await until(isOver, "the end of the browser", 5_000);
+      } catch (error) {
+        await report().catch(() => {});
+        throw error;
+      } finally {
+        over.abort();
+      }
+    },
+    async () => {
+      await endAll(basename(home.folder), moodle.url);
+      // Each trial has its own entry in the keychain.
+      if (isWindows && home.file("vault.db")) await home.run(["signout"]);
+      await moodle.close();
+      home.remove();
+    },
+    (text) => t.diagnostic(text),
+  );
+}
+
+/**
+ * The same, with commands that see the desktop of the user: a browser needs
+ * more from its system than they do.
+ */
+export function onDesktop(
+  t: TestContext,
+  run: (moodle: FakeMoodle, home: Home) => Promise<void>,
+): Promise<void> {
+  return trial(t, async (moodle, home) => {
+    home.env = desktop(home, isWindows ? ["LOCALAPPDATA"] : undefined);
+    await run(moodle, home);
+  });
+}
+
+/**
+ * The environment of the user, with some of their folders replaced. On Linux,
+ * the temporary files of the browser are searched too: elsewhere, the path
+ * would be too long.
+ */
+export function desktop(
+  home: Home,
+  replaced = Object.keys(home.env),
+): NodeJS.ProcessEnv {
+  const folders = Object.entries(home.env).filter(([name]) =>
+    replaced.includes(name),
+  );
+  return {
+    ...process.env,
+    ...Object.fromEntries(folders),
+    ...(process.platform === "linux" && { TMPDIR: home.folder }),
+  };
+}
+
+/** Its programs: the folder of the trial is in their arguments. */
+export const browserOf = (home: Home) => running(basename(home.folder));
+
+/** The files of the temporary profiles of the browser. */
+export const profiles = (home: Home) =>
+  home.files().filter((path) => /[\\/]browser-\d+-/.test(path));
+
+/** What to know about a failure on a computer out of reach. No secret. */
+async function situation(moodle: FakeMoodle, home: Home): Promise<string> {
+  const programs = await browserOf(home);
+  const kinds = programs.map(
+    ({ arguments: given }) => /--type=([\w-]+)/.exec(given)?.[1] ?? "main",
+  );
+  const profile = profiles(home)[0]?.replace(/([\\/]browser-[^\\/]+).*/, "$1");
+  const started = profile && existsSync(profile) ? readdirSync(profile) : [];
+  const requests = moodle.requests.map(
+    ({ method, path, connector }) =>
+      `${connector ? "connector" : "browser"} ${method} ${path}`,
+  );
+  return JSON.stringify({
+    requests,
+    programs: kinds,
+    windows: await windowTitles(programs),
+    profile: started,
+    files: home.files().length,
+  });
+}
+
+/** Where the data goes when a trial signs in without the command. */
+export const dataOf = (home: Home) => join(home.folder, "data");

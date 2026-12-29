@@ -65,6 +65,34 @@ test("gives back what was put in it, and writes none of it in clear", async () =
   }
 });
 
+test("other cookies that an older version kept are never given back", async () => {
+  const cookie = (name: string) => ({ name, value: `value of ${name}` });
+  const health = { attemptedAt: 0, okAt: null, problem: null };
+  const vault = await filled({
+    calendar: LINK,
+    session: {
+      site: "https://moodle.example.org",
+      cookies: ["JSESSIONID", "MoodleSession", "SERVERID"].map(cookie),
+      signedInAt: 0,
+      health,
+    },
+  });
+  const kept = [cookie("MoodleSession")];
+  assert.deepEqual((await vault.read()).session?.cookies, kept);
+
+  const size = () => {
+    const db = new DatabaseSync(file);
+    const row = db.prepare("SELECT length(data) AS size FROM vault").get();
+    db.close();
+    return Number(row?.size);
+  };
+  // The size of the encrypted data is the one of the text in it.
+  const before = size();
+  await vault.update(() => {});
+  assert.ok(size() < before - 60, "gone from the file with the next write");
+  assert.deepEqual((await vault.read()).session?.cookies, kept);
+});
+
 test("the same content never looks the same twice", async () => {
   const vault = await filled();
   const row = () => {
@@ -82,11 +110,16 @@ test("the same content never looks the same twice", async () => {
 test("refuses a file that somebody changed, and leaves it as it is", async () => {
   await filled();
   for (const change of [
-    "data = CAST(x'00' || substr(data, 2) AS BLOB)",
+    "data = CAST(iif(substr(data, 1, 1) = x'00', x'01', x'00') || substr(data, 2) AS BLOB)",
     "data = CAST(substr(data, 1, length(data) - 1) AS BLOB)",
     "data = x''",
     "tag = randomblob(16)",
     "tag = x'00'",
+    // The start of the right one: easier to forge, and accepted by Node.js.
+    "tag = substr(tag, 1, 4)",
+    "tag = substr(tag, 1, 8)",
+    "tag = substr(tag, 1, 12)",
+    "tag = substr(tag, 1, 15)",
     "nonce = randomblob(12)",
     "nonce = x''",
     "key_place = 'elsewhere'",
@@ -126,7 +159,7 @@ test("without the right key: says it, erases nothing, makes no other", async () 
 
 test("a file beyond use is kept, until the user erases everything", async () => {
   for (const [content, code] of [
-    ["damaged ".repeat(1000), "storeUnreadable"],
+    ["damaged ".repeat(1000), "vaultDamaged"],
     [null, "storeTooNew"],
   ] as const) {
     await filled();
@@ -219,14 +252,16 @@ function startWriter(name: string, turns: number) {
 }
 
 test("two programs that write together lose nothing", async () => {
-  const writers = ["a", "b"].map((name) => startWriter(name, 40));
+  const writers = ["MoodleSessiona", "MoodleSessionb"].map((name) =>
+    startWriter(name, 40),
+  );
   const codes = await Promise.all(writers.map((child) => once(child, "exit")));
   assert.deepEqual(
     codes.map(([code]) => code),
     [0, 0],
   );
   const cookies = (await open().read()).session?.cookies ?? [];
-  for (const writer of ["a", "b"]) {
+  for (const writer of ["MoodleSessiona", "MoodleSessionb"]) {
     const values = cookies.filter(({ name }) => name === writer);
     assert.deepEqual(
       values.map(({ value }) => value),
@@ -238,7 +273,7 @@ test("two programs that write together lose nothing", async () => {
 test("a write that is cut leaves the vault whole", async () => {
   let known = 0;
   for (let round = 0; round < 6; round += 1) {
-    const child = startWriter("a", 100_000);
+    const child = startWriter("MoodleSession", 100_000);
     await once(child.stdout, "data");
     await sleep(round * 7);
     child.kill("SIGKILL");

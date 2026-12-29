@@ -100,7 +100,7 @@ test("exports the calendar without a session", async () => {
   assert.equal(lines.filter((line) => line === "BEGIN:VEVENT").length, 3);
   assert.ok(lines.includes("DTSTART:20270326T225900Z"));
   assert.ok(lines.includes("DTEND:20270402T093000Z"));
-  assert.ok(lines.includes("CATEGORIES:RES&PROTO"));
+  assert.ok(lines.includes("CATEGORIES:RES&amp\\;PROTO"));
   assert.ok(
     lines.includes(
       "DESCRIPTION:Rendre un seul fichier\\, au format PDF \\; nom libre.\\nMerci.",

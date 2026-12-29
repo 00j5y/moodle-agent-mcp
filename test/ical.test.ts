@@ -45,6 +45,34 @@ test("reads folded lines, escaped characters and accents", () => {
   });
 });
 
+test("shows titles and courses as a browser would, decoded once", () => {
+  const read = (text: string) => {
+    const lines = ["SUMMARY", "CATEGORIES", "DESCRIPTION"].map(
+      (name) => `${name}:${text}`,
+    );
+    const [event] = parseCalendar(
+      calendar(["UID:1", ...lines, "DTSTART:20270326T225900Z"]),
+      paris,
+    ).events;
+    assert.equal(event?.description, text, "Moodle sends this one as text");
+    assert.equal(event?.course, event?.title);
+    return event?.title;
+  };
+  for (const [sent, shown] of [
+    ["graphes &amp; chemins", "graphes & chemins"],
+    ["si n &lt; 10 et p &gt; 2", "si n < 10 et p > 2"],
+    ["&quot;TP&quot; l&#039;un&#x2019;", '"TP" l\'un\u2019'],
+    ["&#128640;", "🚀"],
+    // Once, never twice: this is the text of somebody who writes about HTML.
+    ["&amp;lt;b&amp;gt;", "&lt;b&gt;"],
+    ["&amp;amp;", "&amp;"],
+    ["R&D & co", "R&D & co"],
+    ["&unknown; &#0; &#10; &#27; &#55296; &#9999999;", null],
+  ] as const) {
+    assert.equal(read(sent), shown ?? sent);
+  }
+});
+
 test("reads a line cut anywhere, even inside a character", () => {
   const title = "Résumé 🌍 à rendre";
   const whole = Buffer.from(

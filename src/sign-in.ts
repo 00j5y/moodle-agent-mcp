@@ -1,14 +1,23 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { Browser, type BrowserCookie } from "./browser.ts";
 import { Problem } from "./problem.ts";
-import { checkSession, isKept, isPastSignIn } from "./session.ts";
+import {
+  checkSession,
+  FOR_VISITORS,
+  isPastSignIn,
+  isSessionCookie,
+  reaches,
+} from "./session.ts";
 import type { MoodleSite } from "./site.ts";
 import type { Cookie } from "./vault.ts";
 
 const TIMEOUT_MS = 10 * 60_000;
+/** Enough for a page that is loading to change the session once more. */
+const SETTLE_MS = 2_000;
 
 /**
  * Lets the user sign in to Moodle in a real browser window, on the pages of
- * their institution, then keeps the cookies of the Moodle site only. What they
+ * their institution, then keeps the session cookie of Moodle only. What they
  * type there is never read.
  */
 export async function signIn(
@@ -26,6 +35,7 @@ export async function signIn(
   try {
     opened();
     let tried = "";
+    let refusals = 0;
     for (;;) {
       if (over.aborted) stop();
       if (browser.isClosed) throw new Problem("signInClosed");
@@ -34,15 +44,23 @@ export async function signIn(
       const cookies = page ? await siteCookies(browser, page, site) : [];
       // One check for each page and session, not for each event.
       const attempt = JSON.stringify([page?.url, cookies]);
-      if (hasSession(cookies) && attempt !== tried) {
+      if (page && cookies.length > 0 && attempt !== tried) {
         tried = attempt;
-        const checked = await checkSession(site, cookies, over);
-        if (!checked.problem) return checked.cookies;
+        const { accepted, problems } = await tryEach(site, cookies, over);
+        if (accepted) return accepted;
         if (over.aborted) stop();
         // A visitor, or somebody with one more step to go through.
-        const { code } = checked.problem;
-        if (code !== "sessionExpired" && code !== "stepRequired") {
-          throw checked.problem;
+        const failure = problems.find(
+          ({ code }) => code !== "sessionExpired" && code !== "stepRequired",
+        );
+        if (failure) throw failure;
+        // The window shows what this session is sent away from.
+        if (isDashboard(site, page.url) && problems.every(isSentAway)) {
+          refusals += 1;
+          if (refusals > 1) throw new Problem("cookieNotEnough");
+          tried = "";
+          await sleep(SETTLE_MS, null, { signal: over }).catch(stop);
+          continue;
         }
       }
       await browser.changed(seen, over).catch(stop);
@@ -50,6 +68,32 @@ export async function signIn(
   } finally {
     await browser.close();
   }
+}
+
+/**
+ * Each one alone: there can be one of Moodle and one of a wider domain, that
+ * another site gave. Only the one that opens the dashboard is kept.
+ */
+export async function tryEach(
+  site: MoodleSite,
+  cookies: Cookie[],
+  over: AbortSignal,
+) {
+  const problems: Problem[] = [];
+  for (const cookie of cookies) {
+    const checked = await checkSession(site, [cookie], over);
+    if (!checked.problem) return { accepted: checked.cookies, problems };
+    problems.push(checked.problem);
+  }
+  return { accepted: null, problems };
+}
+
+function isDashboard(site: MoodleSite, url: URL): boolean {
+  return /^\/my\/(index\.php)?$/.test(site.pathOf(url));
+}
+
+function isSentAway({ code, detail }: Problem): boolean {
+  return code === "sessionExpired" && detail !== FOR_VISITORS;
 }
 
 async function siteCookies(
@@ -64,19 +108,14 @@ async function siteCookies(
   }
 }
 
-/** Not those of a wider domain, shared with the sign-on service. */
+/** The sessions the browser would send to Moodle, and no other cookie. */
 export function ownCookies(
   cookies: BrowserCookie[],
   site: MoodleSite,
 ): Cookie[] {
   return cookies
     .filter(
-      ({ name, domain }) =>
-        domain.replace(/^\./, "") === site.host && isKept(name),
+      ({ name, domain }) => isSessionCookie(name) && reaches(domain, site.host),
     )
     .map(({ name, value }) => ({ name, value }));
-}
-
-function hasSession(cookies: Cookie[]): boolean {
-  return cookies.some(({ name }) => name.startsWith("MoodleSession"));
 }

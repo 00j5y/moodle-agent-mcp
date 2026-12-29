@@ -181,19 +181,23 @@ async function status({ messages, given, say }: Context): Promise<void> {
 async function signout(context: Context): Promise<void> {
   const { messages, connections, paths, given, say } = context;
   if (given.length > 0) throw new Problem("badUsage");
-  // What cannot be erased must not protect the rest.
-  const [keyProblem, ...others] = await Promise.allSettled([
-    connections.vault.erase(),
+  // What cannot be erased must not protect the rest. The link goes first: a
+  // reading that starts from now on finds none.
+  const [keyProblem] = await Promise.allSettled([connections.vault.erase()]);
+  const [dates, profiles] = await Promise.allSettled([
     Store.erase(paths.dataFile),
     removeProfiles(paths.folder),
     (async () => removeDatabase(paths.paceFile))(),
   ]);
-  for (const result of [keyProblem, ...others]) {
+  for (const result of [keyProblem, dates, profiles]) {
     if (result.status === "rejected") throw result.reason;
   }
   say(messages.signedOut);
   if (keyProblem.status === "fulfilled" && keyProblem.value) {
-    say(messages.keyLeft(explain(messages, keyProblem.value)));
+    say(messages.keyLeft);
+  }
+  if (profiles.status === "fulfilled" && profiles.value.length > 0) {
+    throw new Problem("profileLeft", profiles.value.join(", "));
   }
 }
 
