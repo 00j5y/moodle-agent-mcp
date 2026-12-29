@@ -29,8 +29,15 @@ async function trial(run: (moodle: FakeMoodle, home: Home) => Promise<void>) {
   }
 }
 
-/** A browser needs more from its system than our own commands. */
-const desktop = (home: Home) => ({ ...process.env, ...home.env });
+/**
+ * A browser needs more from its system than our own commands. On Linux, its
+ * temporary files are searched too: elsewhere, the path would be too long.
+ */
+const desktop = (home: Home) => ({
+  ...process.env,
+  ...home.env,
+  ...(isLinux && { TMPDIR: home.folder }),
+});
 
 function assertNothingLeaked(moodle: FakeMoodle, home: Home, said: string) {
   const secrets = [...moodle.secrets, PASSWORD];
