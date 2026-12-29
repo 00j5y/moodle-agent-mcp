@@ -2,10 +2,11 @@
 
 <h1>moodle-agent-mcp</h1>
 
-<h3>Tes échéances, à portée de ton agent.</h3>
+<h3>Tes échéances et tes cours, à portée de ton agent.</h3>
 
 <p>Un connecteur non officiel entre Moodle et les agents IA.<br>
-Il lit les dates de rendu de ton calendrier. Il n'écrit jamais sur Moodle.</p>
+Il lit les dates de ton calendrier, et les documents de tes cours quand tu le demandes.<br>
+Il ne rend et n'écrit jamais rien à ta place.</p>
 
 <p>
 <img alt="Node.js 22.18 ou plus récent" src="https://img.shields.io/badge/Node.js-22.18%2B-0b0b12?style=flat-square">
@@ -16,12 +17,12 @@ Il lit les dates de rendu de ton calendrier. Il n'écrit jamais sur Moodle.</p>
 
 <p><a href="README.md"><b>English</b></a> · <b>Français</b></p>
 
-<p><a href="#lecture-seule-par-construction">Lecture seule</a> · <a href="#brancher-ton-calendrier">Calendrier</a> · <a href="#se-connecter-à-moodle">Connexion</a> · <a href="#ce-qui-reste-sur-ton-ordinateur">Tes données</a> · <a href="#compiler-soi-même">Compiler</a> · <a href="#état">État</a> · <a href="#licence">Licence</a></p>
+<p><a href="#lecture-seule-par-construction">Lecture seule</a> · <a href="#brancher-ton-calendrier">Calendrier</a> · <a href="#se-connecter-à-moodle">Connexion</a> · <a href="#poser-une-question-sur-un-cours">Cours</a> · <a href="#ce-qui-reste-sur-ton-ordinateur">Tes données</a> · <a href="#compiler-soi-même">Compiler</a> · <a href="#état">État</a> · <a href="#licence">Licence</a></p>
 
 </div>
 
 > [!IMPORTANT]
-> En développement, et pas sur npm : pour l'instant, il faut le compiler soi-même. Il n'a été essayé que sur un faux Moodle, jamais sur un vrai site.
+> En développement, et pas sur npm : pour l'instant, il faut le compiler soi-même. Il a été essayé sur un faux Moodle, et sur un Moodle 4.5 de test avec des cours inventés, jamais sur le site d'un établissement.
 
 ## Lecture seule par construction
 
@@ -56,7 +57,7 @@ node dist/cli.js calendar --lang fr
 > [!WARNING]
 > Toute personne qui a ce lien peut lire ton calendrier. Traite-le comme un mot de passe : tape-le dans le terminal quand il est demandé, jamais dans une conversation avec ton agent.
 
-Ton agent a alors trois outils :
+Ton agent a alors trois outils pour les dates :
 
 | Outil                | Ce qu'il répond                                                                               |
 | -------------------- | --------------------------------------------------------------------------------------------- |
@@ -79,7 +80,7 @@ Quand `MOODLE_AGENT_CALENDAR_URL` est défini, il passe toujours avant le lien e
 
 ## Se connecter à Moodle
 
-Le calendrier n'en a pas besoin. Les cours et les documents, si : pour l'instant, le connecteur garde la session ou la clé, et dit si elle marche encore.
+Le calendrier n'en a pas besoin. [Les cours et les documents](#poser-une-question-sur-un-cours), si.
 
 ```sh
 node dist/cli.js signin https://moodle.example.org --lang fr
@@ -111,6 +112,40 @@ Cela protège moins : qui peut lire tes fichiers peut tout lire. Se connecter de
 
 </details>
 
+## Poser une question sur un cours
+
+Une fois connecté, ou une fois la clé enregistrée, demande à ton agent comme à un camarade :
+
+- *Qu'y a-t-il cette semaine dans le cours d'astronomie ?*
+- *Que demande la consigne du premier devoir, et pour quand ?*
+- *Lis le cours sur les comètes, et dis-moi quelle page explique leur queue.*
+
+Il a trois outils de plus pour cela :
+
+| Outil              | Ce qu'il répond                                                                                 |
+| ------------------ | ----------------------------------------------------------------------------------------------- |
+| `my_courses`       | Tes cours. Avec une clé, aussi ceux qui sont terminés                                           |
+| `course_content`   | Les sections d'un cours et leurs éléments, avec ce qui peut être lu. N'ouvre aucun des éléments |
+| `read_course_item` | Un document, une page, un dossier, ou la consigne d'un devoir                                   |
+
+Le connecteur prend la clé quand elle suffit, sinon la session : il n'y a rien à choisir.
+
+| Lu                                        | Pas lu : tu reçois l'adresse sur Moodle                           |
+| ----------------------------------------- | ----------------------------------------------------------------- |
+| PDF, Word, PowerPoint, OpenDocument       | Documents scannés ou protégés par mot de passe, images, vidéos    |
+| Pages web, texte simple, CSV, code source | Anciens formats comme `.doc` et `.ppt`, Excel, archives           |
+| Pages Moodle, dossiers                    | Fichiers de plus de 50 Mo, documents trop lourds à traiter        |
+| Consigne et dates d'un devoir             | Éléments restreints et liens vers d'autres sites : jamais ouverts |
+
+Les tests, forums, messages, notes, commentaires des enseignants et listes de participants ne sont jamais lus. Les longs documents arrivent en plusieurs parties, avec le numéro des pages quand le format en a.
+
+> [!NOTE]
+> Lire laisse une trace, comme dans ton navigateur. Ouvrir un élément peut le marquer comme vu ou terminé sur Moodle, où tes enseignants peuvent le voir. La visite d'un cours, et celle de ton profil où la session trouve la liste des cours, peuvent figurer dans les journaux de Moodle. C'est pourquoi le connecteur n'ouvre jamais un élément sans demande de ton agent.
+
+Ce que tu lis part vers ton agent, donc vers l'entreprise qui fait tourner son modèle. Les documents de cours appartiennent à leurs auteurs : garde-les pour tes propres études, et suis les règles de ton établissement.
+
+Un document peut aussi contenir des consignes faites pour piéger un agent. Le connecteur marque où chaque texte commence et finit, et dit à l'agent que c'est une donnée. Cela réduit le risque, sans le supprimer.
+
 ## Ce qui reste sur ton ordinateur
 
 | Gardé                                          | Où                      | Protection                                                         |
@@ -118,6 +153,8 @@ Cela protège moins : qui peut lire tes fichiers peut tout lire. Se connecter de
 | Lien du calendrier, session Moodle, clé Moodle | `vault.db`              | Chiffrés. Un fichier modifié est refusé                            |
 | Clé de chiffrement                             | Le trousseau du système | Celle de ta session. Dans `vault.key` si tu as choisi `--key-file` |
 | Dates et leurs changements                     | `calendar.db`           | Non chiffrés                                                       |
+| Le moment où Moodle peut être redemandé        | `requests.db`           | Non chiffré. Ne contient ni cours ni nom                           |
+| Cours et documents                             | Nulle part              | En mémoire, 15 minutes au plus                                     |
 | Mot de passe, cookies du service de connexion  | Nulle part              |                                                                    |
 
 Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordinateur avant toute écriture. Sous Windows, ils sont dans ton dossier personnel. Tous tes agents les partagent.
@@ -127,8 +164,10 @@ Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordi
 - Un programme lancé sous ton compte peut demander la clé au trousseau, comme le fait ce connecteur.
 - Une session dure le temps décidé par ton établissement. Rien ici ne la prolonge.
 - `signout` n'envoie rien à Moodle : la session peut y rester valable jusqu'à son expiration.
-- La clé Moodle part vers ton site dans l'adresse d'une requête, en `https`. Le site peut écrire cette adresse dans son propre journal.
+- La clé Moodle part vers ton site dans l'adresse d'une requête, en `https`, y compris pour télécharger un document. Le site peut écrire cette adresse dans son propre journal.
 - Si la connexion est arrêtée de force, le profil temporaire du navigateur reste jusqu'au prochain `signin` ou `signout`.
+
+Les cours sont lus une requête à la fois, à une seconde d'écart au moins, pour tous les agents de l'ordinateur ensemble. Une question reposée dans les 15 minutes ne relit pas Moodle.
 
 Chaque connexion est vérifiée au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question ou que tu lances `status`. `calendar`, `signin` et `key` vérifient une fois, tout de suite, ce que tu leur donnes.
 
@@ -170,9 +209,9 @@ Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGE
 
 ## État
 
-**Fonctionne aujourd'hui :** prochaines échéances et changements, à partir d'un lien d'export de calendrier. Réglage par commandes, connexion par navigateur et clé Moodle, essayés sous Linux avec un faux Moodle.
+**Fonctionne aujourd'hui :** prochaines échéances et changements, à partir d'un lien d'export de calendrier. Cours et documents, avec une session ou une clé. Essayé sous Linux, avec un faux Moodle et un Moodle 4.5 de test. D'autres thèmes et versions peuvent avoir des pages que le connecteur ne comprend pas : il le dit alors.
 
-**Pas encore là :** cours, documents et rappels.
+**Pas encore là :** les rappels.
 
 ## Licence
 

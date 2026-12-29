@@ -2,10 +2,11 @@
 
 <h1>moodle-agent-mcp</h1>
 
-<h3>Your deadlines, within your agent's reach.</h3>
+<h3>Your deadlines and courses, within your agent's reach.</h3>
 
 <p>An unofficial connector between Moodle and AI agents.<br>
-It reads the due dates in your calendar. It never writes to Moodle.</p>
+It reads the dates in your calendar, and the documents of your courses when you ask.<br>
+It never submits or writes anything for you.</p>
 
 <p>
 <img alt="Node.js 22.18 or newer" src="https://img.shields.io/badge/Node.js-22.18%2B-0b0b12?style=flat-square">
@@ -16,12 +17,12 @@ It reads the due dates in your calendar. It never writes to Moodle.</p>
 
 <p><b>English</b> · <a href="README.fr.md"><b>Français</b></a></p>
 
-<p><a href="#read-only-by-design">Read only</a> · <a href="#connect-your-calendar">Calendar</a> · <a href="#sign-in-to-moodle">Sign-in</a> · <a href="#what-stays-on-your-computer">Your data</a> · <a href="#build-it-yourself">Build</a> · <a href="#status">Status</a> · <a href="#license">License</a></p>
+<p><a href="#read-only-by-design">Read only</a> · <a href="#connect-your-calendar">Calendar</a> · <a href="#sign-in-to-moodle">Sign-in</a> · <a href="#ask-about-a-course">Courses</a> · <a href="#what-stays-on-your-computer">Your data</a> · <a href="#build-it-yourself">Build</a> · <a href="#status">Status</a> · <a href="#license">License</a></p>
 
 </div>
 
 > [!IMPORTANT]
-> In development, and not on npm: for now you build it yourself. It has only been tried against a fake Moodle, never against a real site.
+> In development, and not on npm: for now you build it yourself. It has been tried against a fake Moodle, and against a test Moodle 4.5 with invented courses, never against the site of an institution.
 
 ## Read only by design
 
@@ -55,7 +56,7 @@ node dist/cli.js calendar
 > [!WARNING]
 > Anyone who has this link can read your calendar. Treat it like a password: type it in the terminal when asked, never in a chat with your agent.
 
-Your agent then has three tools:
+Your agent then has three tools for dates:
 
 | Tool                 | What it answers                                                                         |
 | -------------------- | --------------------------------------------------------------------------------------- |
@@ -78,7 +79,7 @@ When `MOODLE_AGENT_CALENDAR_URL` is set, it always comes before the saved link. 
 
 ## Sign in to Moodle
 
-The calendar does not need it. Courses and documents will: for now, the connector keeps the session or the key, and tells whether it still works.
+The calendar does not need it. [Courses and documents](#ask-about-a-course) do.
 
 ```sh
 node dist/cli.js signin https://moodle.example.org
@@ -110,6 +111,40 @@ It protects less: whoever can read your files can read everything. Signing in al
 
 </details>
 
+## Ask about a course
+
+Once you are signed in, or once a key is set, ask your agent as you would ask a classmate:
+
+- *What is in the astronomy course this week?*
+- *What do the instructions of the first assignment ask for, and by when?*
+- *Read the lecture on comets, and tell me which page explains their tail.*
+
+It has three more tools for that:
+
+| Tool               | What it answers                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------ |
+| `my_courses`       | Your courses. With a key, also which ones are over                                         |
+| `course_content`   | The sections of one course and their items, with what can be read. Opens none of the items |
+| `read_course_item` | One document, page or folder, or the instructions of an assignment                         |
+
+The connector uses the key when it is enough, otherwise the session: there is nothing to choose.
+
+| Read                                    | Not read: you get the address on Moodle                  |
+| --------------------------------------- | -------------------------------------------------------- |
+| PDF, Word, PowerPoint, OpenDocument     | Scanned or password-protected documents, images, videos  |
+| Web pages, plain text, CSV, source code | Older formats such as `.doc` and `.ppt`, Excel, archives |
+| Moodle pages, folders                   | Files over 50 MB, documents too heavy to process         |
+| Assignment instructions and dates       | Restricted items, and links to other sites: never opened |
+
+Quizzes, forums, messages, grades, comments of teachers and lists of participants are never read. Long documents come in parts, with page numbers when the format has them.
+
+> [!NOTE]
+> Reading leaves a trace, as in your browser. Opening an item can mark it as seen or completed on Moodle, where your teachers can see it. The visit of a course, and of your profile where the session finds the list of courses, can be in Moodle's logs. This is why the connector never opens an item unless your agent asks for it.
+
+What you read goes to your agent, so to the company that runs its model. Course documents belong to those who wrote them: keep them for your own studies, and follow the rules of your institution.
+
+A document can also hold instructions meant to trick an agent. The connector marks where each text starts and ends, and tells the agent that it is data. This reduces the risk without removing it.
+
 ## What stays on your computer
 
 | Kept                                      | Where                | Protection                                                     |
@@ -117,6 +152,8 @@ It protects less: whoever can read your files can read everything. Signing in al
 | Calendar link, Moodle session, Moodle key | `vault.db`           | Encrypted. A changed file is refused                           |
 | Encryption key                            | Your system keychain | That of your session. In `vault.key` if you chose `--key-file` |
 | Dates and their changes                   | `calendar.db`        | Not encrypted                                                  |
+| When Moodle can be asked again            | `requests.db`        | Not encrypted. Holds no course and no name                     |
+| Courses and documents                     | Nowhere              | In memory, 15 minutes at most                                  |
 | Password, cookies of the sign-on service  | Nowhere              |                                                                |
 
 On Linux and macOS, these files are closed to the other users of the computer before anything is written to them. On Windows, they are in your own user folder. All your agents share them.
@@ -126,8 +163,10 @@ What to know before you rely on it:
 - A program that runs under your account can ask the keychain for the key, as this connector does.
 - A session lasts as long as your institution decides. Nothing here makes it last longer.
 - `signout` sends nothing to Moodle: the session can stay valid there until it expires.
-- The Moodle key goes to your site in the address of a request, over `https`. The site can write that address in its own log.
+- The Moodle key goes to your site in the address of a request, over `https`, also to download a document. The site can write that address in its own log.
 - If the sign-in is stopped by force, the temporary profile of the browser stays until the next `signin` or `signout`.
+
+Courses are read one request at a time, at least one second apart, for all the agents of the computer together. A question asked again within 15 minutes does not read Moodle again.
 
 Each connection is checked at most once every 15 minutes, or one minute after a failure, and only when an agent asks a question or you run `status`. `calendar`, `signin` and `key` check what you give them once, right away.
 
@@ -169,9 +208,9 @@ After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST
 
 ## Status
 
-**Works today:** upcoming deadlines and changes, from a calendar export link. Setup by command, sign-in with a browser and Moodle key, tried on Linux with a fake Moodle.
+**Works today:** upcoming deadlines and changes, from a calendar export link. Courses and their documents, with a session or a key. Tried on Linux, with a fake Moodle and a test Moodle 4.5. Other themes and versions can have pages that the connector does not understand: it then says so.
 
-**Not there yet:** courses, documents and reminders.
+**Not there yet:** reminders.
 
 ## License
 
