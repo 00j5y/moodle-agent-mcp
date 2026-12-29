@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Problem } from "./problem.ts";
 
+const DAY_MS = 86_400_000;
 const LOOPBACK = ["127.0.0.1", "[::1]", "localhost"];
 const TIMEOUT_MS = 20_000;
 const MAX_BYTES = 5_000_000;
@@ -15,6 +16,11 @@ export class CalendarLink {
   readonly id: string;
   /** "Next week" and "next month" exports drop dates that are still to come. */
   readonly dropsFutureDates: boolean;
+  /**
+   * How far ahead of a reading the export goes. Null when the link does not
+   * say: whole weeks or months, or a period chosen by the site.
+   */
+  readonly lookaheadMs: number | null;
 
   constructor(link: string) {
     const url = URL.parse(link.trim());
@@ -31,9 +37,9 @@ export class CalendarLink {
     withoutKey.searchParams.delete("authtoken");
     withoutKey.searchParams.sort();
     this.id = createHash("sha256").update(withoutKey.href).digest("hex");
-    this.dropsFutureDates = /^(week|month)next$/.test(
-      url.searchParams.get("preset_time") ?? "",
-    );
+    const period = url.searchParams.get("preset_time") ?? "";
+    this.dropsFutureDates = /^(week|month)next$/.test(period);
+    this.lookaheadMs = period === "recentupcoming" ? 60 * DAY_MS : null;
   }
 
   /** Reads the calendar with a single GET. Throws only `Problem`s. */

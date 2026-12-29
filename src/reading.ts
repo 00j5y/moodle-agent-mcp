@@ -43,8 +43,7 @@ async function readCalendar(
       error instanceof Problem ? error : new Problem("unexpected");
     return store.saveFailure(link.id, now, problem);
   }
-  const { dropsFutureDates } = link;
-  store.saveReading(link.id, now, calendar, (known) =>
-    compare(known, calendar, { now, zone, dropsFutureDates }),
+  store.saveReading(link.id, now, calendar, (known, previous) =>
+    compare(known, calendar, { now, zone, link, previous }),
   );
 }
