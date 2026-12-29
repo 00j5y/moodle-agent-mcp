@@ -45,7 +45,15 @@ export type ProblemCode =
   | "cancelled"
   | "badUsage"
   | "secretInArguments"
-  | "secretMissing";
+  | "secretMissing"
+  | "busy"
+  | "coursesNotSet"
+  | "signInAgain"
+  | "keyNotEnough"
+  | "notAllowed"
+  | "pageUnknown"
+  | "unknownSection"
+  | "unknownItem";
 
 /** The answer may be another one in a while: what was given can be kept. */
 export function isPassing({ code, detail }: Problem): boolean {

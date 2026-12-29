@@ -9,6 +9,8 @@ export interface Paths {
   folder: string;
   dataFile: string;
   vaultFile: string;
+  /** When Moodle can be asked again. */
+  paceFile: string;
   /** Only exists when the user asked for it, and never next to the vault. */
   keyFile: string;
 }
@@ -45,6 +47,7 @@ export function readPaths(env: NodeJS.ProcessEnv): Paths {
     folder,
     dataFile: join(folder, "calendar.db"),
     vaultFile: join(folder, "vault.db"),
+    paceFile: join(folder, "requests.db"),
     keyFile: join(configFolder(env), "moodle-agent-mcp", "vault.key"),
   };
 }

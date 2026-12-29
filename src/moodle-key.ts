@@ -7,8 +7,13 @@ import type { MoodleSite } from "./site.ts";
  * All that a Moodle key can be used for here. Moodle marks each of them as
  * only reading, and accepts them by GET.
  */
-const READ_FUNCTIONS = ["core_webservice_get_site_info"] as const;
-type ReadFunction = (typeof READ_FUNCTIONS)[number];
+const READ_FUNCTIONS = [
+  "core_webservice_get_site_info",
+  "core_enrol_get_users_courses",
+  "core_course_get_contents",
+  "mod_assign_get_assignments",
+] as const;
+export type ReadFunction = (typeof READ_FUNCTIONS)[number];
 
 /** What Moodle answers instead of data. Its message can name the user. */
 const refusal = z.object({ exception: z.string(), errorcode: z.string() });
@@ -49,12 +54,16 @@ export async function callMoodle(
   site: MoodleSite,
   token: string,
   name: ReadFunction,
+  parameters: Record<string, number> = {},
 ): Promise<unknown> {
   if (!READ_FUNCTIONS.includes(name)) throw new Problem("unexpected");
   const url = site.page("/webservice/rest/server.php");
   url.searchParams.set("wstoken", token);
   url.searchParams.set("wsfunction", name);
   url.searchParams.set("moodlewsrestformat", "json");
+  for (const [name, value] of Object.entries(parameters)) {
+    url.searchParams.set(name, `${value}`);
+  }
   const { status, location, body } = await get(url);
   // The key is in the address: it must not follow a redirect.
   if (location !== null) throw new Problem("siteMoved");
@@ -68,12 +77,17 @@ export async function callMoodle(
     throw new Problem("notMoodle");
   }
   const { success, data } = refusal.safeParse(answer);
-  if (!success) return answer;
-  if (REFUSED.includes(data.errorcode)) throw new Problem("keyRefused");
+  if (success) throw refusalProblem(data.errorcode, token);
+  return answer;
+}
+
+/** `token` is never repeated, even if Moodle does. */
+export function refusalProblem(code: string, token: string): Problem {
+  if (REFUSED.includes(code)) return new Problem("keyRefused");
   // One code for an expired key, a service turned off or a forbidden address.
-  if (data.errorcode === "accessexception") throw new Problem("keyBlocked");
-  if (data.errorcode === "sitemaintenance") throw new Problem("maintenance");
+  if (code === "accessexception") return new Problem("keyBlocked");
+  if (code === "sitemaintenance") return new Problem("maintenance");
   // Only a code: anything longer could hold more than that.
-  const code = /^\w{1,40}$/.test(data.errorcode) ? data.errorcode : "";
-  throw new Problem("moodleError", code === token ? "" : code);
+  const isCode = /^\w{1,40}$/.test(code) && code !== token;
+  return new Problem("moodleError", isCode ? code : "");
 }

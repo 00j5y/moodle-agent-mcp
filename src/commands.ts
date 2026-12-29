@@ -8,6 +8,7 @@ import { Connections, healthy } from "./connections.ts";
 import { parseCalendar } from "./ical.ts";
 import { type Messages, messagesFor } from "./messages.ts";
 import { checkKey } from "./moodle-key.ts";
+import { removeDatabase } from "./private-file.ts";
 import { isPassing, Problem } from "./problem.ts";
 import {
   type Paths,
@@ -185,6 +186,7 @@ async function signout(context: Context): Promise<void> {
     connections.vault.erase(),
     Store.erase(paths.dataFile),
     removeProfiles(paths.folder),
+    (async () => removeDatabase(paths.paceFile))(),
   ]);
   for (const result of [keyProblem, ...others]) {
     if (result.status === "rejected") throw result.reason;
