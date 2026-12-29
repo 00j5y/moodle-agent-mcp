@@ -40,21 +40,25 @@ export class Presentation {
 
   deadlines(state: CalendarState, events: KnownEvent[], days: number): string {
     const upcoming = this.upcoming(events, days);
+    const { noDeadlines, noReadableDeadlines } = this.#messages;
+    const message = state.unreadable ? noReadableDeadlines : noDeadlines;
     return this.#answer(state, {
-      message: upcoming.length === 0 ? this.#messages.noDeadlines : undefined,
+      message: upcoming.length === 0 ? message : undefined,
       deadlines: upcoming.slice(0, MAX_ITEMS).map((event) => ({
         ...this.#describe(event),
         description: clean(event.description, MAX_DESCRIPTION) || undefined,
-        state: event.missingSince === null ? undefined : this.#messages.missing,
+        state: this.#doubt(state, event),
       })),
       notShown: Math.max(0, upcoming.length - MAX_ITEMS) || undefined,
     });
   }
 
   changes(state: CalendarState, changes: DetectedChange[]): string {
-    const { kinds, noChanges, onlyReference } = this.#messages;
+    const { kinds, noChanges, noVisibleChanges, onlyReference } =
+      this.#messages;
+    const nothing = state.unreadable ? noVisibleChanges : noChanges;
     const message =
-      state.firstReadAt === state.readAt ? onlyReference : noChanges;
+      state.firstReadAt === state.readAt ? onlyReference : nothing;
     return this.#answer(state, {
       watchedSince: this.#zone.toIso(state.firstReadAt ?? this.#now),
       message: changes.length === 0 ? message : undefined,
@@ -75,12 +79,17 @@ export class Presentation {
   status(state: CalendarState, events: KnownEvent[], path: string): string {
     const text = this.#messages;
     const present = events.filter(({ missingSince }) => missingSince === null);
+    const upcoming = this.upcoming(present);
+    const unconfirmed = upcoming.filter((event) => isUnconfirmed(state, event));
     return [
       this.#failure(state) ?? text.connected,
       text.lastRead(this.#readable(state.readAt ?? this.#now)),
-      present.length > 0
-        ? text.known(this.upcoming(present).length)
+      present.length > 0 || state.unreadable
+        ? text.known(upcoming.length)
         : text.emptyCalendar,
+      ...(unconfirmed.length > 0
+        ? [text.unconfirmedCount(unconfirmed.length)]
+        : []),
       ...(state.unreadable ? [text.unreadable(state.unreadable)] : []),
       text.timezone(this.#zone.name),
       text.dataFile(path),
@@ -115,6 +124,12 @@ export class Presentation {
       this.#messages.problems[problem.code](problem.detail),
       this.#readable(readAt),
     );
+  }
+
+  /** Why a date may not hold any more. */
+  #doubt(state: CalendarState, event: KnownEvent): string | undefined {
+    if (event.missingSince !== null) return this.#messages.missing;
+    return isUnconfirmed(state, event) ? this.#messages.unconfirmed : undefined;
   }
 
   #describe(event: CalendarEvent): object {
@@ -153,6 +168,11 @@ export class Presentation {
       ...(!allDay && { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
     }).format(new Date(time));
   }
+}
+
+/** The last good reading did not have it, without proving that it is gone. */
+function isUnconfirmed(state: CalendarState, event: KnownEvent): boolean {
+  return state.readAt !== null && event.seenAt < state.readAt;
 }
 
 /** Drops invisible characters, which can hide text from the user. */

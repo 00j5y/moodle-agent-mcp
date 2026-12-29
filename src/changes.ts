@@ -3,6 +3,8 @@ import type { Calendar, CalendarEvent } from "./ical.ts";
 import { instantOf, type TimeZone } from "./timezone.ts";
 
 export interface KnownEvent extends CalendarEvent {
+  /** The last reading that had it. */
+  seenAt: number;
   /** When it stopped being in the calendar. Null while it is there. */
   missingSince: number | null;
 }
