@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 import { CalendarLink } from "../src/calendar-link.ts";
+import { messagesFor } from "../src/messages.ts";
+import { Presentation } from "../src/presentation.ts";
 import { Problem, type ProblemCode } from "../src/problem.ts";
 import { updateCalendar } from "../src/reading.ts";
 import {
@@ -255,6 +257,27 @@ test("an entry that cannot be read makes nothing look missing", async () => {
   });
   assert.deepEqual(await readLater(), []);
   assert.deepEqual(await known(), ["101", "102", "103"]);
+});
+
+test("a clock set back does not confirm a date nobody saw again", async () => {
+  await read();
+  const text = await (await fetch(moodle.calendarUrl)).text();
+  moodle.addFault({
+    path: CALENDAR,
+    status: 200,
+    // The first date is gone, and an entry makes no sense.
+    body: text.replace("DTSTART:20270326T225900Z", "DTSTART:soon"),
+  });
+  now -= 3_600_000;
+  const state = await read();
+  const present = new Presentation(messagesFor("en"), zone, now);
+  const { deadlines } = await Store.use(file, (store) => {
+    const events = store.events(new CalendarLink(moodle.calendarUrl).id);
+    return JSON.parse(present.deadlines(state, events, 30));
+  });
+  assert.equal(deadlines.length, 3);
+  assert.match(deadlines[0].state, /^Not confirmed/);
+  assert.equal(deadlines[1].state, undefined);
 });
 
 test("a failed reading keeps what was known and says what went wrong", async () => {

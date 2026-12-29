@@ -169,9 +169,12 @@ export class Presentation {
   }
 }
 
-/** The last good reading did not have it, without proving that it is gone. */
+/**
+ * The last good reading did not have it, without proving that it is gone. A
+ * clock set back can date that reading before the time the event was seen.
+ */
 function isUnconfirmed(state: CalendarState, event: KnownEvent): boolean {
-  return state.readAt !== null && event.seenAt < state.readAt;
+  return state.readAt !== null && event.seenAt !== state.readAt;
 }
 
 /** Only changes how the character before them looks, as in some emojis. */
