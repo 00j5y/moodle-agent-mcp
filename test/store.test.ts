@@ -3,12 +3,14 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs, {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -68,13 +70,16 @@ test("only the user can read the data", needsModes, async () => {
 });
 
 /** Saves one reading, and gives the modes of the files SQLite has then. */
-function modesWhileWriting(): Promise<Record<string, string>> {
+function modesWhileWriting(
+  check: () => void = () => {},
+): Promise<Record<string, string>> {
   return Store.use(file, (store) => {
     let modes: [string, string][] = [];
     const now = store.claimReading("any", Date.now) ?? assert.fail("not due");
     store.saveReading("any", now, { events: [], unreadable: 0 }, () => {
       const names = readdirSync(dirname(file));
       modes = names.map((name) => [name, modeOf(join(dirname(file), name))]);
+      check();
       return { changes: [], missing: [] };
     });
     return Object.fromEntries(modes);
@@ -99,6 +104,28 @@ test(
       assert.equal(modeOf(dirname(file)), "755", "this folder is not ours");
       rmSync(file);
     }
+  },
+);
+
+test(
+  "behind a link, the files next to the real one are closed too",
+  needsModes,
+  async () => {
+    const real = join(folder, "elsewhere", "real.db");
+    mkdirSync(dirname(real));
+    mkdirSync(dirname(file), { recursive: true });
+    symlinkSync(real, file);
+    // SQLite puts its other files next to the real one.
+    const files = ["", "-journal", "-wal", "-shm"].map((end) => real + end);
+    for (const path of files) {
+      writeFileSync(path, "");
+      chmodSync(path, 0o644);
+    }
+    await modesWhileWriting(() => {
+      const left = files.filter((path) => existsSync(path));
+      assert.ok(left.length > 1, "SQLite left some of them in place");
+      for (const path of left) assert.equal(modeOf(path), "600", path);
+    });
   },
 );
 
