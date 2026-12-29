@@ -77,7 +77,11 @@ export class Browser extends EventEmitter {
     await removeProfiles(folder);
     const profile = newProfile(folder);
     const child = spawn(program, [...FLAGS, `--user-data-dir=${profile}`], {
-      env: environmentForOthers(),
+      env: {
+        ...environmentForOthers(),
+        // What a crash saves can hold what was typed: erase it with the rest.
+        BREAKPAD_DUMP_LOCATION: join(profile, "crashes"),
+      },
       stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
     });
     const browser = new Browser(child, profile);
