@@ -22,7 +22,8 @@
     "test": "node --test \"test/*.test.ts\"",
     "test:package": "node --test test/package/npx.test.ts",
     "fake-moodle": "node test/fake-moodle/start.ts",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "prepare": "node -e \"fs.existsSync('.git')&&child_process.spawnSync('git',['config','core.hooksPath','.githooks'])\""
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.6.0",
@@ -30,6 +31,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^22.20.8",
     "typescript": "^7.1.2"

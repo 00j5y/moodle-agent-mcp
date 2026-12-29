@@ -165,6 +165,8 @@ npm run build
 | `npm run build`        | Compile dans `dist/`                                                  |
 | `npm run fake-moodle`  | Démarre le faux Moodle, avec des cours inventés                       |
 
+Un titre de commit s'écrit `type: description`, en français, sans portée. `npm ci` installe le contrôle qui passe avant chaque commit.
+
 Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGENT_TEST_SYSTEM=1`, les tests utilisent aussi le vrai navigateur et le vrai trousseau de l'ordinateur, dans des entrées à eux.
 
 </details>
