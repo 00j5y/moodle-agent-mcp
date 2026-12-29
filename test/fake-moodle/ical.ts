@@ -5,6 +5,7 @@ export function toICal(
   events: FakeEvent[],
   courses: FakeCourse[],
   host: string,
+  now: Date,
 ): string {
   const lines = [
     "BEGIN:VCALENDAR",
@@ -22,7 +23,7 @@ export function toICal(
       `DESCRIPTION:${escapeText(event.description)}`,
       "CLASS:PUBLIC",
       `LAST-MODIFIED:${utc(event.modified)}`,
-      `DTSTAMP:${utc(new Date())}`,
+      `DTSTAMP:${utc(now)}`,
       `DTSTART:${utc(event.start)}`,
       `DTEND:${utc(new Date(end))}`,
     );

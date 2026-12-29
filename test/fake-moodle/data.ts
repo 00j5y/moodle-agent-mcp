@@ -63,14 +63,20 @@ export function sampleCourses(): FakeCourse[] {
   ];
 }
 
-export function sampleEvents(): FakeEvent[] {
-  const modified = new Date("2027-03-01T09:00:00Z");
+/** Events of the coming days. From 20 March 2027, the first two sit on either
+ * side of the switch to summer time in Paris, both at 23:59. */
+export function sampleEvents(now: Date): FakeEvent[] {
+  const day = (offset: number, time: string) => {
+    const date = new Date(now.getTime() + offset * 86_400_000);
+    return new Date(`${date.toISOString().slice(0, 10)}T${time}Z`);
+  };
+  const modified = day(-19, "09:00:00");
   return [
     {
       id: 101,
       summary: "TP1 : carte du ciel is due",
       description: "Rendre un seul fichier, au format PDF ; nom libre.\nMerci.",
-      start: new Date("2027-03-26T22:59:00Z"), // 23:59 in Paris, winter time
+      start: day(6, "22:59:00"),
       modified,
       courseId: 2,
     },
@@ -79,7 +85,7 @@ export function sampleEvents(): FakeEvent[] {
       summary:
         "Compte rendu « réseau étoilé » avec un titre assez long pour être coupé sur deux lignes is due",
       description: "",
-      start: new Date("2027-03-29T21:59:00Z"), // 23:59 in Paris, summer time
+      start: day(9, "21:59:00"),
       modified,
       courseId: 3,
     },
@@ -87,7 +93,7 @@ export function sampleEvents(): FakeEvent[] {
       id: 103,
       summary: "Réunion de groupe",
       description: "Événement personnel, sans cours.",
-      start: new Date("2027-04-02T08:00:00Z"),
+      start: day(13, "08:00:00"),
       minutes: 90,
       modified,
     },

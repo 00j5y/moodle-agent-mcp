@@ -23,6 +23,9 @@ export interface Fault {
   delayMs?: number;
   /** Answer with this HTTP status instead of the real page. */
   status?: number;
+  /** With `status`: what to send instead of a plain error page. */
+  headers?: OutgoingHttpHeaders;
+  body?: string;
   /** Cut the connection: before answering, or halfway through the body. */
   drop?: "before" | "midway";
   /** How many requests to break. Unlimited when absent. */
@@ -46,6 +49,8 @@ export interface FakeMoodle {
   /** Change these freely during a test: pages follow. */
   courses: FakeCourse[];
   events: FakeEvent[];
+  /** The site's clock. Replace it to travel in time. */
+  now: () => Date;
   requests: LoggedRequest[];
   addFault(fault: Fault): void;
   clearFaults(): void;
@@ -65,11 +70,25 @@ interface Reply {
 const USER_ID = "4";
 const MAX_FORM_BYTES = 4096;
 
-export async function startFakeMoodle(port = 0): Promise<FakeMoodle> {
+/** Moodle's "recent and next 60 days" calendar export. */
+const DAY_MS = 86_400_000;
+const EXPORT_DAYS = { before: 5, after: 60 };
+
+/** Some servers obey these as if the request used another method. */
+const METHOD_OVERRIDES = [
+  "x-http-method-override",
+  "x-http-method",
+  "x-method-override",
+];
+
+export async function startFakeMoodle(
+  options: { port?: number; now?: () => Date } = {},
+): Promise<FakeMoodle> {
+  const now = options.now ?? (() => new Date());
   const calendarToken = secret();
   const credentials = { username: "demo", password: "demo" };
   const courses = sampleCourses();
-  const events = sampleEvents();
+  const events = sampleEvents(now());
   const requests: LoggedRequest[] = [];
   let faults: Fault[] = [];
 
@@ -85,15 +104,27 @@ export async function startFakeMoodle(port = 0): Promise<FakeMoodle> {
       res.destroy();
     });
   });
+  // Node answers these by itself, so they would escape the log.
   server.on("connect", (req, socket) => {
     log(req.method ?? "", "(proxy request)", [], true);
     socket.destroy();
   });
+  server.on("checkExpectation", (req, res) => refuse(req, res));
+  server.on("clientError", (error: ParserError, socket) => {
+    if (error.code?.startsWith("HPE_")) {
+      const { method, path } = readRequestLine(error);
+      log(method, path, [], true);
+    }
+    if (socket.writable) {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+    }
+  });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolve);
+    server.listen(options.port ?? 0, "127.0.0.1", resolve);
   });
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { address, port } = server.address() as AddressInfo;
+  const origin = `http://${address}:${port}`;
   const site = `${origin}/moodle`;
   const loginUrl = `${site}/login/index.php`;
   const casUrl = `${origin}/cas/login?service=${encodeURIComponent(loginUrl)}`;
@@ -107,28 +138,37 @@ export async function startFakeMoodle(port = 0): Promise<FakeMoodle> {
     requests.push({ at: Date.now(), method, path, params, refused });
   }
 
+  /** Logs the path as it was received, before any clean-up. */
+  function refuse(req: IncomingMessage, res: ServerResponse): void {
+    const [path = "", query = ""] = (req.url ?? "").split("?", 2);
+    const params = [...new URLSearchParams(query).keys()];
+    log(req.method ?? "", path, params, true);
+    send(res, {
+      status: 403,
+      headers: { connection: "close" },
+      body: "Refused by the fake Moodle: not on the allowlist\n",
+    });
+  }
+
+  /** The address, if the request is allowed exactly as it was written. */
+  function acceptedUrl(req: IncomingMessage): URL | null {
+    const { method = "", url: target = "", headers } = req;
+    const url = target.startsWith("/") ? URL.parse(origin + target) : null;
+    // A difference means "..", "\\" or the like: the parser changed the path.
+    if (url?.href !== origin + target || !isAllowed(method, url)) return null;
+    if (METHOD_OVERRIDES.some((name) => name in headers)) return null;
+    const hasBody =
+      "transfer-encoding" in headers || Number(headers["content-length"]) > 0;
+    return hasBody && method !== "POST" ? null : url;
+  }
+
   async function handle(
     req: IncomingMessage,
     res: ServerResponse,
   ): Promise<void> {
-    const method = req.method ?? "";
-    const target = req.url ?? "";
-    // "//host/…" and "http://host/…" would change host once parsed.
-    const url = /^\/(?!\/)/.test(target) ? URL.parse(target, origin) : null;
-    const accepted = url !== null && isAllowed(method, url);
-    log(
-      method,
-      url?.pathname ?? "(malformed)",
-      url ? [...url.searchParams.keys()] : [],
-      !accepted,
-    );
-    if (!accepted) {
-      return send(res, {
-        status: 403,
-        headers: { connection: "close" },
-        body: "Refused by the fake Moodle: not on the allowlist\n",
-      });
-    }
+    const url = acceptedUrl(req);
+    if (!url) return refuse(req, res);
+    log(req.method ?? "", url.pathname, [...url.searchParams.keys()], false);
 
     const fault = takeFault(url.pathname);
     if (fault?.delayMs) {
@@ -139,7 +179,11 @@ export async function startFakeMoodle(port = 0): Promise<FakeMoodle> {
       return;
     }
     const reply = fault?.status
-      ? page(fault.status, "Fault requested by the test")
+      ? {
+          ...page(fault.status, "Fault requested by the test"),
+          ...(fault.headers && { headers: fault.headers }),
+          ...(fault.body !== undefined && { body: fault.body }),
+        }
       : await route(req, url);
     send(res, reply, fault?.drop === "midway");
   }
@@ -309,22 +353,32 @@ export async function startFakeMoodle(port = 0): Promise<FakeMoodle> {
         body: "Invalid authentication",
       };
     }
+    const time = fake.now().getTime();
+    const exported =
+      url.searchParams.get("preset_time") === "recentupcoming"
+        ? events.filter(
+            ({ start }) =>
+              start.getTime() >= time - EXPORT_DAYS.before * DAY_MS &&
+              start.getTime() <= time + EXPORT_DAYS.after * DAY_MS,
+          )
+        : events;
     return {
       status: 200,
       headers: {
         "content-type": "text/calendar; charset=utf-8",
         "content-disposition": "attachment; filename=icalexport.ics",
       },
-      body: toICal(events, courses, site.replace("http://", "")),
+      body: toICal(exported, courses, site.replace("http://", ""), fake.now()),
     };
   }
 
-  return {
+  const fake: FakeMoodle = {
     url: site,
     calendarUrl: `${site}/calendar/export_execute.php?userid=${USER_ID}&authtoken=${calendarToken}&preset_what=all&preset_time=recentupcoming`,
     credentials,
     courses,
     events,
+    now,
     requests,
     addFault: (fault) => void faults.push({ ...fault }),
     clearFaults: () => {
@@ -334,6 +388,7 @@ export async function startFakeMoodle(port = 0): Promise<FakeMoodle> {
     expireSignOn: () => {
       sessions.clear();
       signOns.clear();
+      tickets.clear();
     },
     close: () => {
       closing.abort();
@@ -343,6 +398,25 @@ export async function startFakeMoodle(port = 0): Promise<FakeMoodle> {
       });
     },
   };
+  return fake;
+}
+
+interface ParserError extends Error {
+  code?: string;
+  rawPacket?: Buffer;
+  bytesParsed?: number;
+}
+
+/** Finds what a request Node could not parse was asking for. */
+function readRequestLine(error: ParserError): { method: string; path: string } {
+  const packet = error.rawPacket?.toString("latin1") ?? "";
+  // Earlier requests in the same packet were fine: start after them.
+  const previous = packet.lastIndexOf("\r\n\r\n", error.bytesParsed ?? 0);
+  const [, method = "", path = "(malformed)"] =
+    /^([A-Za-z]+) (\/[^\s?]*)/.exec(
+      packet.slice(previous < 0 ? 0 : previous + 4),
+    ) ?? [];
+  return { method, path };
 }
 
 function send(res: ServerResponse, reply: Reply, cutMidway = false): void {
