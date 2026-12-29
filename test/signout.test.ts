@@ -28,6 +28,15 @@ $file = [IO.File]::Open($env:HELD, "Open", "Read", "None")
 Start-Sleep 60
 $file.Close()`;
 
+/** Writes in the profile it was given, as a browser does at its very end. */
+const LATE = `const { mkdirSync, writeFileSync } = require("node:fs");
+const folder = process.argv[1] + "/Default";
+process.stdin.resume().on("end", () => {
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(folder + "/Preferences", "");
+});
+console.log("ready");`;
+
 let moodle: FakeMoodle;
 let home: Home;
 
@@ -93,7 +102,7 @@ test("signing out erases everything here, and asks Moodle nothing", async () => 
   await home.run(["signout"]); // Again: nothing to erase is not a failure.
 });
 
-test("signing out names the browser profile it could not erase", async () => {
+test("signing out names the browser profile it could not erase", async (t) => {
   await home.run(["calendar", "--key-file"], moodle.calendarUrl);
   const folder = dirname(home.file("vault.db"));
   const leave = (pid: number) => {
@@ -142,6 +151,14 @@ test("signing out names the browser profile it could not erase", async () => {
       chmodSync(join(alone, "Default"), 0o700);
     }
   }
+  // The browser has taken its link away and holds no file, but has not ended.
+  const program = spawn(process.execPath, ["-e", LATE, leave(DEAD)]);
+  t.after(() => program.kill());
+  await once(program.stdout, "data");
+  await refused(alone);
+  program.stdin.end();
+  await once(program, "close");
+  assert.ok(existsSync(join(alone, "Default", "Preferences")));
   assert.match(await home.run(["signout"]), /^Erased /);
   assert.equal(existsSync(alone), false);
 });

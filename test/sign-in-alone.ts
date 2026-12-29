@@ -12,7 +12,10 @@ try {
     new MoodleSite(address),
     folder,
     new AbortController().signal,
-    () => say("window opened"),
+    {
+      opened: () => say("window opened"),
+      left: () => say("a profile stays"),
+    },
     45_000,
   );
   say(`${cookies.length} session kept`);

@@ -110,6 +110,8 @@ A link or a key can also come from standard input, never from the command.`,
   signInOpens: (host: string) =>
     `A browser window opens on ${host}. Sign in there as usual: the window closes by itself. To give up, close it.`,
   signedIn: "Signed in. The session is saved, encrypted.",
+  browserLeft: (profile: string) =>
+    `The temporary profile of the browser could not be erased: one of its programs may still be running. The next sign-in erases it. To do it now, close that browser and delete: ${profile}`,
   keySaved: "Moodle accepts this key. It is saved, encrypted.",
   keptInFile: (path: string) =>
     `The encryption key is in a file of your account: ${path}. Whoever can read your files can read everything saved here.`,
@@ -322,6 +324,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
   signInOpens: (host) =>
     `Une fenêtre de navigateur s'ouvre sur ${host}. S'y connecter comme d'habitude : elle se ferme toute seule. Pour abandonner, la fermer.`,
   signedIn: "Connecté. La session est enregistrée, chiffrée.",
+  browserLeft: (profile) =>
+    `Le profil temporaire du navigateur n'a pas pu être effacé : un de ses programmes tourne peut-être encore. La prochaine connexion l'effacera. Pour le faire maintenant, fermer ce navigateur et supprimer : ${profile}`,
   keySaved: "Moodle accepte cette clé. Elle est enregistrée, chiffrée.",
   keptInFile: (path) =>
     `La clé de chiffrement est dans un fichier du compte : ${path}. Qui peut lire vos fichiers peut lire tout ce qui est enregistré ici.`,

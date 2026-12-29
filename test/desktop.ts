@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { TestContext } from "node:test";
@@ -50,8 +51,8 @@ export async function trial(
     async () => {
       try {
         await Promise.race([run(moodle, home), limit]);
-        const isOver = async () => (await browserOf(home)).length === 0;
-        await until(isOver, "the end of the browser", 5_000);
+        await browserGone(home, 5_000);
+        assert.deepEqual(profileFolders(home), [], "no profile came back");
       } catch (error) {
         await report().catch(() => {});
         throw error;
@@ -105,6 +106,20 @@ export function desktop(
 
 /** Its programs: the folder of the trial is in their arguments. */
 export const browserOf = (home: Home) => running(basename(home.folder));
+
+/** It goes away by itself when the program that drives it is no more. */
+export const browserGone = (home: Home, limitMs?: number) =>
+  until(
+    async () => (await browserOf(home)).length === 0,
+    "the end of the browser",
+    limitMs,
+  );
+
+/** The temporary profiles of the browser, even empty. */
+export const profileFolders = (home: Home) =>
+  readdirSync(home.folder, { recursive: true, encoding: "utf8" })
+    .filter((path) => /(^|[\\/])browser-\d+-[^\\/]+$/.test(path))
+    .map((path) => join(home.folder, path));
 
 /** The files of the temporary profiles of the browser. */
 export const profiles = (home: Home) =>

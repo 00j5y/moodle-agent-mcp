@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -11,11 +11,13 @@ import { signIn } from "../src/sign-in.ts";
 import { MoodleSite } from "../src/site.ts";
 import { cli, type Home } from "./agent.ts";
 import {
+  browserGone,
   browserOf,
   dataOf,
   KEY_PLACE,
   onDesktop,
   PASSWORD,
+  profileFolders,
   profiles,
   trial,
 } from "./desktop.ts";
@@ -32,16 +34,6 @@ function assertNothingLeaked(moodle: FakeMoodle, home: Home, said: string) {
     assert.deepEqual(leaked(secrets, readFileSync(path)), [], path);
   }
 }
-
-/** The temporary profiles of the browser, even empty. */
-const profileFolders = (home: Home) =>
-  readdirSync(home.folder, { recursive: true, encoding: "utf8" })
-    .filter((path) => /(^|[\\/])browser-\d+-[^\\/]+$/.test(path))
-    .map((path) => join(home.folder, path));
-
-/** It goes away by itself when the program that drives it is no more. */
-const browserGone = (home: Home) =>
-  until(async () => (await browserOf(home)).length === 0, "the browser");
 
 /** The sign-on service has given others to the same address. */
 function assertOnlySessionSent(moodle: FakeMoodle) {
@@ -106,7 +98,7 @@ const directly = (
     new MoodleSite(moodle.url),
     dataOf(home),
     cancelled,
-    () => {},
+    { opened: () => {}, left: (profile) => assert.fail(profile) },
     timeoutMs,
   );
 

@@ -9,6 +9,11 @@ const SERVICE = "moodle-agent-mcp";
 /** Long enough to answer a system window that asks for a password. */
 const TIMEOUT_MS = 50_000;
 
+export const POWERSHELL = join(
+  process.env.SystemRoot ?? "C:\\Windows",
+  "System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+);
+
 /** Where the key of the vault is kept, apart from the vault. */
 export interface KeyPlace {
   /** Null when there is no key. */
@@ -81,16 +86,12 @@ function macKeychain(account: string, run: Run): KeyPlace {
 }
 
 function windowsCredentials(account: string, run: Run): KeyPlace {
-  const powershell = join(
-    process.env.SystemRoot ?? "C:\\Windows",
-    "System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-  );
   const NOT_FOUND = 44;
 
   async function call(action: string, input = ""): Promise<Result> {
     const script = `${CREDENTIALS_SCRIPT}\nexit ${action}`;
     const args = ["-NoProfile", "-NonInteractive", "-Command", script];
-    const result = await run(powershell, args, input);
+    const result = await run(POWERSHELL, args, input);
     if (!result) throw new Problem("keychainMissing");
     if (result.code !== 0 && result.code !== NOT_FOUND) {
       throw new Problem("keychainRefused");
