@@ -11,7 +11,6 @@ import {
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
@@ -82,28 +81,6 @@ test("signing out erases everything here, and asks Moodle nothing", async () => 
   assert.equal(home.file("vault.key"), "");
   assert.match(await home.ask("connection_status"), /^Not configured/);
   await home.run(["signout"]); // Again: nothing to erase is not a failure.
-});
-
-test("signing out erases the link before the dates", async () => {
-  await home.run(["calendar", "--key-file"], moodle.calendarUrl);
-  await home.ask("upcoming_deadlines");
-  const db = new DatabaseSync(home.file("vault.db"));
-  db.exec("BEGIN IMMEDIATE"); // An agent that is using the link.
-  const dates = () => {
-    const known = new DatabaseSync(home.file("calendar.db"));
-    const row = known.prepare("SELECT count(*) AS count FROM event").get();
-    known.close();
-    return row?.count;
-  };
-  const signedOut = home.run(["signout"]);
-  for (let tries = 0; tries < 20; tries += 1) {
-    assert.equal(dates(), 3, "a reading could start again with this link");
-    await sleep(100);
-  }
-  db.exec("ROLLBACK");
-  db.close();
-  await signedOut;
-  assert.equal(dates(), 0);
 });
 
 test("signing out names the browser profile it could not erase", async () => {

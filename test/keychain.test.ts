@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Result, systemKeychain } from "../src/keychain.ts";
+import { type Result, runProgram, systemKeychain } from "../src/keychain.ts";
 import { Vault } from "../src/vault.ts";
 import { Home } from "./agent.ts";
 import { leaked } from "./leaks.ts";
@@ -64,6 +64,27 @@ test("tells an absent key from a keychain that refuses or is missing", async () 
     await assert.rejects(keychain(null).write(KEY), missing);
     await assert.rejects(keychain(null).erase(), missing);
   }
+});
+
+test("a keychain program that never answers is stopped", async () => {
+  // It would end by itself, to say that nobody stopped it.
+  const stuck = "console.log(process.pid); setTimeout(() => {}, 10_000)";
+  const started = performance.now();
+  const result = await runProgram(process.execPath, ["-e", stuck], "", 2_000);
+  assert.ok(result, "the program is there");
+  assert.equal(result.code, null, "as systemKeychain expects");
+  assert.ok(performance.now() - started < 8_000);
+  assert.throws(() => process.kill(Number(result.stdout), 0), {
+    code: "ESRCH",
+  });
+
+  const quick = "process.stdin.pipe(process.stdout)";
+  assert.deepEqual(await runProgram(process.execPath, ["-e", quick], "key"), {
+    code: 0,
+    stdout: "key",
+    stderr: "",
+  });
+  assert.equal(await runProgram("no-such-program-anywhere", []), null);
 });
 
 test("understands the one exit code of the Linux tool", async () => {

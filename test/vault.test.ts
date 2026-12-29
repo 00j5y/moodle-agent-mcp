@@ -110,11 +110,16 @@ test("the same content never looks the same twice", async () => {
 test("refuses a file that somebody changed, and leaves it as it is", async () => {
   await filled();
   for (const change of [
-    "data = CAST(x'00' || substr(data, 2) AS BLOB)",
+    "data = CAST(iif(substr(data, 1, 1) = x'00', x'01', x'00') || substr(data, 2) AS BLOB)",
     "data = CAST(substr(data, 1, length(data) - 1) AS BLOB)",
     "data = x''",
     "tag = randomblob(16)",
     "tag = x'00'",
+    // The start of the right one: easier to forge, and accepted by Node.js.
+    "tag = substr(tag, 1, 4)",
+    "tag = substr(tag, 1, 8)",
+    "tag = substr(tag, 1, 12)",
+    "tag = substr(tag, 1, 15)",
     "nonce = randomblob(12)",
     "nonce = x''",
     "key_place = 'elsewhere'",

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { Keyring } from "./keyring.ts";
@@ -111,6 +113,38 @@ test(
     assert.match(await home.ask("connection_status", env), /^Not configured/);
   },
 );
+
+test("signing out erases the link before the dates", linuxOnly, async () => {
+  keyring = new Keyring();
+  const { env } = keyring;
+  await home.run(["calendar"], moodle.calendarUrl, env);
+  await home.ask("upcoming_deadlines", env);
+  const files = [home.file("vault.db"), home.file("calendar.db")];
+  const count = (file: string | undefined, table: string) => {
+    const db = new DatabaseSync(file ?? "");
+    try {
+      return db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count;
+    } finally {
+      db.close();
+    }
+  };
+  keyring.set("slow");
+  let isOver = false;
+  const signedOut = home.run(["signout"], "", env).finally(() => {
+    isOver = true;
+  });
+  let seen = 0;
+  while (!isOver) {
+    // With the link still there, a reading could write the dates again.
+    if (count(files[0], "vault") === 0) break;
+    assert.equal(count(files[1], "event"), 3);
+    seen += 1;
+    await sleep(50);
+  }
+  assert.ok(seen > 0);
+  await signedOut;
+  assert.equal(count(files[1], "event"), 0);
+});
 
 test(
   "a locked keychain is explained, and loses nothing",

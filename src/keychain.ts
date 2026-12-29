@@ -230,10 +230,12 @@ export function keyFile(path: string): KeyPlace {
   };
 }
 
-function runProgram(
+/** Never waits longer than `timeoutMs`: a window may be left without answer. */
+export function runProgram(
   command: string,
   args: string[],
   input = "",
+  timeoutMs = TIMEOUT_MS,
 ): Promise<Result | null> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
@@ -242,7 +244,7 @@ function runProgram(
       stdio: "pipe",
       // With the `timeout` option, Node.js 22 waits for the whole of it when the
       // program is not installed.
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       killSignal: "SIGKILL",
       windowsHide: true,
     });
