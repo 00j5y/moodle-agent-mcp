@@ -117,6 +117,34 @@ test("the first reading is the reference, then each change is told once", async 
   assert.equal(moved?.after?.start, "2027-03-30T21:59:00.000Z");
 });
 
+test("a history kept with the codes of a web page is not told as renamed", async () => {
+  add(104, 5, "Projet : graphes & chemins, n < 10");
+  add(105, 6, "La balise &lt;b&gt;");
+  await read();
+  event(102).summary = "R & D";
+  assert.deepEqual(await readLater(), ["renamed R & D"]);
+
+  // As the first version wrote it: the text of Moodle, not decoded.
+  const db = new DatabaseSync(file);
+  const encoded = (text: string) =>
+    `replace(replace(replace(${text}, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')`;
+  db.exec(`UPDATE event SET title = ${encoded("title")}, course = ${encoded("course")};
+    UPDATE change SET before = ${encoded("before")}, after = ${encoded("after")};
+    PRAGMA user_version = 1`);
+  const raw = () => JSON.stringify(db.prepare("SELECT title FROM event").all());
+  assert.match(raw(), /graphes &amp; chemins/);
+
+  assert.deepEqual(await readLater(), ["renamed R & D"], "nothing more");
+  assert.match(raw(), /graphes & chemins, n < 10/);
+  assert.match(raw(), /La balise <b>/);
+  db.close();
+  const [change] = await Store.use(file, (store) =>
+    store.changes(new CalendarLink(moodle.calendarUrl).id, 0),
+  );
+  assert.equal(change?.after?.course, "RES&PROTO");
+  assert.deepEqual(await readLater(), ["renamed R & D"], "decoded once only");
+});
+
 test("a date that only enters the exported period is not called new", async () => {
   add(1, 65, "Old");
   add(2, 62, "Seen late");

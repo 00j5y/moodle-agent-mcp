@@ -7,7 +7,7 @@ import {
   type Comparison,
   type KnownEvent,
 } from "./changes.ts";
-import type { Calendar } from "./ical.ts";
+import { type Calendar, decodeHtml } from "./ical.ts";
 import {
   atomically,
   fileProblem,
@@ -55,7 +55,34 @@ CREATE TABLE change (
   after TEXT
 ) STRICT;
 `;
-const SCHEMA = { version: 1, tables: TABLES, waitMs: 5000 };
+const SCHEMA = {
+  version: 2,
+  tables: TABLES,
+  upgrade: decodeTitles,
+  waitMs: 5000,
+};
+
+/**
+ * Version 1 kept titles and courses as Moodle writes them, "&amp;" included.
+ * Without this, the next reading would call them renamed.
+ */
+function decodeTitles(db: DatabaseSync): void {
+  db.function("decode_html", { deterministic: true }, (text) =>
+    decodeHtml(`${text}`),
+  );
+  db.exec(
+    "UPDATE event SET title = decode_html(title), course = decode_html(course)",
+  );
+  for (const side of ["before", "after"]) {
+    // What is damaged stays so: reading it says it.
+    db.exec(
+      `UPDATE change SET ${side} = json_set(${side},
+        '$.title', decode_html(${side} ->> '$.title'),
+        '$.course', decode_html(${side} ->> '$.course'))
+        WHERE json_valid(${side}) AND json_type(${side}) = 'object'`,
+    );
+  }
+}
 
 const time = z.string().refine((text) => !Number.isNaN(Date.parse(text)));
 const savedEvent = z.object({

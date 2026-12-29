@@ -19,7 +19,7 @@ export function toICal(
     lines.push(
       "BEGIN:VEVENT",
       `UID:${event.id}@${host}`,
-      `SUMMARY:${escapeText(event.summary)}`,
+      `SUMMARY:${escapeText(forWebPage(event.summary))}`,
       `DESCRIPTION:${escapeText(event.description)}`,
       "CLASS:PUBLIC",
       `LAST-MODIFIED:${utc(event.modified)}`,
@@ -27,7 +27,9 @@ export function toICal(
       `DTSTART:${utc(event.start)}`,
       `DTEND:${utc(new Date(end))}`,
     );
-    if (course) lines.push(`CATEGORIES:${escapeText(course.shortName)}`);
+    if (course) {
+      lines.push(`CATEGORIES:${escapeText(forWebPage(course.shortName))}`);
+    }
     lines.push("END:VEVENT");
   }
   lines.push("END:VCALENDAR");
@@ -36,6 +38,14 @@ export function toICal(
 
 function utc(date: Date): string {
   return date.toISOString().replace(/[-:]|\.\d+/g, "");
+}
+
+/** Moodle does so for titles and names of courses, not for descriptions. */
+function forWebPage(text: string): string {
+  return text
+    .replace(/&(?!\w{1,8};|#\w{1,7};)/g, "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
 }
 
 function escapeText(text: string): string {
