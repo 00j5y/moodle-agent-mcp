@@ -245,6 +245,10 @@ test("logs refused requests as received, even the ones Node rejects", async () =
   }
 
   moodle.requests.length = 0;
+  await sendRaw("GET /moodle/my/ HTTP/1.1\r\nConnection: close\r\n\r\n");
+  assert.equal(moodle.requests[0]?.refused, true, "a request without a Host");
+
+  moodle.requests.length = 0;
   await sendRaw(
     `GET /moodle/my/ HTTP/1.1\r\nHost: x\r\n${cookie}\r\nFOO /moodle/other HTTP/1.1\r\n\r\n`,
   );
