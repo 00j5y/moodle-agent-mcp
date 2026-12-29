@@ -1,6 +1,4 @@
-import { chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
-import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import * as z from "zod";
 import {
   CHANGE_KINDS,
@@ -9,6 +7,7 @@ import {
   type KnownEvent,
 } from "./changes.ts";
 import type { Calendar } from "./ical.ts";
+import { atomically, fileProblem, openDatabase } from "./private-file.ts";
 import { Problem, type ProblemCode } from "./problem.ts";
 
 /** After a good reading, and after a failed one. */
@@ -19,10 +18,9 @@ const ABANDONED_AFTER_MS = 30_000;
 /** Computers adjust their clock by a little all the time: not a set back. */
 const CLOCK_ADJUSTMENT_MS = 60_000;
 
-const VERSION = 1;
 // Reminders will read this file from another process. Instants are in
 // milliseconds since 1970; see `EventTime` for the start and end of events.
-const SCHEMA = `
+const TABLES = `
 CREATE TABLE calendar (
   id TEXT PRIMARY KEY,
   attempted_at INTEGER NOT NULL,
@@ -53,8 +51,8 @@ CREATE TABLE change (
   before TEXT,
   after TEXT
 ) STRICT;
-PRAGMA user_version = ${VERSION};
 `;
+const SCHEMA = { version: 1, tables: TABLES, waitMs: 5000 };
 
 const time = z.string().refine((text) => !Number.isNaN(Date.parse(text)));
 const savedEvent = z.object({
@@ -72,9 +70,6 @@ const savedChange = z.object({
   after: savedEvent.nullable(),
 });
 
-const SQLITE_CORRUPT = 11;
-const SQLITE_NOTADB = 26;
-
 export interface CalendarState {
   attemptedAt: number;
   running: boolean;
@@ -89,10 +84,7 @@ export interface DetectedChange extends Change {
   detectedAt: number;
 }
 
-/**
- * What is known about the calendars, shared by every agent of this user.
- * SQLite keeps it whole when a write is cut or two processes meet.
- */
+/** What is known about the calendars, shared by every agent of this user. */
 export class Store {
   readonly #db: DatabaseSync;
   readonly #path: string;
@@ -109,42 +101,12 @@ export class Store {
   ): Promise<T> {
     let db: DatabaseSync | undefined;
     try {
-      db = openPrivately(path);
-      keepPrivate(path);
-      const store = new Store(db, path);
-      store.#prepare();
-      return await use(store);
+      db = openDatabase(path, SCHEMA);
+      return await use(new Store(db, path));
     } catch (error) {
-      throw storeProblem(error, path);
+      throw fileProblem(error, path);
     } finally {
       db?.close();
-    }
-  }
-
-  #prepare(): void {
-    this.#db.exec("PRAGMA busy_timeout = 5000");
-    if (this.#version() === VERSION) return;
-    this.#atomically(() => {
-      const version = this.#version();
-      if (version > VERSION) throw new Problem("storeTooNew", this.#path);
-      if (version === 0) this.#db.exec(SCHEMA);
-    });
-  }
-
-  #version(): number {
-    return Number(this.#db.prepare("PRAGMA user_version").get()?.user_version);
-  }
-
-  /** All or nothing, one process at a time. */
-  #atomically<T>(run: () => T): T {
-    this.#db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = run();
-      this.#db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      if (this.#db.isTransaction) this.#db.exec("ROLLBACK");
-      throw error;
     }
   }
 
@@ -199,7 +161,7 @@ export class Store {
    * file is ours: another process may have read the calendar while we waited.
    */
   claimReading(calendar: string, clock: () => number): number | null {
-    return this.#atomically(() => {
+    return atomically(this.#db, () => {
       const now = clock();
       const state = this.state(calendar);
       if (state && !isReadingDue(state, now)) return null;
@@ -233,7 +195,7 @@ export class Store {
       previous: CalendarState,
     ) => Comparison,
   ): void {
-    this.#atomically(() => {
+    atomically(this.#db, () => {
       const state = this.state(calendar);
       // A process that slept through its turn holds an outdated calendar.
       if (!state?.running || state.attemptedAt !== claimedAt) return;
@@ -297,60 +259,4 @@ function isReadingDue(state: CalendarState, now: number): boolean {
   if (age < -CLOCK_ADJUSTMENT_MS) return true; // The clock was set back.
   if (state.running) return age >= ABANDONED_AFTER_MS;
   return age >= (state.problem ? RETRY_AFTER_MS : READ_EVERY_MS);
-}
-
-/** Creates what is missing, for this user only where the system has a say. */
-function openPrivately(path: string): DatabaseSync {
-  const umask = process.umask(0o077);
-  try {
-    mkdirSync(dirname(path), { recursive: true });
-    return new DatabaseSync(path);
-  } finally {
-    process.umask(umask);
-  }
-}
-
-/** What SQLite can put next to its file. The file itself comes first. */
-const SQLITE_FILES = ["", "-journal", "-wal", "-shm"];
-
-/**
- * Takes away the access other users have to a file that was already there, a
- * restored copy for example. SQLite writes nothing before its first command.
- */
-function keepPrivate(path: string): void {
-  // Windows has no such modes: the user's folder protects the file.
-  if (process.platform === "win32") return;
-  const realPath = realpathSync(path);
-  for (const suffix of SQLITE_FILES) {
-    const file = realPath + suffix;
-    if (isPrivate(file)) continue;
-    try {
-      chmodSync(file, 0o600);
-    } catch {
-      // Checked below: some disks refuse, others change nothing in silence.
-    }
-    if (!isPrivate(file)) throw new Problem("storeNotPrivate", file);
-  }
-}
-
-/** True for a file that does not exist. */
-function isPrivate(file: string): boolean {
-  const { mode = 0 } = statSync(file, { throwIfNoEntry: false }) ?? {};
-  return (mode & 0o077) === 0;
-}
-
-function storeProblem(error: unknown, path: string): unknown {
-  if (!(error instanceof Error) || error instanceof Problem) return error;
-  const { code, errcode, syscall } = error as {
-    code?: string;
-    errcode?: number;
-    syscall?: string;
-  };
-  if (code === "ERR_SQLITE_ERROR") {
-    const damaged = [SQLITE_CORRUPT, SQLITE_NOTADB].includes(
-      (errcode ?? 0) & 0xff,
-    );
-    return new Problem(damaged ? "storeUnreadable" : "storeUnavailable", path);
-  }
-  return syscall ? new Problem("storeUnavailable", path) : error;
 }
