@@ -54,7 +54,7 @@ export class Pace {
       return await run();
     } finally {
       this.#change(
-        "UPDATE turn SET owner = '', free_at = ?1 WHERE owner = ?2",
+        "UPDATE turn SET owner = '', free_at = ? WHERE owner = ?",
         Date.now() + this.#pauseMs,
         owner,
       );
@@ -65,11 +65,12 @@ export class Pace {
     const now = Date.now();
     // Further than any wait: the clock was set back since then.
     const changed = this.#change(
-      `UPDATE turn SET owner = ?1, free_at = ?2
-        WHERE free_at <= ?3 OR free_at > ?2 + ${this.#pauseMs}`,
+      `UPDATE turn SET owner = ?, free_at = ?
+        WHERE free_at <= ? OR free_at > ?`,
       owner,
       now + LEASE_MS,
       now,
+      now + LEASE_MS + this.#pauseMs,
     );
     return changed > 0;
   }
