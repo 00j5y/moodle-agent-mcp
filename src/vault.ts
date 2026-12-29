@@ -154,6 +154,7 @@ export class Vault {
           throw new Problem("keychainRefused");
         }
         this.#save(db, {}, key, chosen);
+        this.#keys.set(idOf(key), key);
         return true;
       }),
     );
