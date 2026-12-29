@@ -43,6 +43,7 @@ export class Browser extends EventEmitter {
   readonly #profile: string;
   readonly #pages = new Map<string, URL | null>();
   readonly #waiting = new Map<number, (answer: Message | null) => void>();
+  readonly #startedAt = Date.now();
   #lastId = 0;
   #hadPage = false;
 
@@ -104,9 +105,9 @@ export class Browser extends EventEmitter {
     await this.#send("Target.setDiscoverTargets", { discover: true });
     while (this.pages().length === 0) {
       const seen = this.changes;
-      if (this.isClosed) throw new Problem("browserFailed");
+      if (this.isClosed) throw this.#failedAt("first page");
       await this.changed(seen, AbortSignal.timeout(ANSWER_MS)).catch(() => {
-        throw new Problem("browserFailed");
+        throw this.#failedAt("first page");
       });
     }
     // Not in the arguments of the browser: other users could read them. The
@@ -172,7 +173,7 @@ export class Browser extends EventEmitter {
 
   async #send(method: string, params: object = {}, sessionId?: string) {
     if (this.#process.pid === undefined || this.#process.exitCode !== null) {
-      throw new Problem("browserFailed");
+      throw this.#failedAt(method);
     }
     this.#lastId += 1;
     const id = this.#lastId;
@@ -187,8 +188,21 @@ export class Browser extends EventEmitter {
       this.#waiting.set(id, settle);
       input.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
     });
-    if (!answer?.result) throw new Problem("browserFailed");
+    if (!answer?.result) throw this.#failedAt(method);
     return answer.result;
+  }
+
+  /** Tells what stopped, for a computer where nobody can look. No address. */
+  #failedAt(step: string): Problem {
+    const { pid, exitCode, signalCode } = this.#process;
+    const seconds = Math.round((Date.now() - this.#startedAt) / 1000);
+    const state =
+      pid === undefined
+        ? "not started"
+        : exitCode === null && signalCode === null
+          ? "still running"
+          : `exit ${exitCode ?? signalCode}`;
+    return new Problem("browserFailed", `${step}, ${seconds} s, ${state}`);
   }
 
   #receive(message: Message): void {

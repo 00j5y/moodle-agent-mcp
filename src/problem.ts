@@ -58,7 +58,8 @@ export function isPassing({ code, detail }: Problem): boolean {
 
 /**
  * A failure the user can be told about. It never carries a secret:
- * `detail` is only a status number, an error code or a local path.
+ * `detail` is only a status number, an error code, a local path or, for a
+ * browser, the step that failed.
  */
 export class Problem extends Error {
   readonly code: ProblemCode;

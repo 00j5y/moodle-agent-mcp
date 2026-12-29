@@ -194,8 +194,8 @@ A link or a key can also come from standard input, never from the command.`,
       "This does not look like a Moodle key: letters and digits only, usually 32 of them.",
     browserMissing: () =>
       "No browser to sign in with was found. Install Chrome, Edge, Brave or Chromium (not as a Snap), or put the path of one in MOODLE_AGENT_BROWSER. The calendar works without signing in.",
-    browserFailed: () =>
-      "The browser did not start, or refused to be driven. An institution can forbid it on its computers. The calendar works without signing in.",
+    browserFailed: (step) =>
+      `The browser did not start, or refused to be driven (${step}). An institution can forbid it on its computers. The calendar works without signing in.`,
     profileLeft: (paths) =>
       `Not everything could be erased: a sign-in left the temporary profile of its browser, which seems to be still in use. Close the sign-in window, then run this again: ${run("signout")}. If no such window is open, delete it by hand: ${paths}`,
     noScreen: () =>
@@ -407,8 +407,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
       "Cela ne ressemble pas à une clé Moodle : des lettres et des chiffres seulement, souvent 32.",
     browserMissing: () =>
       "Aucun navigateur utilisable pour se connecter. Installer Chrome, Edge, Brave ou Chromium (hors Snap), ou mettre le chemin de l'un d'eux dans MOODLE_AGENT_BROWSER. Le calendrier fonctionne sans connexion.",
-    browserFailed: () =>
-      "Le navigateur n'a pas démarré, ou a refusé d'être piloté. Un établissement peut l'interdire sur ses ordinateurs. Le calendrier fonctionne sans connexion.",
+    browserFailed: (step) =>
+      `Le navigateur n'a pas démarré, ou a refusé d'être piloté (${step}). Un établissement peut l'interdire sur ses ordinateurs. Le calendrier fonctionne sans connexion.`,
     profileLeft: (paths) =>
       `Tout n'a pas pu être effacé : une connexion a laissé le profil temporaire de son navigateur, qui semble encore utilisé. Fermer la fenêtre de connexion, puis relancer : ${run("signout")}. Si aucune fenêtre de ce genre n'est ouverte, le supprimer à la main : ${paths}`,
     noScreen: () =>
