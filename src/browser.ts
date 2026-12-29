@@ -1,0 +1,320 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createPrivately, fileProblem } from "./private-file.ts";
+import { Problem } from "./problem.ts";
+import { environmentForOthers } from "./settings.ts";
+
+const ANSWER_MS = 30_000;
+const CLOSING_MS = 5_000;
+const PROFILE = /^browser-(\d+)-/;
+
+export interface Page {
+  id: string;
+  url: URL;
+}
+
+export interface BrowserCookie {
+  name: string;
+  value: string;
+  /** Starts with a dot when the cookie also goes to the sites below. */
+  domain: string;
+}
+
+/**
+ * A window of a browser that is already installed. It is driven through a pipe
+ * that only this process holds, never through a port, and it is private: what
+ * the user types there is not written on the disk.
+ */
+export class Browser extends EventEmitter {
+  /** Goes up each time something happens in the window. */
+  changes = 0;
+  readonly #process: ChildProcess;
+  readonly #profile: string;
+  readonly #pages = new Map<string, URL | null>();
+  readonly #waiting = new Map<number, (answer: Message | null) => void>();
+  #lastId = 0;
+  #hadPage = false;
+
+  private constructor(child: ChildProcess, profile: string) {
+    super();
+    this.#process = child;
+    this.#profile = profile;
+    // The exit is what matters, however it comes.
+    child.on("error", () => this.#stopped());
+    child.on("exit", () => this.#stopped());
+    const [, , , input, output] = child.stdio as unknown as [
+      null,
+      null,
+      null,
+      Writable | undefined,
+      Readable | undefined,
+    ];
+    input?.on("error", () => {});
+    output?.on("error", () => {});
+    let rest = "";
+    output?.setEncoding("utf8").on("data", (text: string) => {
+      const messages = (rest + text).split("\0");
+      rest = messages.pop() ?? "";
+      for (const message of messages) this.#receive(JSON.parse(message));
+    });
+  }
+
+  /** `folder` receives the profile of the browser, erased by `close`. */
+  static async open(folder: string, address: URL): Promise<Browser> {
+    const program = findBrowser();
+    if (
+      process.platform === "linux" &&
+      !process.env.DISPLAY &&
+      !process.env.WAYLAND_DISPLAY
+    ) {
+      throw new Problem("noScreen");
+    }
+    await removeProfiles(folder);
+    const profile = newProfile(folder);
+    const child = spawn(program, [...FLAGS, `--user-data-dir=${profile}`], {
+      env: environmentForOthers(),
+      stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
+    });
+    const browser = new Browser(child, profile);
+    try {
+      await browser.#start(address);
+      return browser;
+    } catch (error) {
+      await browser.close();
+      throw error;
+    }
+  }
+
+  async #start(address: URL): Promise<void> {
+    await this.#send("Target.setDiscoverTargets", { discover: true });
+    while (this.pages().length === 0) {
+      const seen = this.changes;
+      if (this.isClosed) throw new Problem("browserFailed");
+      await this.changed(seen, AbortSignal.timeout(ANSWER_MS)).catch(() => {
+        throw new Problem("browserFailed");
+      });
+    }
+    // Not in the arguments of the browser: other users could read them.
+    const [page] = this.pages();
+    await this.#onPage(page?.id ?? "", "Page.navigate", { url: address.href });
+  }
+
+  get isClosed(): boolean {
+    const { exitCode, signalCode, pid } = this.#process;
+    if (pid === undefined || exitCode !== null || signalCode !== null) {
+      return true;
+    }
+    // On macOS, the browser goes on without any window.
+    return this.#hadPage && this.#pages.size === 0;
+  }
+
+  pages(): Page[] {
+    return [...this.#pages].flatMap(([id, url]) => (url ? [{ id, url }] : []));
+  }
+
+  /** Waits until something happens after `seen`, a value of `changes`. */
+  async changed(seen: number, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    if (this.changes === seen) await once(this, "change", { signal });
+  }
+
+  /** Only the cookies the browser would send to this address. */
+  async cookiesFor(page: Page, address: URL): Promise<BrowserCookie[]> {
+    const { cookies } = await this.#onPage(page.id, "Network.getCookies", {
+      urls: [address.href],
+    });
+    return cookies as BrowserCookie[];
+  }
+
+  /** Closes the window and erases everything the browser wrote. */
+  async close(): Promise<void> {
+    const child = this.#process;
+    if (child.pid !== undefined) {
+      const isRunning = () =>
+        child.exitCode === null && child.signalCode === null;
+      if (isRunning()) {
+        const exit = once(child, "exit");
+        this.#send("Browser.close").catch(() => {});
+        await Promise.race([exit, sleep(CLOSING_MS, null, { ref: false })]);
+        if (isRunning()) {
+          child.kill("SIGKILL");
+          await exit;
+        }
+      }
+    }
+    await removeProfile(this.#profile);
+  }
+
+  async #onPage(targetId: string, method: string, params: object) {
+    const { sessionId } = await this.#send("Target.attachToTarget", {
+      targetId,
+      flatten: true,
+    });
+    return this.#send(method, params, `${sessionId}`);
+  }
+
+  async #send(method: string, params: object = {}, sessionId?: string) {
+    if (this.#process.pid === undefined || this.#process.exitCode !== null) {
+      throw new Problem("browserFailed");
+    }
+    this.#lastId += 1;
+    const id = this.#lastId;
+    const input = this.#process.stdio[3] as Writable;
+    const answer = await new Promise<Message | null>((resolve) => {
+      const timer = setTimeout(() => settle(null), ANSWER_MS);
+      const settle = (message: Message | null) => {
+        clearTimeout(timer);
+        this.#waiting.delete(id);
+        resolve(message);
+      };
+      this.#waiting.set(id, settle);
+      input.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
+    });
+    if (!answer?.result) throw new Problem("browserFailed");
+    return answer.result;
+  }
+
+  #receive(message: Message): void {
+    if (message.id !== undefined) {
+      this.#waiting.get(message.id)?.(message);
+      return;
+    }
+    const { targetInfo, targetId } = message.params ?? {};
+    if (message.method === "Target.targetDestroyed" && targetId) {
+      this.#pages.delete(targetId);
+    } else if (targetInfo?.type === "page") {
+      this.#pages.set(targetInfo.targetId, URL.parse(targetInfo.url));
+      this.#hadPage = true;
+    } else return;
+    this.#changed();
+  }
+
+  #stopped(): void {
+    for (const settle of [...this.#waiting.values()]) settle(null);
+    this.#changed();
+  }
+
+  #changed(): void {
+    this.changes += 1;
+    this.emit("change");
+  }
+}
+
+interface Message {
+  id?: number;
+  result?: Record<string, unknown>;
+  method?: string;
+  params?: {
+    targetId?: string;
+    targetInfo?: { targetId: string; type: string; url: string };
+  };
+}
+
+const FLAGS = [
+  "--remote-debugging-pipe",
+  // Edge has its own name for a private window.
+  "--incognito",
+  "--inprivate",
+  "--no-first-run",
+  "--no-default-browser-check",
+  // Neither the user's keychain nor their account is needed here.
+  "--password-store=basic",
+  "--use-mock-keychain",
+  "--disable-sync",
+  "--disable-extensions",
+  // Downloads and reports the user did not ask for.
+  "--disable-background-networking",
+  "--disable-component-update",
+  "--disable-breakpad",
+  "about:blank",
+];
+
+function newProfile(folder: string): string {
+  try {
+    // The process number tells later whether the profile was left behind.
+    const prefix = join(folder, `browser-${process.pid}-`);
+    return createPrivately(prefix, () => mkdtempSync(prefix));
+  } catch (error) {
+    throw fileProblem(error, folder);
+  }
+}
+
+/** Erases what a sign-in stopped by force left behind. */
+export async function removeProfiles(folder: string): Promise<void> {
+  if (!existsSync(folder)) return;
+  for (const name of readdirSync(folder)) {
+    const [, pid] = PROFILE.exec(name) ?? [];
+    if (pid && !isAlive(Number(pid))) await removeProfile(join(folder, name));
+  }
+}
+
+async function removeProfile(path: string): Promise<void> {
+  try {
+    // The last processes of the browser can still hold a file for a moment.
+    const options = { recursive: true, force: true, maxRetries: 10 };
+    await rm(path, { ...options, retryDelay: 100 });
+  } catch (error) {
+    throw fileProblem(error, path);
+  }
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Only browsers that can be driven through a pipe. Downloads nothing. */
+function findBrowser(): string {
+  const chosen = process.env.MOODLE_AGENT_BROWSER?.trim();
+  const found = (chosen ? [chosen] : knownBrowsers()).find(isUsable);
+  if (!found) throw new Problem("browserMissing");
+  return found;
+}
+
+function isUsable(path: string): boolean {
+  if (!existsSync(path)) return false;
+  // Snap hides our folder from its programs, and theirs from us.
+  return !/^\/(snap|usr\/bin\/snap)\b/.test(realpathSync(path));
+}
+
+function knownBrowsers(): string[] {
+  const { env, platform } = process;
+  if (platform === "win32") {
+    const folders = [
+      env.ProgramFiles,
+      env["ProgramFiles(x86)"],
+      env.LOCALAPPDATA,
+    ];
+    return [
+      "Google\\Chrome\\Application\\chrome.exe",
+      "Microsoft\\Edge\\Application\\msedge.exe",
+      "BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+      "Chromium\\Application\\chrome.exe",
+    ].flatMap((program) =>
+      folders.flatMap((folder) => (folder ? [join(folder, program)] : [])),
+    );
+  }
+  if (platform === "darwin") {
+    const folders = ["/Applications", join(env.HOME ?? "", "Applications")];
+    return ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"]
+      .map((name) => `${name}.app/Contents/MacOS/${name}`)
+      .flatMap((program) => folders.map((folder) => join(folder, program)));
+  }
+  return [
+    "/opt/google/chrome/chrome",
+    "/usr/bin/google-chrome-stable",
+    "/opt/microsoft/msedge/msedge",
+    "/usr/bin/microsoft-edge-stable",
+    "/opt/brave.com/brave/brave",
+    "/usr/bin/brave-browser",
+    "/usr/bin/chromium",
+  ];
+}
