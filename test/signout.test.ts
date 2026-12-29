@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -14,9 +16,17 @@ import { afterEach, beforeEach, test } from "node:test";
 import { Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
+import { POWERSHELL } from "./system.ts";
 
 /** No system gives such a number to a program. */
 const DEAD = 99_999_999;
+
+/** Lets nobody else open or erase the file, until this program is stopped. */
+const HOLD = `$ErrorActionPreference = "Stop"
+$file = [IO.File]::Open($env:HELD, "Open", "Read", "None")
+"held"
+Start-Sleep 60
+$file.Close()`;
 
 let moodle: FakeMoodle;
 let home: Home;
@@ -105,7 +115,17 @@ test("signing out names the browser profile it could not erase", async () => {
   assert.equal(existsSync(alone), false, "the others are erased");
   rmSync(used, { recursive: true });
 
-  if (process.platform !== "win32") {
+  if (process.platform === "win32") {
+    // A program, as a browser that is closing, still has one of its files.
+    const visited = join(leave(DEAD), "Default", "Visited");
+    const holder = spawn(POWERSHELL, ["-NoProfile", "-Command", HOLD], {
+      env: { ...process.env, HELD: visited },
+    });
+    await once(holder.stdout, "data");
+    await refused(alone);
+    holder.kill();
+    await once(holder, "close");
+  } else {
     // The program that opened this browser has died, not the browser yet.
     const lock = join(leave(DEAD), "SingletonLock");
     symlinkSync(`some-host-${process.pid}`, lock);
