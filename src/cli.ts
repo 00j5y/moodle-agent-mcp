@@ -9,7 +9,7 @@ globalThis.console = new Console(process.stderr, process.stderr);
 
 const messages = messagesFor(process.env.MOODLE_AGENT_LANG);
 
-serveStdio(() => createServer(messages), {
+serveStdio(() => createServer(messages, process.env), {
   onerror: (error) => console.error(`moodle-agent-mcp: ${error.message}`),
 });
 console.error(messages.ready);

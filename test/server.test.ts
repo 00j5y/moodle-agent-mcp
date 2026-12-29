@@ -2,75 +2,68 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { text } from "node:stream/consumers";
-import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { after, test } from "node:test";
+import { Agent, cli, Home } from "./agent.ts";
 
-const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-
-async function askStatus(
-  mode: "legacy" | "auto",
-  env: Record<string, string> = {},
-) {
-  const client = new Client(
-    { name: "test", version: "1.0.0" },
-    { versionNegotiation: { mode } },
-  );
-  await client.connect(
-    new StdioClientTransport({
-      command: process.execPath,
-      args: [cli],
-      env,
-      stderr: "ignore",
-    }),
-  );
-  try {
-    const { tools } = await client.listTools();
-    const result = await client.callTool({ name: "connection_status" });
-    return { tools, result, protocol: client.getNegotiatedProtocolVersion() };
-  } finally {
-    await client.close();
-  }
-}
+const home = new Home();
+after(() => home.remove());
 
 // Agents in use today speak either generation of the protocol.
 for (const [mode, protocol] of [
   ["legacy", "2025-11-25"],
   ["auto", "2026-07-28"],
 ] as const) {
-  test(`an MCP client speaking ${protocol} lists and calls the tool`, async () => {
-    const answer = await askStatus(mode);
-    assert.equal(answer.protocol, protocol);
-    assert.deepEqual(
-      answer.tools.map(({ name }) => name),
-      ["connection_status"],
-    );
-    assert.equal(answer.tools[0]?.annotations?.readOnlyHint, true);
-    assert.ok(!answer.result.isError);
-    assert.deepEqual(answer.result.content, [
-      { type: "text", text: "Not configured: no Moodle site is set up yet." },
-    ]);
+  test(`an MCP client speaking ${protocol} lists and calls the tools`, async () => {
+    const agent = await Agent.start(home.env, mode);
+    try {
+      assert.equal(agent.protocol, protocol);
+      const tools = await agent.tools();
+      assert.deepEqual(
+        tools.map(({ name }) => name),
+        ["connection_status", "upcoming_deadlines", "recent_changes"],
+      );
+      assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint === true));
+
+      const status = await agent.call("connection_status");
+      assert.equal(status.isError, false);
+      assert.match(
+        status.text,
+        /^Not configured: no Moodle site is set up yet/,
+      );
+      for (const name of ["upcoming_deadlines", "recent_changes"]) {
+        assert.deepEqual(await agent.call(name), {
+          text: status.text,
+          isError: true,
+        });
+      }
+    } finally {
+      await agent.close();
+    }
   });
 }
 
 test("answers in French when asked to", async () => {
-  const { tools, result } = await askStatus("legacy", {
-    MOODLE_AGENT_LANG: "fr",
-  });
-  assert.equal(tools[0]?.title, "État de la connexion");
-  assert.deepEqual(result.content, [
-    {
-      type: "text",
-      text: "Non configuré : aucun site Moodle n'est encore réglé.",
-    },
-  ]);
+  const agent = await Agent.start({ ...home.env, MOODLE_AGENT_LANG: "fr" });
+  try {
+    assert.deepEqual(
+      (await agent.tools()).map(({ title }) => title),
+      ["État de la connexion", "Prochaines échéances", "Changements récents"],
+    );
+    assert.match(
+      (await agent.call("connection_status")).text,
+      /^Non configuré : aucun site Moodle n'est encore réglé/,
+    );
+  } finally {
+    await agent.close();
+  }
 });
 
 test("stdout carries only the protocol, logs go to stderr", async () => {
   // Loaded first in the server, it logs carelessly once everything is running.
   const noisy = `data:text/javascript,setTimeout(() => console.log("stray"), 0)`;
-  const server = spawn(process.execPath, ["--import", noisy, cli]);
+  const server = spawn(process.execPath, ["--import", noisy, cli], {
+    env: { ...process.env, ...home.env },
+  });
   const output = Promise.all([text(server.stdout), text(server.stderr)]);
   const exit = once(server, "exit");
 
