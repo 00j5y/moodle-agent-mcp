@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
@@ -51,6 +53,16 @@ function forgetLastReading(): void {
   const db = new DatabaseSync(files().find((f) => f.endsWith(".db")) ?? "");
   db.exec("PRAGMA busy_timeout = 5000; UPDATE calendar SET attempted_at = 0");
   db.close();
+}
+
+/** A port where nothing listens any more. */
+async function closedPort(): Promise<number> {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  server.close();
+  await once(server, "close");
+  return port;
 }
 
 async function ask(agent: Agent, name: string, args = {}) {
@@ -314,7 +326,7 @@ test("the calendar link never gets out, even when everything fails", async () =>
     `http://moodle.example.org/calendar/export_execute.php?${query}`,
     `https://me:${key}@moodle.example.org/`,
     `moodle.example.org/?${query}`,
-    `https://127.0.0.1:1/?${query}`,
+    `https://127.0.0.1:${await closedPort()}/?${query}`,
     `https://moodle.invalid/?${query}`,
   ]) {
     await callAll({ MOODLE_AGENT_CALENDAR_URL: link });
@@ -328,6 +340,7 @@ test("the calendar link never gets out, even when everything fails", async () =>
 
   assert.match(output, /MCP server ready/, "stderr is part of the search");
   assert.match(output, /TP1/, "so are the files");
+  assert.match(output, /ECONNREFUSED/, "a refused connection was tried");
   assert.ok(!output.includes(key), "the key got out");
   assert.ok(!output.includes("authtoken"), "part of the link got out");
 });
