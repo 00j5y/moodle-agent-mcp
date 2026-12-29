@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
 import { Browser } from "./fake-moodle/browser.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 
 let moodle: FakeMoodle;
 beforeEach(async () => {
-  moodle = await startFakeMoodle();
+  moodle = await startFakeMoodle({
+    now: () => new Date("2027-03-20T12:00:00Z"),
+  });
 });
 afterEach(() => moodle.close());
 
 const unfold = (calendar: string) => calendar.replace(/\r\n[\t ]/g, "");
 
+// The address in `url` is the one the server really listens on.
 test("listens on this machine only", () => {
   assert.equal(new URL(moodle.url).hostname, "127.0.0.1");
 });
@@ -67,7 +71,16 @@ test("sessions expire on demand", async () => {
   const renewed = await browser.open(`${moodle.url}/my/`);
   assert.equal(renewed.url, `${moodle.url}/my/`, "single sign-on still valid");
 
+  const casLogin = `${new URL(moodle.url).origin}/cas/login?service=${encodeURIComponent(`${moodle.url}/login/index.php`)}`;
+  const granted = await fetch(casLogin, {
+    headers: { cookie: `TGC=${browser.cookies.get("TGC")}` },
+    redirect: "manual",
+  });
+  const ticket = granted.headers.get("location") ?? "";
+  assert.match(ticket, /ticket=ST-/);
+
   moodle.expireSignOn();
+  assert.equal((await fetch(ticket)).status, 401, "unused tickets die too");
   const signIn = await browser.open(`${moodle.url}/my/`);
   assert.match(signIn.url, /\/cas\/login/);
 });
@@ -91,6 +104,16 @@ test("exports the calendar without a session", async () => {
   moodle.events.length = 1;
   const shorter = await (await fetch(moodle.calendarUrl)).text();
   assert.equal(shorter.match(/BEGIN:VEVENT/g)?.length, 1);
+});
+
+test("exports only the last 5 and the next 60 days", async () => {
+  const count = async () =>
+    (await (await fetch(moodle.calendarUrl)).text()).match(/BEGIN:VEVENT/g)
+      ?.length ?? 0;
+  moodle.now = () => new Date("2027-04-01T00:00:00Z");
+  assert.equal(await count(), 2, "the first event is over for 5 days");
+  moodle.now = () => new Date("2027-01-26T12:00:00Z");
+  assert.equal(await count(), 1, "only the first event is within 60 days");
 });
 
 test("a wrong calendar key answers 200 with an error, like Moodle", async () => {
@@ -173,6 +196,68 @@ test("refuses and logs every request outside the allowlist", async () => {
   assert.deepEqual(
     moodle.requests.map(({ method }) => method),
     forbidden.map(([method]) => method),
+  );
+});
+
+/** Sends bytes as they are, for requests no HTTP client would write. */
+function sendRaw(payload: string): Promise<string> {
+  const { hostname, port } = new URL(moodle.url);
+  return new Promise((resolve, reject) => {
+    let answer = "";
+    connect(Number(port), hostname)
+      .on("data", (chunk) => {
+        answer += chunk;
+      })
+      .on("error", reject)
+      .on("close", () => resolve(answer))
+      .end(payload);
+  });
+}
+
+test("logs refused requests as received, even the ones Node rejects", async () => {
+  const browser = new Browser();
+  await browser.signIn(moodle);
+  const cookie = `Cookie: MoodleSession=${browser.cookies.get("MoodleSession")}\r\n`;
+  const cases = [
+    // The path is judged and logged before any clean-up.
+    ["GET", "/\\example.org/moodle/my/", ""],
+    ["GET", "/moodle/login/logout.php/../../my/", ""],
+    // Requests that Node answers by itself.
+    ["POST", "/moodle/mod/assign/view.php", "Expect: anything\r\n"],
+    ["FOO", "/moodle/my/", ""],
+    // A read that carries, or hides, a write.
+    ["GET", "/moodle/my/", "Content-Length: 12\r\n\r\naction=write"],
+    ["GET", "/moodle/my/", "Transfer-Encoding: chunked\r\n\r\n0\r\n"],
+    ["GET", "/moodle/my/", "X-HTTP-Method-Override: DELETE\r\n"],
+  ] as const;
+  for (const [method, path, rest] of cases) {
+    moodle.requests.length = 0;
+    const answer = await sendRaw(
+      `${method} ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n${cookie}${rest}\r\n`,
+    );
+    assert.match(answer, /^HTTP\/1\.1 4\d\d /, `${method} ${path} ${rest}`);
+    const [entry, ...others] = moodle.requests;
+    assert.equal(others.length, 0);
+    assert.deepEqual(
+      { method: entry?.method, path: entry?.path, refused: entry?.refused },
+      { method, path, refused: true },
+    );
+  }
+
+  moodle.requests.length = 0;
+  await sendRaw("GET /moodle/my/ HTTP/1.1\r\nConnection: close\r\n\r\n");
+  assert.equal(moodle.requests[0]?.refused, true, "a request without a Host");
+
+  moodle.requests.length = 0;
+  await sendRaw(
+    `GET /moodle/my/ HTTP/1.1\r\nHost: x\r\n${cookie}\r\nFOO /moodle/other HTTP/1.1\r\n\r\n`,
+  );
+  assert.deepEqual(
+    moodle.requests.map(({ path, refused }) => [path, refused]),
+    [
+      ["/moodle/my/", false],
+      ["/moodle/other", true],
+    ],
   );
 });
 

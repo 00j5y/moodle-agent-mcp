@@ -28,9 +28,18 @@ test("the packed package runs with npx from an empty folder", async () => {
     "LICENSE",
     "README.fr.md",
     "README.md",
+    "dist/calendar-link.js",
+    "dist/changes.js",
     "dist/cli.js",
+    "dist/ical.js",
     "dist/messages.js",
+    "dist/presentation.js",
+    "dist/problem.js",
+    "dist/reading.js",
     "dist/server.js",
+    "dist/settings.js",
+    "dist/store.js",
+    "dist/timezone.js",
     "package.json",
   ]);
 
