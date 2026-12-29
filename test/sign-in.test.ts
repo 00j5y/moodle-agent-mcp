@@ -1,45 +1,28 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { isSnap } from "../src/browser.ts";
 import { checkSession } from "../src/session.ts";
 import { signIn } from "../src/sign-in.ts";
 import { MoodleSite } from "../src/site.ts";
-import { cli, Home } from "./agent.ts";
-import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
+import { cli, type Home } from "./agent.ts";
+import {
+  browserOf,
+  dataOf,
+  KEY_PLACE,
+  onDesktop,
+  PASSWORD,
+  profiles,
+  trial,
+} from "./desktop.ts";
+import type { FakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
-import { isListening, onRealSystem, running } from "./system.ts";
+import { isListening, onRealSystem, running, until } from "./system.ts";
 
-const PASSWORD = "correct horse battery staple é&+";
 const isLinux = process.platform === "linux";
-
-/** A Moodle and a computer of their own, so that tests can run together. */
-async function trial(run: (moodle: FakeMoodle, home: Home) => Promise<void>) {
-  const moodle = await startFakeMoodle();
-  moodle.credentials.password = PASSWORD;
-  moodle.signInByItself = true;
-  const home = new Home();
-  try {
-    await run(moodle, home);
-  } finally {
-    await moodle.close();
-    home.remove();
-  }
-}
-
-/**
- * A browser needs more from its system than our own commands. On Linux, its
- * temporary files are searched too: elsewhere, the path would be too long.
- */
-const desktop = (home: Home) => ({
-  ...process.env,
-  ...home.env,
-  ...(isLinux && { TMPDIR: home.folder }),
-});
 
 function assertNothingLeaked(moodle: FakeMoodle, home: Home, said: string) {
   const secrets = [...moodle.secrets, PASSWORD];
@@ -49,6 +32,16 @@ function assertNothingLeaked(moodle: FakeMoodle, home: Home, said: string) {
   }
 }
 
+/** The temporary profiles of the browser, even empty. */
+const profileFolders = (home: Home) =>
+  readdirSync(home.folder, { recursive: true, encoding: "utf8" })
+    .filter((path) => /(^|[\\/])browser-\d+-[^\\/]+$/.test(path))
+    .map((path) => join(home.folder, path));
+
+/** It goes away by itself when the program that drives it is no more. */
+const browserGone = (home: Home) =>
+  until(async () => (await browserOf(home)).length === 0, "the browser");
+
 /** The sign-on service has given others to the same address. */
 function assertOnlySessionSent(moodle: FakeMoodle) {
   const sent = (byConnector: boolean) =>
@@ -57,16 +50,6 @@ function assertOnlySessionSent(moodle: FakeMoodle) {
       .flatMap(({ cookies }) => cookies);
   assert.ok(sent(false).includes("JSESSIONID"), "the browser has it");
   assert.deepEqual([...new Set(sent(true))], ["MoodleSession"]);
-}
-
-const profiles = (home: Home) =>
-  home.files().filter((path) => /[\\/]browser-\d+-/.test(path));
-
-async function until(condition: () => boolean, what: string): Promise<void> {
-  for (let tries = 0; !condition(); tries += 1) {
-    assert.ok(tries < 300, `still waiting: ${what}`);
-    await sleep(100);
-  }
 }
 
 /**
@@ -81,8 +64,8 @@ async function startSignIn(moodle: FakeMoodle, home: Home) {
   });
   const child = spawn(
     process.execPath,
-    [cli, "signin", moodle.url, "--key-file"],
-    { env: desktop(home), stdio: ["ignore", "pipe", "pipe"] },
+    [cli, "signin", moodle.url, ...KEY_PLACE],
+    { env: home.env, stdio: ["ignore", "pipe", "pipe"] },
   );
   let said = "";
   for (const stream of [child.stdout, child.stderr]) {
@@ -115,14 +98,14 @@ async function startSignIn(moodle: FakeMoodle, home: Home) {
 const directly = (moodle: FakeMoodle, home: Home, timeoutMs = 60_000) =>
   signIn(
     new MoodleSite(moodle.url),
-    join(home.folder, "data"),
+    dataOf(home),
     new AbortController().signal,
     () => {},
     timeoutMs,
   );
 
 async function assertCalendarWorks(moodle: FakeMoodle, home: Home) {
-  await home.run(["calendar", "--key-file"], moodle.calendarUrl);
+  await home.run(["calendar", ...KEY_PLACE], moodle.calendarUrl);
   assert.match(await home.ask("upcoming_deadlines"), /carte du ciel/);
 }
 
@@ -131,14 +114,9 @@ test("signing in with a browser", {
   concurrency: 3,
 }, async (t) => {
   await Promise.all([
-    t.test("keeps the session, and only the session", () =>
-      trial(async (moodle, home) => {
-        const env = desktop(home);
-        const said = await home.run(
-          ["signin", moodle.url, "--key-file"],
-          "",
-          env,
-        );
+    t.test("keeps the session, and only the session", (t) =>
+      onDesktop(t, async (moodle, home) => {
+        const said = await home.run(["signin", moodle.url, ...KEY_PLACE]);
         assert.match(said, /Your password|A browser window opens/);
         assert.match(said, /Signed in\. The session is saved, encrypted/);
         assert.deepEqual(profiles(home), []);
@@ -164,38 +142,49 @@ test("signing in with a browser", {
           await home.ask("connection_status"),
           /Moodle session .*: active\./,
         );
-        assert.match(
-          await home.run(["signin", "--key-file"], "", env),
-          /Signed in/,
-        );
+        assert.match(await home.run(["signin", ...KEY_PLACE]), /Signed in/);
       }),
     ),
 
-    t.test("can be stopped by force without leaving a secret", () =>
-      trial(async (moodle, home) => {
+    t.test("can be stopped by force without leaving a secret", (t) =>
+      onDesktop(t, async (moodle, home) => {
         const { stop } = await startSignIn(moodle, home);
         assert.notDeepEqual(profiles(home), []);
         const { said } = await stop("SIGKILL");
-        if (isLinux) {
-          // The browser goes away when the pipe closes.
-          await until(() => running(home.folder).length === 0, "the browser");
-        }
+        await browserGone(home);
         assert.notDeepEqual(profiles(home), []);
         assertNothingLeaked(moodle, home, said);
         await assertCalendarWorks(moodle, home);
-        // Windows does not erase what a browser that still runs has opened.
-        for (let tries = 1; profiles(home).length > 0; tries += 1) {
-          await home.try(["signout"]);
-          assert.ok(tries < 20, "the profile is still there");
-        }
+        await home.run(["signout"]);
+        assert.deepEqual(profiles(home), []);
+      }),
+    ),
+
+    t.test("signing out tells the truth while a browser goes away", (t) =>
+      onDesktop(t, async (moodle, home) => {
+        const { stop } = await startSignIn(moodle, home);
+        const [profile] = profileFolders(home);
+        assert.ok(profile);
+        const signOut = async () => {
+          const { code, output } = await home.try(["signout"]);
+          const [left] = profileFolders(home);
+          assert.equal(code, left ? 1 : 0, output);
+          assert.equal(output.includes(profile), left !== undefined, output);
+          return code === 0;
+        };
+        assert.equal(await signOut(), false, "the window is open");
+        await stop("SIGKILL");
+        await until(signOut, "the end of the profile");
+        await browserGone(home);
+        assert.deepEqual(profileFolders(home), [], "nothing came back");
       }),
     ),
 
     t.test(
       "can be cancelled",
       { skip: process.platform === "win32" && "Windows has no such signal" },
-      () =>
-        trial(async (moodle, home) => {
+      (t) =>
+        onDesktop(t, async (moodle, home) => {
           const { stop } = await startSignIn(moodle, home);
           const asked = Date.now();
           const { code, said } = await stop("SIGINT");
@@ -212,10 +201,10 @@ test("signing in with a browser", {
     t.test(
       "opens no way in for other programs, and shows them no secret",
       { skip: !isLinux && "looks at the programs as only Linux allows" },
-      () =>
-        trial(async (moodle, home) => {
+      (t) =>
+        onDesktop(t, async (moodle, home) => {
           const { child, stop } = await startSignIn(moodle, home);
-          const browser = running(home.folder);
+          const browser = await browserOf(home);
           assert.ok(browser.length > 1);
           assert.deepEqual(
             browser.filter(({ pid }) => isListening(pid)),
@@ -225,26 +214,26 @@ test("signing in with a browser", {
           const secrets = [...moodle.secrets, PASSWORD];
           for (const { arguments: given } of [
             ...browser,
-            ...running(cli).filter(({ pid }) => pid === child.pid),
+            ...(await running(cli)).filter(({ pid }) => pid === child.pid),
           ]) {
             assert.deepEqual(leaked(secrets, given), []);
           }
           assert.ok(!profiles(home).some((path) => /DevTools/.test(path)));
           await stop("SIGTERM");
-          await until(() => running(home.folder).length === 0, "the browser");
+          await browserGone(home);
         }),
     ),
 
     t.test(
       "says when the window went away, and keeps no report of a crash",
       { skip: !isLinux && "finds the browser as only Linux allows" },
-      () =>
-        trial(async (moodle, home) => {
+      (t) =>
+        onDesktop(t, async (moodle, home) => {
           moodle.signInByItself = false;
           // Closed before the page has come: not a browser that fails.
           moodle.addFault({ path: "/cas/login", delayMs: 60_000 });
           const { stop } = await startSignIn(moodle, home);
-          const [browser] = running(home.folder).filter(
+          const [browser] = (await browserOf(home)).filter(
             ({ arguments: given }) =>
               given.includes("--user-data-dir=") && !given.includes("--type="),
           );
@@ -255,12 +244,12 @@ test("signing in with a browser", {
           assert.deepEqual(profiles(home), []);
           assert.ok(!home.files().some((path) => path.endsWith(".dmp")));
           assertNothingLeaked(moodle, home, said);
-          assert.deepEqual(running(home.folder), []);
+          assert.deepEqual(await browserOf(home), []);
         }),
     ),
 
-    t.test("takes neither a wrong password nor a visitor for a sign-in", () =>
-      trial(async (moodle, home) => {
+    t.test("takes neither a wrong password nor a visitor for a sign-in", (t) =>
+      onDesktop(t, async (moodle, home) => {
         const site = new MoodleSite(moodle.url);
         const { username } = moodle.credentials;
         const wait = (timeoutMs = 4_000) => directly(moodle, home, timeoutMs);
@@ -300,9 +289,9 @@ test("signing in with a browser", {
       }),
     ),
 
-    t.test("keeps the one session that Moodle accepts", () =>
-      trial(async (moodle, home) => {
-        // The browser gives this one first: its path is longer.
+    t.test("keeps the one session that Moodle accepts", (t) =>
+      onDesktop(t, async (moodle, home) => {
+        // Tried before or after the other: the browser gives them in no order.
         moodle.signOnCookies.push({
           name: "MoodleSessionOther",
           path: "/moodle/my/",
@@ -313,18 +302,18 @@ test("signing in with a browser", {
           ["MoodleSession"],
         );
         const checks = moodle.requests.filter(({ connector }) => connector);
-        assert.deepEqual(
-          checks.map((check) => check.cookies),
-          [["MoodleSessionOther"], ["MoodleSession"]],
+        assert.ok(
+          checks.every((check) => check.cookies.length === 1),
           "one at a time",
         );
+        assert.deepEqual(checks.at(-1)?.cookies, ["MoodleSession"]);
         const site = new MoodleSite(moodle.url);
         assert.equal((await checkSession(site, cookies)).problem, null);
       }),
     ),
 
-    t.test("says when the site wants another cookie", () =>
-      trial(async (moodle, home) => {
+    t.test("says when the site wants another cookie", (t) =>
+      onDesktop(t, async (moodle, home) => {
         // As a site behind several servers does, without the cookie of one.
         moodle.addFault({
           path: "/moodle/my/",
@@ -344,8 +333,8 @@ test("signing in with a browser", {
   ]);
 });
 
-test("without a browser that works, says it and changes nothing", () =>
-  trial(async (moodle, home) => {
+test("without a browser that works, says it and changes nothing", (t) =>
+  trial(t, async (moodle, home) => {
     await home.run(["calendar", "--key-file"], moodle.calendarUrl);
     const vault = readFileSync(home.file("vault.db"));
     // It starts, then refuses what a browser would accept.
@@ -355,7 +344,7 @@ test("without a browser that works, says it and changes nothing", () =>
     };
     const trials: [NodeJS.ProcessEnv, RegExp][] = [
       [{ MOODLE_AGENT_BROWSER: join(home.folder, "none") }, /No browser/],
-      [failing, /did not start/],
+      [failing, /did not start.*\(Target\.\w+, \d+ s, exit \d+\)/],
     ];
     if (isLinux) {
       trials.push([{ MOODLE_AGENT_BROWSER: process.execPath }, /no screen/]);

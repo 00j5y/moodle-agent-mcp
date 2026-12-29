@@ -15,16 +15,14 @@ export class Home {
   readonly folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-home-"));
 
   /** Enough for every system to put its data in this folder. */
-  get env(): Record<string, string> {
-    return {
-      HOME: this.folder,
-      USERPROFILE: this.folder,
-      LOCALAPPDATA: join(this.folder, "local"),
-      XDG_DATA_HOME: join(this.folder, "data"),
-      APPDATA: join(this.folder, "settings"),
-      XDG_CONFIG_HOME: join(this.folder, "settings"),
-    };
-  }
+  env: NodeJS.ProcessEnv = {
+    HOME: this.folder,
+    USERPROFILE: this.folder,
+    LOCALAPPDATA: join(this.folder, "local"),
+    XDG_DATA_HOME: join(this.folder, "data"),
+    APPDATA: join(this.folder, "settings"),
+    XDG_CONFIG_HOME: join(this.folder, "settings"),
+  };
 
   /** Runs a command that must work. Returns what it says. */
   async run(args: string[], input = "", env = {}): Promise<string> {
@@ -98,7 +96,7 @@ export class Agent {
   }
 
   static async start(
-    env: Record<string, string>,
+    env: NodeJS.ProcessEnv,
     mode: "legacy" | "auto" = "legacy",
   ): Promise<Agent> {
     const agent = new Agent(
@@ -110,7 +108,7 @@ export class Agent {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [cli],
-      env,
+      env: env as Record<string, string>,
       stderr: "pipe",
     });
     transport.stderr?.on("data", (chunk) => {
