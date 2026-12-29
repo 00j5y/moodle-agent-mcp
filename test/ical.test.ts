@@ -45,6 +45,33 @@ test("reads folded lines, escaped characters and accents", () => {
   });
 });
 
+test("reads a line cut anywhere, even inside a character", () => {
+  const title = "Résumé 🌍 à rendre";
+  const whole = Buffer.from(
+    calendar(["UID:1", `SUMMARY:${title}`, "DTSTART:20270326T225900Z"]),
+  );
+  const start = whole.indexOf("SUMMARY:");
+  for (const fold of ["\r\n ", "\n\t"]) {
+    for (let cut = start + 1; cut < whole.indexOf("\r\nDTSTART"); cut++) {
+      const folded = Buffer.concat([
+        whole.subarray(0, cut),
+        Buffer.from(fold),
+        whole.subarray(cut),
+      ]);
+      const [event] = parseCalendar(folded, paris).events;
+      assert.equal(event?.title, title, `cut at byte ${cut - start}`);
+    }
+  }
+});
+
+test("refuses bytes that are not text", () => {
+  const text = calendar(["UID:1", "SUMMARY:é", "DTSTART:20270326T225900Z"]);
+  assert.throws(
+    () => parseCalendar(Buffer.from(text, "latin1"), paris),
+    (error) => error instanceof Problem && error.code === "notCalendar",
+  );
+});
+
 test("reads UTC, zoned, zoneless and whole-day dates", () => {
   assert.equal(startOf("DTSTART:20270326T225900Z"), "2027-03-26T22:59:00.000Z");
   assert.equal(

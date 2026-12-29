@@ -30,15 +30,18 @@ const DATE = /^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)(Z?))?$/;
 const RECURRENCE = ["RRULE", "RDATE", "RECURRENCE-ID"];
 
 /** `zone` is used for the rare times written without any time zone. */
-export function parseCalendar(text: string, zone: TimeZone): Calendar {
+export function parseCalendar(
+  data: string | Uint8Array,
+  zone: TimeZone,
+): Calendar {
+  const text = readText(data);
   if (!/^BEGIN:VCALENDAR\r?\n/i.test(text)) throw new Problem("notCalendar");
 
   const events = new Map<string, CalendarEvent>();
   const open: string[] = [];
   let properties = new Map<string, Property>();
   let unreadable = 0;
-  // A line that starts with a space or a tab continues the previous one.
-  for (const line of text.replace(/\r?\n[ \t]/g, "").split(/\r?\n/)) {
+  for (const line of text.split(/\r?\n/)) {
     const [, rawName = "", params = "", value = ""] = LINE.exec(line) ?? [];
     const name = rawName.toUpperCase();
     if (name === "BEGIN") {
@@ -57,6 +60,22 @@ export function parseCalendar(text: string, zone: TimeZone): Calendar {
   }
   if (open.length > 0) throw new Problem("truncated");
   return { events: [...events.values()], unreadable };
+}
+
+/**
+ * A line that starts with a space or a tab continues the previous one. Lines
+ * can be cut inside a character, so they are joined before reading the text.
+ */
+function readText(data: string | Uint8Array): string {
+  const bytes = Buffer.from(data as Uint8Array);
+  const joined = bytes.toString("latin1").replace(/\r?\n[ \t]/g, "");
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      Buffer.from(joined, "latin1"),
+    );
+  } catch {
+    throw new Problem("notCalendar");
+  }
 }
 
 function toEvent(
