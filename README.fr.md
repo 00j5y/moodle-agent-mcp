@@ -16,7 +16,7 @@ Il lit les dates de rendu de ton calendrier. Il n'écrit jamais sur Moodle.</p>
 
 <p><a href="README.md"><b>English</b></a> · <b>Français</b></p>
 
-<p><a href="#lecture-seule-par-construction">Lecture seule</a> · <a href="#brancher-ton-calendrier">Calendrier</a> · <a href="#ce-qui-reste-sur-ton-ordinateur">Tes données</a> · <a href="#compiler-soi-même">Compiler</a> · <a href="#état">État</a> · <a href="#licence">Licence</a></p>
+<p><a href="#lecture-seule-par-construction">Lecture seule</a> · <a href="#brancher-ton-calendrier">Calendrier</a> · <a href="#se-connecter-à-moodle">Connexion</a> · <a href="#ce-qui-reste-sur-ton-ordinateur">Tes données</a> · <a href="#compiler-soi-même">Compiler</a> · <a href="#état">État</a> · <a href="#licence">Licence</a></p>
 
 </div>
 
@@ -25,7 +25,7 @@ Il lit les dates de rendu de ton calendrier. Il n'écrit jamais sur Moodle.</p>
 
 ## Lecture seule par construction
 
-Aucun code ici ne rend un devoir, ne répond à un quiz, n'envoie de message ni n'inscrit à un cours. Les tests lancent le connecteur contre un faux Moodle, sur ta machine, qui note chaque requête et refuse tout ce qui sort d'une courte liste.
+Aucun code ici ne rend un devoir, ne répond à un quiz, n'envoie de message ni n'inscrit à un cours. Les tests lancent le connecteur contre un faux Moodle, sur ta machine, qui note chaque requête et refuse tout ce qui sort d'une courte liste. Le seul formulaire envoyé est celui que tu remplis pour te connecter, par ton propre navigateur.
 
 ## Brancher ton calendrier
 
@@ -33,7 +33,13 @@ Ni compte ni mot de passe : le lien d'export du calendrier suffit.
 
 1. Sur Moodle, ouvre le calendrier, puis **Importer ou exporter des calendriers**, puis **Exporter le calendrier**.
 2. Choisis **Tous les événements** et **Les 60 prochains jours**, puis **URL du calendrier**, et copie l'adresse.
-3. [Compile le connecteur](#compiler-soi-même), puis déclare-le à ton agent. Beaucoup acceptent cette forme :
+3. [Compile le connecteur](#compiler-soi-même), puis donne-lui cette adresse. Elle est demandée, et reste cachée :
+
+```sh
+node dist/cli.js calendar --lang fr
+```
+
+4. Déclare le connecteur à ton agent. Beaucoup acceptent cette forme :
 
 ```json
 {
@@ -41,17 +47,14 @@ Ni compte ni mot de passe : le lien d'export du calendrier suffit.
     "moodle": {
       "command": "node",
       "args": ["/chemin/vers/moodle-agent-mcp/dist/cli.js"],
-      "env": {
-        "MOODLE_AGENT_CALENDAR_URL": "https://moodle.example.org/calendar/export_execute.php?userid=1&authtoken=TA_CLE&preset_what=all&preset_time=recentupcoming",
-        "MOODLE_AGENT_LANG": "fr"
-      }
+      "env": { "MOODLE_AGENT_LANG": "fr" }
     }
   }
 }
 ```
 
 > [!WARNING]
-> Toute personne qui a ce lien peut lire ton calendrier. Traite-le comme un mot de passe : les réglages de ton agent le contiennent maintenant, ne les partage pas.
+> Toute personne qui a ce lien peut lire ton calendrier. Traite-le comme un mot de passe : tape-le dans le terminal quand il est demandé, jamais dans une conversation avec ton agent.
 
 Ton agent a alors trois outils :
 
@@ -59,21 +62,75 @@ Ton agent a alors trois outils :
 | -------------------- | --------------------------------------------------------------------------------------------- |
 | `upcoming_deadlines` | Les dates à venir, sur 14 jours ou la période demandée                                        |
 | `recent_changes`     | Les dates ajoutées, déplacées, renommées ou plus visibles, sur 7 jours ou la période demandée |
-| `connection_status`  | Si le calendrier répond, et de quand datent les données                                       |
+| `connection_status`  | L'état de chaque connexion, sa dernière vérification et ce qu'il faut faire                   |
 
 Une date qui quitte le calendrier n'est jamais dite annulée : Moodle n'explique pas pourquoi elle a disparu. Tant qu'un élément du calendrier est incompréhensible, les dates retirées ne peuvent pas être détectées : les réponses le disent, et une date absente de la dernière lecture est signalée comme non confirmée.
 
 Les dates au-delà de la période exportée sont inconnues du connecteur, et chaque jour en fait apparaître de nouvelles. Avec le lien sur 60 jours de l'étape 2, elles sont distinguées de celles qui viennent d'être ajoutées. Quand rien ne permet de trancher, par exemple avec une autre période, la réponse dit que la date est peut-être nouvelle, ou pas.
 
-| Réglage                     | Usage                                                              |
-| --------------------------- | ------------------------------------------------------------------ |
-| `MOODLE_AGENT_CALENDAR_URL` | Le lien d'export, en `https`                                       |
-| `MOODLE_AGENT_TIMEZONE`     | Un nom comme `Europe/Paris`. Sans lui, le fuseau de ton ordinateur |
-| `MOODLE_AGENT_LANG`         | `fr` pour le français, anglais sinon                               |
+| Réglage                     | Usage                                                                            |
+| --------------------------- | -------------------------------------------------------------------------------- |
+| `MOODLE_AGENT_CALENDAR_URL` | Le lien d'export, si tu préfères les réglages de ton agent à la commande         |
+| `MOODLE_AGENT_TIMEZONE`     | Un nom comme `Europe/Paris`. Sans lui, le fuseau de ton ordinateur               |
+| `MOODLE_AGENT_LANG`         | `fr` pour le français, anglais sinon                                             |
+| `MOODLE_AGENT_BROWSER`      | Le chemin du navigateur qui sert à se connecter, s'il n'est pas trouvé tout seul |
+
+Quand `MOODLE_AGENT_CALENDAR_URL` est défini, il passe toujours avant le lien enregistré. Les réglages de ton agent contiennent alors le lien tel quel : ne les partage pas.
+
+## Se connecter à Moodle
+
+Le calendrier n'en a pas besoin. Les cours et les documents, si : pour l'instant, le connecteur garde la session ou la clé, et dit si elle marche encore.
+
+```sh
+node dist/cli.js signin https://moodle.example.org --lang fr
+```
+
+Une fenêtre de ton propre navigateur s'ouvre sur la page de ton établissement. Connecte-toi comme d'habitude, et elle se ferme toute seule. Le connecteur ne lit jamais ton mot de passe. Quand la session est finie, `connection_status` le dit avec la commande à relancer, et le calendrier continue.
+
+| Commande  | Ce qu'elle fait                                                                          |
+| --------- | ---------------------------------------------------------------------------------------- |
+| `signin`  | Ouvre la fenêtre. Il faut Chrome, Edge, Brave ou Chromium, mais pas en Snap              |
+| `key`     | Enregistre plutôt une clé Moodle, si ton établissement en donne une. Demandée, et cachée |
+| `status`  | Montre l'état de chaque connexion                                                        |
+| `signout` | Efface de cet ordinateur le lien, la session, la clé et les dates                        |
+
+`node dist/cli.js help --lang fr` donne la liste complète. Avec `MOODLE_AGENT_LANG=fr`, `--lang fr` devient inutile.
+
+<details>
+<summary>Sur un serveur, ou sans trousseau</summary>
+
+La clé de chiffrement est dans le trousseau de macOS ou de Windows, ou dans celui d'un bureau Linux, par `secret-tool`. Quand aucun ne répond, rien n'est enregistré et la commande dit pourquoi.
+
+Tu peux alors choisir un fichier réservé à ton compte, avec `--key-file` :
+
+```sh
+node dist/cli.js calendar --key-file --lang fr
+```
+
+Cela protège moins : qui peut lire tes fichiers peut tout lire. Se connecter demande aussi un écran. Le calendrier et la clé, non.
+
+</details>
 
 ## Ce qui reste sur ton ordinateur
 
-Les dates et leurs changements sont gardés dans un seul fichier, commun à tous tes agents. Sous Linux et macOS, il est fermé aux autres utilisateurs de l'ordinateur avant toute écriture. Le connecteur n'y écrit jamais le lien, ni dans ses messages. Moodle est interrogé au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question.
+| Gardé                                          | Où                      | Protection                                                         |
+| ---------------------------------------------- | ----------------------- | ------------------------------------------------------------------ |
+| Lien du calendrier, session Moodle, clé Moodle | `vault.db`              | Chiffrés. Un fichier modifié est refusé                            |
+| Clé de chiffrement                             | Le trousseau du système | Celle de ta session. Dans `vault.key` si tu as choisi `--key-file` |
+| Dates et leurs changements                     | `calendar.db`           | Non chiffrés                                                       |
+| Mot de passe, cookies du service de connexion  | Nulle part              |                                                                    |
+
+Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordinateur avant toute écriture. Sous Windows, ils sont dans ton dossier personnel. Tous tes agents les partagent.
+
+À savoir avant de t'y fier :
+
+- Un programme lancé sous ton compte peut demander la clé au trousseau, comme le fait ce connecteur.
+- Une session dure le temps décidé par ton établissement. Rien ici ne la prolonge.
+- `signout` n'envoie rien à Moodle : la session peut y rester valable jusqu'à son expiration.
+- La clé Moodle part vers ton site dans l'adresse d'une requête, en `https`. Le site peut écrire cette adresse dans son propre journal.
+- Si la connexion est arrêtée de force, le profil temporaire du navigateur reste jusqu'au prochain `signin` ou `signout`.
+
+Chaque connexion est vérifiée au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question ou que tu lances `status`. `calendar`, `signin` et `key` vérifient une fois, tout de suite, ce que tu leur donnes.
 
 | Système | Dossier                                                     |
 | ------- | ----------------------------------------------------------- |
@@ -81,7 +138,7 @@ Les dates et leurs changements sont gardés dans un seul fichier, commun à tous
 | macOS   | `~/Library/Application Support/moodle-agent-mcp`            |
 | Windows | `%LOCALAPPDATA%\moodle-agent-mcp`                           |
 
-Pour tout oublier, supprime ce dossier.
+Pour tout oublier, lance `node dist/cli.js signout`. Si tu supprimes ce dossier à la main, la clé de chiffrement reste dans le trousseau. Seule, elle n'ouvre rien.
 
 ## Compiler soi-même
 
@@ -107,15 +164,15 @@ npm run build
 | `npm run build`        | Compile dans `dist/`                                                  |
 | `npm run fake-moodle`  | Démarre le faux Moodle, avec des cours inventés                       |
 
-Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec Node.js 22, un avertissement disant que SQLite est expérimental est normal.
+Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGENT_TEST_SYSTEM=1`, les tests utilisent aussi le vrai navigateur et le vrai trousseau de l'ordinateur, dans des entrées à eux. Avec Node.js 22, un avertissement disant que SQLite est expérimental est normal.
 
 </details>
 
 ## État
 
-**Fonctionne aujourd'hui :** prochaines échéances et changements, à partir d'un lien d'export de calendrier.
+**Fonctionne aujourd'hui :** prochaines échéances et changements, à partir d'un lien d'export de calendrier. Réglage par commandes, connexion par navigateur et clé Moodle, essayés sous Linux avec un faux Moodle.
 
-**Pas encore là :** connexion, cours, documents et rappels.
+**Pas encore là :** cours, documents et rappels.
 
 ## Licence
 
