@@ -163,7 +163,7 @@ test("agents still answer with the dates they know", async () => {
   }
 });
 
-test("dates in memory do not outlive a sign-out", async () => {
+test("dates in memory do not outlive their link", async () => {
   await home.run(["calendar", "--key-file"], moodle.calendarUrl);
   const agent = await Agent.start(home.env);
   try {
@@ -174,6 +174,14 @@ test("dates in memory do not outlive a sign-out", async () => {
     const { text, isError } = await agent.call("upcoming_deadlines");
     assert.equal(isError, true);
     assert.doesNotMatch(text, /TP1/);
+
+    // Dates of another calendar are not those the user asks for.
+    const url = moodle.calendarUrl.replace("recentupcoming", "custom");
+    assert.match(await home.fail(["calendar", "--key-file"], url), BUSY);
+    const other = await agent.call("upcoming_deadlines");
+    assert.equal(other.isError, true);
+    assert.match(other.text, BUSY);
+    assert.doesNotMatch(other.text, /TP1/);
     release();
     await home.run(["signout"]);
   } finally {
@@ -240,10 +248,10 @@ test("a reminder given while the file is busy is not given twice", () =>
 
 test("a reminder that could not be noted is not given", () =>
   withServer(async (ask, gives) => {
+    // It did not reach the agent.
+    assert.match((await ask()).text, /TP1/);
+    gives.pop();
     // The dates are recent: there is nothing to read, only to note.
-    await home.ask("upcoming_deadlines", {
-      MOODLE_AGENT_CALENDAR_URL: moodle.calendarUrl,
-    });
     hold(home.file("calendar.db"));
     const { text, isError } = await ask();
     assert.equal(isError, true);
