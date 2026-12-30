@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs, {
   chmodSync,
   copyFileSync,
@@ -12,6 +14,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { ProblemCode } from "../src/problem.ts";
 import { type Secrets, Vault } from "../src/vault.ts";
 import { Home } from "./agent.ts";
@@ -253,6 +256,25 @@ test("a vault made again while its key was read is not taken for the old one", a
   db.close();
   copyFileSync(keyFile, old[1]);
   assert.equal(await late, true);
+});
+
+test("a vault that another program is erasing is not said to have lost its key", async () => {
+  await filled();
+  const eraser = spawn(process.execPath, [
+    fileURLToPath(new URL("vault-eraser.ts", import.meta.url)),
+    file,
+    keyFile,
+  ]);
+  const ended = once(eraser, "close");
+  await once(eraser.stdout, "data");
+  // All of them find the vault before it goes.
+  const late = [
+    open().read(),
+    open().update(put({ calendar: LINK })),
+    open().prepare("file"),
+  ];
+  assert.deepEqual(await Promise.all(late), [{}, false, true]);
+  assert.deepEqual(await ended, [0, null]);
 });
 
 test("only its user can open the files, even restored from a copy", {
