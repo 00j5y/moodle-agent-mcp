@@ -7,6 +7,7 @@ import {
   appendFileSync,
   existsSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -19,6 +20,13 @@ appendFileSync(join(folder, "calls"), `${[action, ...args].join(" ")}\n`);
 function stop(code: number, message = ""): never {
   if (message) process.stderr.write(`secret-tool: ${message}\n`);
   process.exit(code);
+}
+
+/** Others can read meanwhile: they find all of it, before or after. */
+function save(): void {
+  const next = `${file}-${process.pid}`;
+  writeFileSync(next, JSON.stringify(entries));
+  renameSync(next, file);
 }
 
 if (existsSync(join(folder, "absent"))) {
@@ -36,12 +44,14 @@ if (action === "store") {
   if (existsSync(join(folder, "closing"))) {
     writeFileSync(join(folder, "locked"), "");
   }
+  save();
 } else if (action === "clear") {
   if (isLocked || !(name in entries)) stop(1);
   if (existsSync(join(folder, "slow"))) {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
   }
   delete entries[name];
+  save();
 } else if (!(name in entries)) {
   stop(action === "search" ? 0 : 1);
 } else if (action === "search") {
@@ -51,4 +61,3 @@ if (action === "store") {
   if (isLocked || existsSync(join(folder, "unreadable"))) stop(1);
   process.stdout.write(entries[name]);
 }
-writeFileSync(file, JSON.stringify(entries));
