@@ -96,19 +96,28 @@ test("each service is added, tried, and removed without a trace", async () => {
   assert.deepEqual(destinations(), ["agents", ...POSTED]);
   assert.deepEqual(secretsInFiles(), []);
 
-  for (const name of POSTED) {
-    said += await home.run(["destination", "test", name]);
-    const [sent, ...others] = services.take();
-    assert.ok(sent, name);
-    assert.deepEqual(others, [], name);
-  }
+  // Each one gets its own message, even when all leave at the same time.
+  const tried = POSTED.map((name) => home.run(["destination", "test", name]));
+  said += (await Promise.all(tried)).join("\n");
+  const hosts = services.take().map(({ host }) => host);
+  assert.deepEqual(hosts.sort(), [
+    "api.telegram.org",
+    "discord.com",
+    "graph.facebook.com",
+    "hooks.openbot.run",
+    "hooks.slack.com",
+  ]);
   assert.deepEqual(moodle.requests, [], "an invented reminder needs no Moodle");
 
   for (const name of POSTED) {
     said += await home.run(["destination", "remove", name]);
-    const refused = await home.fail(["destination", "test", name]);
-    assert.match(refused, new RegExp(`destination add ${name}`));
   }
+  await Promise.all(
+    POSTED.map(async (name) => {
+      const refused = await home.fail(["destination", "test", name]);
+      assert.match(refused, new RegExp(`destination add ${name}`));
+    }),
+  );
   assert.deepEqual(services.take(), []);
   assert.deepEqual(destinations(), ["agents"]);
   assert.ok(isVaultEmpty());
@@ -223,13 +232,15 @@ test("what cannot be right is refused, and nothing is kept", async () => {
     ["discord", ACCESS.slack.slackWebhook, /discord\.com/],
     ["discord", "x".repeat(20_000), /Nothing was given, or far/],
   ];
-  for (const [name, input, expected] of cases) {
-    const said = await home.fail(command(name), input);
-    assert.match(said, expected);
-    assert.deepEqual(leaked(SECRETS, said), []);
-    assert.equal(home.file("settings.json"), "", said);
-    assert.ok(isVaultEmpty(), said);
-  }
+  await Promise.all(
+    cases.map(async ([name, input, expected]) => {
+      const said = await home.fail(command(name), input);
+      assert.match(said, expected);
+      assert.deepEqual(leaked(SECRETS, said), []);
+    }),
+  );
+  assert.equal(home.file("settings.json"), "");
+  assert.ok(isVaultEmpty());
   // A wrong answer does not erase the right one given before.
   await add("discord");
   await home.fail(command("discord"), "https://example.org/");
@@ -239,26 +250,29 @@ test("what cannot be right is refused, and nothing is kept", async () => {
 test("a secret typed in the command is refused, not repeated", async () => {
   const { discordWebhook } = ACCESS.discord;
   const { telegramToken } = ACCESS.telegram;
-  for (const args of [
-    ["add", "discord", discordWebhook],
-    ["add", discordWebhook],
-    [discordWebhook],
-    ["add", "telegram", telegramToken],
-    ["test", telegramToken],
-  ]) {
+  const refused = async (args: string[], expected: RegExp) => {
     const said = await home.fail(["destination", ...args]);
-    assert.match(said, /must not be typed in the command/);
+    assert.match(said, expected);
     assert.deepEqual(leaked(SECRETS, said), []);
-  }
-  for (const args of [[], ["add"], ["send", "discord"], ["add", ""]]) {
-    const said = await home.fail(["destination", ...args]);
-    assert.match(said, /not understood/);
-  }
-  for (const name of ["teams", "agents", "constructor"]) {
-    const said = await home.fail(["destination", "add", name]);
-    assert.match(said, /discord, mail, slack, telegram, whatsapp, openbot/);
-  }
-  assert.match(await home.fail(["destination", "add", "terminal"]), /discord/);
+  };
+  const isSecret = /must not be typed in the command/;
+  const isUnclear = /not understood/;
+  const names = /discord, mail, slack, telegram, whatsapp, openbot/;
+  await Promise.all([
+    refused(["add", "discord", discordWebhook], isSecret),
+    refused(["add", discordWebhook], isSecret),
+    refused([discordWebhook], isSecret),
+    refused(["add", "telegram", telegramToken], isSecret),
+    refused(["test", telegramToken], isSecret),
+    refused([], isUnclear),
+    refused(["add"], isUnclear),
+    refused(["send", "discord"], isUnclear),
+    refused(["add", ""], isUnclear),
+    refused(["add", "teams"], names),
+    refused(["add", "agents"], names),
+    refused(["add", "constructor"], names),
+    refused(["add", "terminal"], /discord/),
+  ]);
   assert.match(
     await home.run(["destination", "test", "terminal"]),
     /Invented example/,
