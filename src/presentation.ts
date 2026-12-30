@@ -65,7 +65,7 @@ export class Presentation {
         ...this.#describe(event),
         done: done.has(event.uid) || undefined,
         description: clean(event.description, MAX_DESCRIPTION) || undefined,
-        state: this.#doubt(state, event),
+        state: this.#doubt(event),
       })),
       notShown: Math.max(0, upcoming.length - MAX_ITEMS) || undefined,
     });
@@ -105,7 +105,7 @@ export class Presentation {
         remaining: this.#remaining(event.start),
         ...this.#describe(event),
         before: before ? this.#period(before) : undefined,
-        state: this.#noticeDoubt(state, kind, event),
+        state: this.#noticeDoubt(kind, event),
       })),
       notShown: notShown ? text.notShown(notShown) : undefined,
     });
@@ -136,7 +136,7 @@ export class Presentation {
           ),
           when: this.#period(event),
           before: before ? text.dateBefore(this.#period(before)) : "",
-          doubt: this.#noticeDoubt(state, kind, event) ?? "",
+          doubt: this.#noticeDoubt(kind, event) ?? "",
         };
       }),
       notes: failure ? [failure] : [],
@@ -144,7 +144,12 @@ export class Presentation {
   }
 
   /** How the user has chosen to be reminded. */
-  reminders({ before, changes, quiet, destinations }: ReminderSettings): string {
+  reminders({
+    before,
+    changes,
+    quiet,
+    destinations,
+  }: ReminderSettings): string {
     const text = this.#messages;
     const delays = before.map((delay) =>
       new Intl.NumberFormat(text.locale, {
@@ -189,7 +194,7 @@ export class Presentation {
     const text = this.#messages;
     const present = events.filter(({ missingSince }) => missingSince === null);
     const upcoming = this.upcoming(present);
-    const unconfirmed = upcoming.filter((event) => isUnconfirmed(state, event));
+    const unconfirmed = upcoming.filter(({ isAbsent }) => isAbsent);
     return [
       this.#failure(state) ?? text.connected,
       text.lastRead(this.#readable(state.readAt ?? this.#now)),
@@ -264,19 +269,16 @@ export class Presentation {
   }
 
   /** Why a date may not hold any more. */
-  #doubt(state: CalendarState, event: KnownEvent): string | undefined {
-    if (event.missingSince !== null) return this.#messages.missing;
-    return isUnconfirmed(state, event) ? this.#messages.unconfirmed : undefined;
+  #doubt({ missingSince, isAbsent }: KnownEvent): string | undefined {
+    if (missingSince !== null) return this.#messages.missing;
+    // It was not there, which does not prove that it is gone.
+    return isAbsent ? this.#messages.unconfirmed : undefined;
   }
 
-  #noticeDoubt(
-    state: CalendarState,
-    kind: Notice["kind"],
-    event: KnownEvent,
-  ): string | undefined {
+  #noticeDoubt(kind: Notice["kind"], event: KnownEvent): string | undefined {
     return kind === "missing"
       ? this.#messages.missingAlert
-      : this.#doubt(state, event);
+      : this.#doubt(event);
   }
 
   /** Like "in 3 hours". The exact date is always next to it. */
@@ -348,12 +350,4 @@ function lastOf(end: EventTime | null): EventTime | null {
 
 function capitalize(text: string): string {
   return text.charAt(0).toLocaleUpperCase() + text.slice(1);
-}
-
-/**
- * The last good reading did not have it, without proving that it is gone. A
- * clock set back can date that reading before the time the event was seen.
- */
-function isUnconfirmed(state: CalendarState, event: KnownEvent): boolean {
-  return state.readAt !== null && event.seenAt !== state.readAt;
 }

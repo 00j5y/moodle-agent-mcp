@@ -19,13 +19,14 @@ const state: CalendarState = {
 
 function event(changes: Partial<KnownEvent> = {}): KnownEvent {
   return {
+    id: "0123456789ab",
     uid: "1",
     title: "TP1",
     description: "",
     course: "",
     start: "2027-03-26T22:59:00.000Z",
     end: null,
-    seenAt: NOW,
+    isAbsent: false,
     missingSince: null,
     ...changes,
   };
@@ -84,7 +85,7 @@ test("long lists are cut, and the answer says by how much", () => {
   const changes = (count: number) => {
     const present = new Presentation(messagesFor("en"), paris, NOW);
     const added = { kind: "added", detectedAt: NOW, before: null } as const;
-    const all = list(count).map((after) => ({ ...added, after }));
+    const all = list(count).map((after, id) => ({ ...added, id, after }));
     return JSON.parse(present.changes(state, all));
   };
   for (const [count, shown, notShown] of [

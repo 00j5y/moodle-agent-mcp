@@ -9,7 +9,7 @@ import {
   type KnownEvent,
 } from "./changes.ts";
 import { Deliveries, REMINDER_TABLES } from "./deliveries.ts";
-import { type Calendar, decodeHtml } from "./ical.ts";
+import { type Calendar, type CalendarEvent, decodeHtml } from "./ical.ts";
 import {
   atomically,
   fileProblem,
@@ -44,7 +44,7 @@ CREATE TABLE event (
   course TEXT NOT NULL,
   start TEXT NOT NULL,
   "end" TEXT,
-  seen_at INTEGER NOT NULL,
+  absent INTEGER NOT NULL DEFAULT 0,
   missing_since INTEGER,
   PRIMARY KEY (calendar, uid)
 ) STRICT;
@@ -57,11 +57,19 @@ CREATE TABLE change (
   after TEXT
 ) STRICT;
 `;
+/** The time of the last reading was in each event: all were rewritten. */
+const ABSENT_INSTEAD_OF_SEEN = `
+ALTER TABLE event ADD COLUMN absent INTEGER NOT NULL DEFAULT 0;
+UPDATE event SET absent = 1
+  WHERE seen_at IS NOT (SELECT read_at FROM calendar WHERE id = calendar);
+ALTER TABLE event DROP COLUMN seen_at;
+`;
 const SCHEMA = {
   version: 3,
   tables: TABLES + REMINDER_TABLES,
   upgrade: (db: DatabaseSync, from: number) => {
     if (from < 2) decodeTitles(db);
+    db.exec(ABSENT_INSTEAD_OF_SEEN);
     db.exec(REMINDER_TABLES);
   },
   waitMs: 5000,
@@ -98,12 +106,16 @@ const savedEvent = z.object({
   start: time,
   end: time.nullable(),
 });
+/** Descriptions are long, and only the current one is of any use. */
+const changedEvent = savedEvent.extend({
+  description: z.string().default(""),
+});
 const savedChange = z.object({
   id: z.number(),
   detectedAt: z.number(),
   kind: z.enum(CHANGE_KINDS),
-  before: savedEvent.nullable(),
-  after: savedEvent.nullable(),
+  before: changedEvent.nullable(),
+  after: changedEvent.nullable(),
 });
 
 export interface CalendarState {
@@ -134,14 +146,18 @@ export class Store {
     this.deliveries = new Deliveries(db);
   }
 
-  /** Runs `use` with the store, closes it, and explains what went wrong. */
+  /**
+   * Runs `use` with the store, closes it, and explains what went wrong. This
+   * process does nothing else while it waits for the file.
+   */
   static async use<T>(
     path: string,
     use: (store: Store) => T | Promise<T>,
+    waitMs = SCHEMA.waitMs,
   ): Promise<T> {
     let db: DatabaseSync | undefined;
     try {
-      db = openDatabase(path, SCHEMA);
+      db = openDatabase(path, { ...SCHEMA, waitMs });
       return await use(new Store(db, path));
     } catch (error) {
       throw fileProblem(error, path);
@@ -188,11 +204,16 @@ export class Store {
   events(calendar: string): KnownEvent[] {
     const rows = this.#db
       .prepare(
-        `SELECT uid, title, description, course, start, "end",
-          seen_at AS seenAt, missing_since AS missingSince FROM event WHERE calendar = ?`,
+        `SELECT uid, title, description, course, start, "end", absent,
+          missing_since AS missingSince FROM event WHERE calendar = ?`,
       )
-      .all(calendar) as unknown as Omit<KnownEvent, "id">[];
-    return rows.map((row) => ({ ...row, id: shortId(calendar, row.uid) }));
+      .all(calendar) as unknown as (CalendarEvent &
+      Pick<KnownEvent, "missingSince"> & { absent: number })[];
+    return rows.map(({ absent, ...event }) => ({
+      ...event,
+      id: shortId(calendar, event.uid),
+      isAbsent: absent === 1,
+    }));
   }
 
   /** Latest first: those detected since then, or after the one with this id. */
@@ -226,6 +247,9 @@ export class Store {
     clock: () => number,
     mayCreate = true,
   ): number | null {
+    // Most of the time, there is nothing to book and nobody to wait for.
+    const known = this.state(calendar);
+    if (known && !isReadingDue(known, clock())) return null;
     return atomically(this.#db, () => {
       const now = clock();
       const state = this.state(calendar);
@@ -275,6 +299,7 @@ export class Store {
       .run(problem.code, problem.detail, calendar, claimedAt);
   }
 
+  /** Only writes what changed: writing keeps the other processes waiting. */
   saveReading(
     calendar: string,
     claimedAt: number,
@@ -302,22 +327,27 @@ export class Store {
         )
         .run(unreadable, calendar);
       const saveEvent = this.#db.prepare(
-        `INSERT OR REPLACE INTO event
-          (calendar, uid, title, description, course, start, "end", seen_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO event
+          (calendar, uid, title, description, course, start, "end")
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (calendar, uid) DO UPDATE SET title = excluded.title,
+            description = excluded.description, course = excluded.course,
+            start = excluded.start, "end" = excluded."end",
+            absent = 0, missing_since = NULL
+          WHERE (title, description, course, start, "end", absent, missing_since)
+            IS NOT (excluded.title, excluded.description, excluded.course,
+              excluded.start, excluded."end", 0, NULL)`,
       );
       for (const event of events) {
         const { uid, title, description, course, start, end } = event;
-        saveEvent.run(
-          calendar,
-          uid,
-          title,
-          description,
-          course,
-          start,
-          end,
-          claimedAt,
-        );
+        saveEvent.run(calendar, uid, title, description, course, start, end);
+      }
+      const present = new Set(events.map(({ uid }) => uid));
+      const markAbsent = this.#db.prepare(
+        "UPDATE event SET absent = 1 WHERE calendar = ? AND uid = ?",
+      );
+      for (const { uid, isAbsent } of known) {
+        if (!isAbsent && !present.has(uid)) markAbsent.run(calendar, uid);
       }
       const markMissing = this.#db.prepare(
         "UPDATE event SET missing_since = ? WHERE calendar = ? AND uid = ?",
@@ -335,12 +365,16 @@ export class Store {
           calendar,
           claimedAt,
           kind,
-          JSON.stringify(before),
-          JSON.stringify(after),
+          JSON.stringify(withoutDescription(before)),
+          JSON.stringify(withoutDescription(after)),
         );
       }
     });
   }
+}
+
+function withoutDescription(event: CalendarEvent | null): object | null {
+  return event && { ...event, description: undefined };
 }
 
 /** Moodle's own identifiers are long, and hold the address of the site. */

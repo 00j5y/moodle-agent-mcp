@@ -125,6 +125,88 @@ test("the first reading is the reference, then each change is told once", async 
   assert.equal(moved?.after?.start, "2027-03-30T21:59:00.000Z");
 });
 
+/** Gives the file the shape that an older version of the connector made. */
+function goBackTo(version: 1 | 2): DatabaseSync {
+  const db = new DatabaseSync(file);
+  db.exec(`DROP TABLE destination; DROP TABLE told; DROP TABLE done;
+    ALTER TABLE event ADD COLUMN seen_at INTEGER NOT NULL DEFAULT 0;
+    UPDATE event SET seen_at = calendar.read_at - 900000 * event.absent
+      FROM calendar WHERE calendar.id = event.calendar;
+    ALTER TABLE event DROP COLUMN absent;
+    PRAGMA user_version = ${version}`);
+  return db;
+}
+
+test("the history of the last version is kept whole", async () => {
+  await read();
+  // One date is gone for sure, and another one cannot be read.
+  remove(101);
+  assert.equal((await readLater()).length, 1);
+  const text = await (await fetch(moodle.calendarUrl)).text();
+  const body = text.replace("UID:103@", "X-UID:103@");
+  moodle.addFault({ path: CALENDAR, status: 200, body, times: 1 });
+  await readLater();
+  const everything = () =>
+    Store.use(file, (store) => {
+      const { id } = new CalendarLink(moodle.calendarUrl);
+      return [store.state(id), store.events(id), store.changes(id, 0)] as const;
+    });
+  const before = await everything();
+  assert.deepEqual(
+    before[1].map(({ isAbsent, missingSince }) => [isAbsent, !missingSince]),
+    [
+      [true, false],
+      [false, true],
+      [true, true],
+    ],
+  );
+  goBackTo(2).close();
+  assert.deepEqual(await everything(), before);
+  assert.deepEqual(await readLater(), await news(), "nothing more");
+});
+
+test("a reading only writes what changed", async () => {
+  await read();
+  const db = new DatabaseSync(file);
+  db.exec("CREATE TABLE written (uid TEXT)");
+  for (const [name, side] of [
+    ["INSERT", "new"],
+    ["UPDATE", "new"],
+    ["DELETE", "old"],
+  ]) {
+    db.exec(`CREATE TRIGGER at_${name} AFTER ${name} ON event
+      BEGIN INSERT INTO written VALUES (${side}.uid); END`);
+  }
+  const written = async () => {
+    await readLater();
+    const rows = db.prepare("SELECT DISTINCT uid FROM written").all();
+    db.exec("DELETE FROM written");
+    return rows.map(({ uid }) => `${uid}`.split("@")[0]);
+  };
+  assert.deepEqual(await written(), []);
+  event(101).description = "Autre texte";
+  assert.deepEqual(await written(), ["101"]);
+  add(104, 5);
+  event(102).summary = "TP";
+  assert.deepEqual((await written()).sort(), ["102", "104"]);
+  const gone = event(103);
+  remove(103);
+  assert.deepEqual(await written(), ["103"]);
+  assert.deepEqual(await written(), [], "still gone");
+  moodle.events.push(gone);
+  assert.deepEqual(await written(), ["103"]);
+  assert.deepEqual(await written(), []);
+
+  // Long, and not kept twice more in each change of date.
+  const { changes } =
+    db
+      .prepare("SELECT group_concat(before || after) changes FROM change")
+      .get() ?? {};
+  assert.match(`${changes}`, /"title":"TP"/);
+  assert.doesNotMatch(`${changes}`, /"description"/);
+  db.close();
+});
+
 test("a history kept with the codes of a web page is not told as renamed", async () => {
   add(104, 5, "Projet : graphes & chemins, n < 10");
   add(105, 6, "La balise &lt;b&gt;");
@@ -133,12 +215,11 @@ test("a history kept with the codes of a web page is not told as renamed", async
   assert.deepEqual(await readLater(), ["renamed R & D"]);
 
   // As the first version wrote it: the text of Moodle, not decoded.
-  const db = new DatabaseSync(file);
+  const db = goBackTo(1);
   const encoded = (text: string) =>
     `replace(replace(replace(${text}, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')`;
   db.exec(`UPDATE event SET title = ${encoded("title")}, course = ${encoded("course")};
-    UPDATE change SET before = ${encoded("before")}, after = ${encoded("after")};
-    PRAGMA user_version = 1`);
+    UPDATE change SET before = ${encoded("before")}, after = ${encoded("after")}`);
   const raw = () => JSON.stringify(db.prepare("SELECT title FROM event").all());
   assert.match(raw(), /graphes &amp; chemins/);
 
