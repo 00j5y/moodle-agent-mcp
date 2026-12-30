@@ -103,7 +103,10 @@ test(
   onLinux,
   async () => {
     await ready();
-    assert.match(await status(), /Automatic start: off\..* autostart on$/m);
+    const before = await status();
+    assert.match(before, /Automatic start: off\..* autostart on$/m);
+    // The line above says how. This one would still say it once it is on.
+    assert.match(before, /^telegram: reminders have never been looked for\.$/m);
     add("TP1", 5 * HOUR);
     age();
     const said = await on();
@@ -119,9 +122,9 @@ test(
     );
 
     // The user logs out, then logs in again.
-    const before = systemd.pid;
+    const first = systemd.pid;
     systemd.user("logout");
-    assert.equal(isThere(before), false);
+    assert.equal(isThere(first), false);
     assert.match(
       await status(),
       /^Automatic start: on, but not running now\..* autostart on Its last pass: /m,
@@ -168,7 +171,7 @@ test(
     assert.equal(systemd.log, "");
     assert.match(
       await status(),
-      /terminal: reminders have never been looked for/,
+      /^terminal: reminders have never been looked for\..* watch$/m,
     );
   },
 );

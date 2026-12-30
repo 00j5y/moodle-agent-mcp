@@ -252,7 +252,7 @@ const english = (run: Command) => ({
   remindIn: (names: string) => `Destinations: ${names}.`,
   noDestination: "Destinations: none, so there is no reminder.",
   neverChecked: (name: string) =>
-    `${name}: reminders have never been looked for. To send them, without a window left open: ${run("autostart on")}`,
+    `${name}: reminders have never been looked for.${name === "terminal" ? ` To see them, leave this running: ${run("watch")}` : ""}`,
   nothingSent: (name: string) => `${name}: nothing sent yet.`,
   lastSent: (name: string, date: string) => `${name}: last sent on ${date}.`,
   sendingFails: (tries: number, problem: string) =>
@@ -812,7 +812,7 @@ const french = (run: Command): Messages => ({
   remindIn: (names) => `Destinations : ${names}.`,
   noDestination: "Destinations : aucune, donc aucun rappel.",
   neverChecked: (name) =>
-    `${name} : aucun rappel n'a encore été cherché. Pour les envoyer, sans fenêtre ouverte : ${run("autostart on")}`,
+    `${name} : aucun rappel n'a encore été cherché.${name === "terminal" ? ` Pour les voir, laisser ceci ouvert : ${run("watch")}` : ""}`,
   nothingSent: (name) => `${name} : rien d'envoyé pour l'instant.`,
   lastSent: (name, date) => `${name} : dernier envoi le ${date}.`,
   sendingFails: (tries, problem) => `Échecs de suite : ${tries}. ${problem}`,
