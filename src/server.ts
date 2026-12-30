@@ -6,6 +6,7 @@ import {
   type ServerContext,
 } from "@modelcontextprotocol/server";
 import * as z from "zod";
+import type { CalendarLink } from "./calendar-link.ts";
 import { Connections } from "./connections.ts";
 import { CourseAnswers } from "./course-answers.ts";
 import { Courses } from "./courses.ts";
@@ -81,7 +82,9 @@ export function createServer(
    * program holds the file for too long, from what `find` last found.
    */
   function datesFrom<Found>(find: (calendar: Calendar) => Found) {
-    let last: { id: string; state: CalendarState; found: Found } | undefined;
+    let last:
+      | { link: CalendarLink; state: CalendarState; found: Found }
+      | undefined;
 
     async function read() {
       const { connections, settings } = open();
@@ -91,8 +94,8 @@ export function createServer(
           settings,
           messages,
           (calendar) => {
-            const { id, state } = calendar;
-            return { id, state, found: find(calendar) };
+            const { link, state } = calendar;
+            return { link, state, found: find(calendar) };
           },
         );
         return last;
@@ -100,7 +103,7 @@ export function createServer(
         if (!isBusy(error) || !last) throw error;
         // The user may have signed out, or changed the link, since then.
         const { id } = await connections.calendarLink();
-        if (id !== last.id) throw error;
+        if (id !== last.link.id) throw error;
         const problem = new Problem("storeBusy");
         return { ...last, state: { ...last.state, problem } };
       }
@@ -110,9 +113,9 @@ export function createServer(
       write: (present: Presentation, state: CalendarState, it: Found) => string,
     ) =>
       answer(async () => {
-        const { state, found } = await read();
+        const { link, state, found } = await read();
         const { zone } = open().settings;
-        const present = new Presentation(messages, zone, Date.now());
+        const present = new Presentation(messages, zone, Date.now(), link);
         return [write(present, state, found)];
       });
   }

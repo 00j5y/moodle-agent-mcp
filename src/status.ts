@@ -1,3 +1,4 @@
+import type { CalendarLink } from "./calendar-link.ts";
 import type { Connections } from "./connections.ts";
 import type { Messages } from "./messages.ts";
 import { Presentation } from "./presentation.ts";
@@ -12,6 +13,7 @@ export interface Calendar {
   store: Store;
   state: CalendarState;
   id: string;
+  link: CalendarLink;
   dropsFutureDates: boolean;
   zone: TimeZone;
   now: number;
@@ -40,8 +42,17 @@ export async function withCalendar<T>(
     if (state.readAt === null) throw state.problem ?? new Problem("unexpected");
     const { id, dropsFutureDates } = link;
     const now = clock();
-    const present = new Presentation(messages, zone, now);
-    return use({ store, state, id, dropsFutureDates, zone, now, present });
+    const present = new Presentation(messages, zone, now, link);
+    return use({
+      store,
+      state,
+      id,
+      link,
+      dropsFutureDates,
+      zone,
+      now,
+      present,
+    });
   });
 }
 

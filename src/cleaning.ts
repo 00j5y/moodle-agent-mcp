@@ -38,6 +38,11 @@ export function clean(
     : characters.join("");
 }
 
+/** Whether what `clean` gave was cut: its "…" is one too many. */
+export function isCut(shown: string, maxLength: number): boolean {
+  return [...shown].length > maxLength;
+}
+
 /** For a message: a title with lines of its own could look like the rest. */
 export function cleanLine(text: string, maxLength: number): string {
   return clean(text.replace(/\s+/g, " "), maxLength);

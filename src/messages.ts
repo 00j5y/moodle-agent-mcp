@@ -135,6 +135,10 @@ const english = (run: Command) => ({
   dataFile: (path: string) => `Local data: ${path}`,
   remindersCount: (count: number) =>
     count === 1 ? "1 Moodle reminder" : `${count} Moodle reminders`,
+  datesCut:
+    "Texts that end with … are cut here, and can hold a date or an instruction further on. Before relying on one, read it whole: with course_content then read_course_item if its item is found in the course, otherwise on Moodle, where the user can open the address in `wholeTextAt`.",
+  namesCut:
+    "Titles and courses that end with … are cut here: they are whole on Moodle.",
   dateBefore: (date: string) => `Date before: ${date}`,
   missingAlert: "That does not prove it was cancelled: check on Moodle.",
   noReminders: "There is no new reminder.",
@@ -527,6 +531,10 @@ const french = (run: Command): Messages => ({
   dataFile: (path) => `Données locales : ${path}`,
   remindersCount: (count) =>
     count === 1 ? "1 rappel Moodle" : `${count} rappels Moodle`,
+  datesCut:
+    "Les textes qui finissent par … sont coupés ici, et une date ou une consigne peut se trouver plus loin. Avant de s'y fier, les lire en entier : avec course_content puis read_course_item si l'élément se trouve dans le cours, sinon sur Moodle, où l'utilisateur peut ouvrir l'adresse donnée par `wholeTextAt`.",
+  namesCut:
+    "Les titres et les cours qui finissent par … sont coupés ici : ils sont en entier sur Moodle.",
   dateBefore: (date) => `Date d'avant : ${date}`,
   missingAlert: "Cela ne prouve pas une annulation : vérifier sur Moodle.",
   noReminders: "Aucun nouveau rappel.",

@@ -57,10 +57,11 @@ export function withDates<T>(
         store,
         state,
         id,
+        link,
         dropsFutureDates,
         zone: place,
         now: now(),
-        present: new Presentation(messagesFor("en"), place, now()),
+        present: new Presentation(messagesFor("en"), place, now(), link),
       });
     },
     waitMs,

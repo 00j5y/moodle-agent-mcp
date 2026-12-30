@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CalendarLink } from "../src/calendar-link.ts";
 import type { KnownEvent } from "../src/changes.ts";
 import { messagesFor } from "../src/messages.ts";
 import { Presentation } from "../src/presentation.ts";
+import type { Notice } from "../src/reminders.ts";
 import type { CalendarState } from "../src/store.ts";
 import { TimeZone } from "../src/timezone.ts";
 
 const NOW = Date.parse("2027-03-20T12:00:00Z");
 const paris = new TimeZone("Europe/Paris");
+const link = new CalendarLink(
+  "https://moodle.example.org/sub/calendar/export_execute.php?userid=4&authtoken=0123456789abcdef",
+);
 const state: CalendarState = {
   attemptedAt: NOW,
   running: false,
@@ -33,7 +38,7 @@ function event(changes: Partial<KnownEvent> = {}): KnownEvent {
 }
 
 function deadlines(events: KnownEvent[], now = NOW) {
-  const present = new Presentation(messagesFor("en"), paris, now);
+  const present = new Presentation(messagesFor("en"), paris, now, link);
   return JSON.parse(present.deadlines(state, events, 366));
 }
 
@@ -98,5 +103,73 @@ test("long lists are cut, and the answer says by how much", () => {
     const told = changes(count);
     assert.equal(told.changes.length, shown);
     assert.equal(told.notShown, notShown);
+  }
+});
+
+test("a cut text says so, and where to read it whole", () => {
+  const exact = event({ description: "x".repeat(500), title: "t".repeat(200) });
+  const own = event({ description: "Read chapter 1…" });
+  for (const date of [event(), exact, own]) {
+    const { cut, deadlines: shown } = deadlines([date]);
+    assert.equal(cut, undefined);
+    assert.equal(shown[0].wholeTextAt, undefined);
+  }
+
+  const page = "https://moodle.example.org/sub/calendar/view.php";
+  const address = `${page}?view=day&time=1806101940#event_12`;
+  const long = `${"x".repeat(500)} Due on Monday instead.`;
+  const uid = "12@moodle.example.org";
+  for (const changes of [
+    { description: long },
+    { title: long },
+    { course: long },
+  ]) {
+    const answer = deadlines([event(), event({ uid, ...changes })]);
+    assert.match(answer.cut, /are cut here.*read_course_item.*`wholeTextAt`/);
+    const [whole, cut] = answer.deadlines;
+    assert.equal(whole.wholeTextAt, undefined);
+    assert.equal(cut.wholeTextAt, address);
+  }
+
+  // Not the way Moodle names its dates: nothing of it goes in the address.
+  const [other] = deadlines([
+    event({ uid: "12&a=b", description: long }),
+  ]).deadlines;
+  assert.equal(other.wholeTextAt, address.replace("#event_12", ""));
+});
+
+test("changes and reminders tell about cut texts too", () => {
+  const present = new Presentation(messagesFor("en"), paris, NOW, link);
+  const short = event({ description: "x".repeat(900) });
+  const long = event({ title: "x".repeat(201) });
+  const change = { id: 1, kind: "renamed", detectedAt: NOW } as const;
+  const due = (event: KnownEvent) =>
+    [{ kind: "due", event, before: null }] as Notice[];
+
+  for (const [before, after, isCut] of [
+    [short, short, false],
+    [short, long, true],
+    [long, short, true],
+  ] as const) {
+    const told = JSON.parse(
+      present.changes(state, [{ ...change, before, after }]),
+    );
+    assert.equal(/are cut here/.test(told.cut), isCut);
+  }
+  for (const [date, isCut] of [
+    [short, false], // Its description is not part of a reminder.
+    [long, true],
+  ] as const) {
+    const shown = JSON.parse(present.pending(state, due(date), 0));
+    const marked = JSON.parse(present.marked(state, date, true));
+    for (const [{ cut }, { wholeTextAt }] of [
+      [shown, shown.reminders[0]],
+      [marked, marked.deadline],
+    ]) {
+      assert.equal(/are cut here/.test(cut), isCut);
+      assert.equal(/^https:.*view=day/.test(wholeTextAt), isCut);
+    }
+    const { notes } = present.message(state, due(date));
+    assert.equal(/are cut here/.test(notes.join()), isCut);
   }
 });

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { withoutSecret } from "./cleaning.ts";
 import { get, isSafe } from "./http.ts";
 import { Problem } from "./problem.ts";
+import { MoodleSite } from "./site.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -55,6 +56,19 @@ export class CalendarLink {
   hideIn(text: string): string {
     const key = this.#url.searchParams.get("authtoken");
     return key ? withoutSecret(text, key) : text;
+  }
+
+  /**
+   * The page of Moodle that shows a date with its whole description. It holds
+   * nothing of the key: the user has to be signed in there.
+   */
+  pageOf(uid: string, startMs: number): string {
+    const seconds = Math.floor(startMs / 1000);
+    const page = `/calendar/view.php?view=day&time=${seconds}`;
+    const url = new MoodleSite(this.site).page(page);
+    const [, event] = /^(\d{1,15})@/.exec(uid) ?? [];
+    if (event) url.hash = `event_${event}`;
+    return url.href;
   }
 
   /** The Moodle site this calendar comes from. */

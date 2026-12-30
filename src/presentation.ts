@@ -1,5 +1,6 @@
+import type { CalendarLink } from "./calendar-link.ts";
 import type { KnownEvent } from "./changes.ts";
-import { clean, cleanLine } from "./cleaning.ts";
+import { clean, cleanLine, isCut } from "./cleaning.ts";
 import { type DestinationState, nextTry } from "./deliveries.ts";
 import type { Message, MessageItem } from "./destinations.ts";
 import type { CalendarEvent } from "./ical.ts";
@@ -25,16 +26,35 @@ const MAX_ITEMS = 50;
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 500;
 
+/** What an agent reads of a date. */
+interface Described {
+  title: string;
+  course: string | undefined;
+  when: string;
+  start: string;
+  end: string | undefined;
+  description: string | undefined;
+  wholeTextAt: string | undefined;
+}
+
 /** Turns what the store knows into what an agent reads. */
 export class Presentation {
   readonly #messages: Messages;
   readonly #zone: TimeZone;
   readonly #now: number;
+  readonly #link: CalendarLink | null;
 
-  constructor(messages: Messages, zone: TimeZone, now: number) {
+  /** Dates come with the `link` of their calendar. */
+  constructor(
+    messages: Messages,
+    zone: TimeZone,
+    now: number,
+    link: CalendarLink | null = null,
+  ) {
     this.#messages = messages;
     this.#zone = zone;
     this.#now = now;
+    this.#link = link;
   }
 
   /** Dates that are not over, soonest first. */
@@ -58,15 +78,16 @@ export class Presentation {
     const upcoming = this.upcoming(events, days);
     const { noDeadlines, noReadableDeadlines } = this.#messages;
     const message = state.unreadable ? noReadableDeadlines : noDeadlines;
+    const deadlines = upcoming.slice(0, MAX_ITEMS).map((event) => ({
+      id: event.id,
+      ...this.#describe(event, event.description),
+      done: done.has(event.uid) || undefined,
+      state: this.#doubt(event),
+    }));
     return this.#answer(state, {
       message: upcoming.length === 0 ? message : undefined,
-      deadlines: upcoming.slice(0, MAX_ITEMS).map((event) => ({
-        id: event.id,
-        ...this.#describe(event),
-        done: done.has(event.uid) || undefined,
-        description: clean(event.description, MAX_DESCRIPTION) || undefined,
-        state: this.#doubt(event),
-      })),
+      cut: this.#cutIn(deadlines),
+      deadlines,
       notShown: Math.max(0, upcoming.length - MAX_ITEMS) || undefined,
     });
   }
@@ -77,19 +98,21 @@ export class Presentation {
     const nothing = state.unreadable ? noVisibleChanges : noChanges;
     const message =
       state.firstReadAt === state.readAt ? onlyReference : nothing;
+    const shown = changes.slice(0, MAX_ITEMS).map((change) => ({
+      change: kinds[change.kind],
+      detectedAt: this.#zone.toIso(change.detectedAt),
+      before:
+        change.before && change.kind !== "returned"
+          ? this.#describe(change.before)
+          : undefined,
+      after: change.after ? this.#describe(change.after) : undefined,
+      state: change.kind === "missing" ? this.#messages.missing : undefined,
+    }));
     return this.#answer(state, {
       watchedSince: this.#zone.toIso(state.firstReadAt ?? this.#now),
       message: changes.length === 0 ? message : undefined,
-      changes: changes.slice(0, MAX_ITEMS).map((change) => ({
-        change: kinds[change.kind],
-        detectedAt: this.#zone.toIso(change.detectedAt),
-        before:
-          change.before && change.kind !== "returned"
-            ? this.#describe(change.before)
-            : undefined,
-        after: change.after ? this.#describe(change.after) : undefined,
-        state: change.kind === "missing" ? this.#messages.missing : undefined,
-      })),
+      cut: this.#cutIn(shown.flatMap(({ before, after }) => [before, after])),
+      changes: shown,
       notShown: Math.max(0, changes.length - MAX_ITEMS) || undefined,
     });
   }
@@ -97,16 +120,18 @@ export class Presentation {
   /** What an agent shows when it is opened. */
   pending(state: CalendarState, notices: Notice[], notShown: number): string {
     const text = this.#messages;
+    const reminders = notices.map(({ kind, event, before }) => ({
+      id: event.id,
+      change: kind === "due" ? undefined : text.kinds[kind],
+      remaining: this.#remaining(event.start),
+      ...this.#describe(event),
+      before: before ? this.#period(before) : undefined,
+      state: this.#noticeDoubt(kind, event),
+    }));
     return this.#answer(state, {
       message: notices.length === 0 ? text.noReminders : undefined,
-      reminders: notices.map(({ kind, event, before }) => ({
-        id: event.id,
-        change: kind === "due" ? undefined : text.kinds[kind],
-        remaining: this.#remaining(event.start),
-        ...this.#describe(event),
-        before: before ? this.#period(before) : undefined,
-        state: this.#noticeDoubt(kind, event),
-      })),
+      cut: this.#cutIn(reminders),
+      reminders,
       notShown: notShown ? text.notShown(notShown) : undefined,
     });
   }
@@ -114,32 +139,38 @@ export class Presentation {
   /** The title lets the user see that it is the right one. */
   marked(state: CalendarState, event: KnownEvent, isDone: boolean): string {
     const { markedDone, markedNotDone } = this.#messages;
+    const deadline = { id: event.id, ...this.#describe(event) };
     return this.#answer(state, {
       message: isDone ? markedDone : markedNotDone,
-      deadline: { id: event.id, ...this.#describe(event) },
+      cut: this.#cutIn([deadline]),
+      deadline,
     });
   }
 
   /** What is sent to the user. */
   message(state: CalendarState, notices: Notice[]): Message {
     const text = this.#messages;
-    const failure = this.#failure(state);
+    const items = notices.map(({ kind, event, before }): MessageItem => {
+      const remaining = this.#remaining(event.start);
+      return {
+        title: cleanLine(event.title, MAX_TITLE),
+        course: cleanLine(event.course, MAX_TITLE),
+        about: capitalize(
+          kind === "due" ? remaining : `${text.kinds[kind]}, ${remaining}`,
+        ),
+        when: this.#period(event),
+        before: before ? text.dateBefore(this.#period(before)) : "",
+        doubt: this.#noticeDoubt(kind, event) ?? "",
+      };
+    });
+    const notes = [
+      items.some(hasCut) ? text.namesCut : undefined,
+      this.#failure(state),
+    ];
     return {
       title: text.remindersCount(notices.length),
-      items: notices.map(({ kind, event, before }): MessageItem => {
-        const remaining = this.#remaining(event.start);
-        return {
-          title: cleanLine(event.title, MAX_TITLE),
-          course: cleanLine(event.course, MAX_TITLE),
-          about: capitalize(
-            kind === "due" ? remaining : `${text.kinds[kind]}, ${remaining}`,
-          ),
-          when: this.#period(event),
-          before: before ? text.dateBefore(this.#period(before)) : "",
-          doubt: this.#noticeDoubt(kind, event) ?? "",
-        };
-      }),
-      notes: failure ? [failure] : [],
+      items,
+      notes: notes.filter((note) => note !== undefined),
     };
   }
 
@@ -308,16 +339,31 @@ export class Presentation {
     return last && last !== start ? `${from} → ${this.#readable(last)}` : from;
   }
 
-  #describe(event: CalendarEvent): object {
-    const { start } = event;
+  /** A `description` is only shown when it is given. */
+  #describe(event: CalendarEvent, description = ""): Described {
+    const { start, uid } = event;
     const last = lastOf(event.end);
-    return {
+    const texts = {
       title: clean(event.title, MAX_TITLE),
       course: clean(event.course, MAX_TITLE) || undefined,
+      description: clean(description, MAX_DESCRIPTION) || undefined,
+    };
+    const page = () => this.#link?.pageOf(uid, instantOf(start, this.#zone));
+    return {
+      title: texts.title,
+      course: texts.course,
       when: this.#readable(start),
       start: this.#precise(start),
       end: last ? this.#precise(last) : undefined,
+      description: texts.description,
+      wholeTextAt: hasCut(texts) ? page() : undefined,
     };
+  }
+
+  /** A date or an instruction can be in the part that is not shown. */
+  #cutIn(shown: (Described | undefined)[]): string | undefined {
+    const isAnyCut = shown.some((date) => date && hasCut(date));
+    return isAnyCut ? this.#messages.datesCut : undefined;
   }
 
   #endOf({ start, end }: CalendarEvent): number {
@@ -341,6 +387,15 @@ export class Presentation {
       ...(!allDay && { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
     }).format(new Date(time));
   }
+}
+
+function hasCut(shown: Partial<Described>): boolean {
+  const { title = "", course = "", description = "" } = shown;
+  return (
+    isCut(title, MAX_TITLE) ||
+    isCut(course, MAX_TITLE) ||
+    isCut(description, MAX_DESCRIPTION)
+  );
 }
 
 /** iCal ends whole days on the day after: gives the last one instead. */
