@@ -396,6 +396,7 @@ destination: one answer on each line, in the order of the questions.`,
   olderBrowserLeft: (profile: string) =>
     `An earlier sign-in, perhaps still open, left the temporary profile of its browser, which could not be erased. The next sign-in tries again. To do it now, close that browser and delete: ${profile}`,
   keySaved: "Moodle accepts this key. It is saved, encrypted.",
+  emptyVaultLeft: `An empty vault and its encryption key are left on this computer: they could not be erased. There is no secret in them, and the next command that saves one uses them. To erase them: ${run("signout")}`,
   keptInFile: (path: string) =>
     `The encryption key is in a file of your account: ${path}. Whoever can read your files can read everything saved here.`,
   settingsFile: (path: string) => `Settings file: ${path}`,
@@ -959,6 +960,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   olderBrowserLeft: (profile) =>
     `Une connexion précédente, peut-être encore ouverte, a laissé le profil temporaire de son navigateur, qui n'a pas pu être effacé. La prochaine connexion essaiera de nouveau. Pour le faire maintenant, fermer ce navigateur et supprimer : ${profile}`,
   keySaved: "Moodle accepte cette clé. Elle est enregistrée, chiffrée.",
+  emptyVaultLeft: `Un coffre vide et sa clé de chiffrement restent sur cet ordinateur : ils n'ont pas pu être effacés. Ils ne contiennent aucun secret, et la prochaine commande qui en enregistre un s'en sert. Pour les effacer : ${run("signout")}`,
   keptInFile: (path) =>
     `La clé de chiffrement est dans un fichier du compte : ${path}. Qui peut lire vos fichiers peut lire tout ce qui est enregistré ici.`,
   settingsFile: (path) => `Fichier de réglages : ${path}`,

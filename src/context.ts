@@ -33,7 +33,7 @@ type Change = (secrets: Secrets) => void;
  * nothing.
  */
 export async function keep(
-  { connections: { vault }, place }: Context,
+  { connections: { vault }, place, messages, say }: Context,
   obtain: (save: (change: Change) => Promise<void>) => Promise<void>,
 ): Promise<void> {
   const isNew = await vault.prepare(place);
@@ -43,8 +43,10 @@ export async function keep(
       while (!(await vault.update(change))) await vault.prepare(place);
     });
   } catch (error) {
-    // The first trouble is the one to tell; an empty vault does no harm.
-    if (isNew) await vault.discardIfEmpty().catch(() => {});
+    // An empty vault does no harm: the trouble to tell is still the first one.
+    if (isNew) {
+      await vault.discardIfEmpty().catch(() => say(messages.emptyVaultLeft));
+    }
     throw error;
   }
 }
