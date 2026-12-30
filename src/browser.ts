@@ -1,0 +1,422 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+} from "node:fs";
+import { rm } from "node:fs/promises";
+import { basename, join } from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { type Run, runProgram } from "./keychain.ts";
+import { createPrivately, fileProblem } from "./private-file.ts";
+import { Problem } from "./problem.ts";
+import { isInUse, listPrograms } from "./programs.ts";
+import { environmentForOthers } from "./settings.ts";
+
+const ANSWER_MS = 30_000;
+const CLOSING_MS = 5_000;
+const HELD_MS = 3_000;
+const PROFILE = /^browser-(\d+)-/;
+
+export interface Page {
+  id: string;
+  url: URL;
+}
+
+export interface BrowserCookie {
+  name: string;
+  value: string;
+  /** Starts with a dot when the cookie also goes to the sites below. */
+  domain: string;
+}
+
+/**
+ * A window of a browser that is already installed. It is driven through a pipe
+ * that only this process holds, never through a port, and it is private: what
+ * the user types there is not written on the disk.
+ */
+export class Browser extends EventEmitter {
+  /** Goes up each time something happens in the window. */
+  changes = 0;
+  readonly #process: ChildProcess;
+  readonly #profile: string;
+  readonly #left: (profile: string) => void;
+  readonly #pages = new Map<string, URL | null>();
+  readonly #waiting = new Map<number, (answer: Message | null) => void>();
+  readonly #startedAt = Date.now();
+  #lastId = 0;
+  #hadPage = false;
+
+  private constructor(
+    child: ChildProcess,
+    profile: string,
+    left: (profile: string) => void,
+  ) {
+    super();
+    this.#process = child;
+    this.#profile = profile;
+    this.#left = left;
+    // The exit is what matters, however it comes.
+    child.on("error", () => this.#stopped());
+    child.on("exit", () => this.#stopped());
+    const [, , , input, output] = child.stdio as unknown as [
+      null,
+      null,
+      null,
+      Writable | undefined,
+      Readable | undefined,
+    ];
+    input?.on("error", () => {});
+    output?.on("error", () => {});
+    let rest = "";
+    output?.setEncoding("utf8").on("data", (text: string) => {
+      const messages = (rest + text).split("\0");
+      rest = messages.pop() ?? "";
+      for (const message of messages) this.#receive(JSON.parse(message));
+    });
+  }
+
+  /**
+   * `folder` receives the profile of the browser. `close` erases it, or tells
+   * `left` that it stays.
+   */
+  static async open(
+    folder: string,
+    address: URL,
+    left: (profile: string) => void,
+  ): Promise<Browser> {
+    const program = findBrowser();
+    if (
+      process.platform === "linux" &&
+      !process.env.DISPLAY &&
+      !process.env.WAYLAND_DISPLAY
+    ) {
+      throw new Problem("noScreen");
+    }
+    await removeProfiles(folder);
+    const profile = newProfile(folder);
+    const child = spawn(program, [...FLAGS, `--user-data-dir=${profile}`], {
+      env: {
+        ...environmentForOthers(),
+        // What a crash saves can hold what was typed: erase it with the rest.
+        BREAKPAD_DUMP_LOCATION: join(profile, "crashes"),
+      },
+      stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
+    });
+    const browser = new Browser(child, profile, left);
+    try {
+      await browser.#start(address);
+      return browser;
+    } catch (error) {
+      await browser.close();
+      throw error;
+    }
+  }
+
+  async #start(address: URL): Promise<void> {
+    await this.#send("Target.setDiscoverTargets", { discover: true });
+    while (this.pages().length === 0) {
+      const seen = this.changes;
+      if (this.isClosed) throw this.#failedAt("first page");
+      await this.changed(seen, AbortSignal.timeout(ANSWER_MS)).catch(() => {
+        throw this.#failedAt("first page");
+      });
+    }
+    // Not in the arguments of the browser: other users could read them. The
+    // answer comes with the page: a slow site must not look like a failure.
+    const [page] = this.pages();
+    const url = address.href;
+    this.#onPage(page?.id ?? "", "Page.navigate", { url }).catch(() => {});
+  }
+
+  get isClosed(): boolean {
+    const { exitCode, signalCode, pid } = this.#process;
+    if (pid === undefined || exitCode !== null || signalCode !== null) {
+      return true;
+    }
+    // On macOS, the browser goes on without any window.
+    return this.#hadPage && this.#pages.size === 0;
+  }
+
+  pages(): Page[] {
+    return [...this.#pages].flatMap(([id, url]) => (url ? [{ id, url }] : []));
+  }
+
+  /** Waits until something happens after `seen`, a value of `changes`. */
+  async changed(seen: number, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    if (this.changes === seen) await once(this, "change", { signal });
+  }
+
+  /** Only the cookies the browser would send to this address. */
+  async cookiesFor(page: Page, address: URL): Promise<BrowserCookie[]> {
+    const { cookies } = await this.#onPage(page.id, "Network.getCookies", {
+      urls: [address.href],
+    });
+    return cookies as BrowserCookie[];
+  }
+
+  /** Closes the window and erases everything the browser wrote. */
+  async close(): Promise<void> {
+    const child = this.#process;
+    if (child.pid !== undefined) {
+      const isRunning = () =>
+        child.exitCode === null && child.signalCode === null;
+      if (isRunning()) {
+        const exit = once(child, "exit");
+        this.#send("Browser.close").catch(() => {});
+        await Promise.race([exit, sleep(CLOSING_MS, null, { ref: false })]);
+        if (isRunning()) {
+          child.kill("SIGKILL");
+          await exit;
+        }
+      }
+    }
+    if (!(await eraseOnceUnused(this.#profile))) this.#left(this.#profile);
+  }
+
+  async #onPage(targetId: string, method: string, params: object) {
+    const { sessionId } = await this.#send("Target.attachToTarget", {
+      targetId,
+      flatten: true,
+    });
+    return this.#send(method, params, `${sessionId}`);
+  }
+
+  async #send(method: string, params: object = {}, sessionId?: string) {
+    if (this.#process.pid === undefined || this.#process.exitCode !== null) {
+      throw this.#failedAt(method);
+    }
+    this.#lastId += 1;
+    const id = this.#lastId;
+    const input = this.#process.stdio[3] as Writable;
+    const answer = await new Promise<Message | null>((resolve) => {
+      const timer = setTimeout(() => settle(null), ANSWER_MS);
+      const settle = (message: Message | null) => {
+        clearTimeout(timer);
+        this.#waiting.delete(id);
+        resolve(message);
+      };
+      this.#waiting.set(id, settle);
+      input.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
+    });
+    if (!answer?.result) throw this.#failedAt(method);
+    return answer.result;
+  }
+
+  /** Tells what stopped, for a computer where nobody can look. No address. */
+  #failedAt(step: string): Problem {
+    const { pid, exitCode, signalCode } = this.#process;
+    const seconds = Math.round((Date.now() - this.#startedAt) / 1000);
+    const state =
+      pid === undefined
+        ? "not started"
+        : exitCode === null && signalCode === null
+          ? "still running"
+          : `exit ${exitCode ?? signalCode}`;
+    return new Problem("browserFailed", `${step}, ${seconds} s, ${state}`);
+  }
+
+  #receive(message: Message): void {
+    if (message.id !== undefined) {
+      this.#waiting.get(message.id)?.(message);
+      return;
+    }
+    const { targetInfo, targetId } = message.params ?? {};
+    if (message.method === "Target.targetDestroyed" && targetId) {
+      this.#pages.delete(targetId);
+    } else if (targetInfo?.type === "page") {
+      this.#pages.set(targetInfo.targetId, URL.parse(targetInfo.url));
+      this.#hadPage = true;
+    } else return;
+    this.#changed();
+  }
+
+  #stopped(): void {
+    for (const settle of [...this.#waiting.values()]) settle(null);
+    this.#changed();
+  }
+
+  #changed(): void {
+    this.changes += 1;
+    this.emit("change");
+  }
+}
+
+interface Message {
+  id?: number;
+  result?: Record<string, unknown>;
+  method?: string;
+  params?: {
+    targetId?: string;
+    targetInfo?: { targetId: string; type: string; url: string };
+  };
+}
+
+const FLAGS = [
+  "--remote-debugging-pipe",
+  // Edge has its own name for a private window.
+  "--incognito",
+  "--inprivate",
+  "--no-first-run",
+  "--no-default-browser-check",
+  // Neither the user's keychain nor their account is needed here.
+  "--password-store=basic",
+  "--use-mock-keychain",
+  "--disable-sync",
+  "--disable-extensions",
+  // Downloads and reports the user did not ask for.
+  "--disable-background-networking",
+  "--disable-component-update",
+  "--disable-breakpad",
+  "about:blank",
+];
+
+function newProfile(folder: string): string {
+  try {
+    // The process number tells later whether the profile was left behind.
+    const prefix = join(folder, `browser-${process.pid}-`);
+    return createPrivately(prefix, () => mkdtempSync(prefix));
+  } catch (error) {
+    throw fileProblem(error, folder);
+  }
+}
+
+/**
+ * The other programs of a browser can end after it, and write until then: a
+ * profile erased too early comes back. False when it stays.
+ */
+async function eraseOnceUnused(profile: string): Promise<boolean> {
+  const limit = Date.now() + CLOSING_MS;
+  while (true) {
+    // Looking can be long too: what it saw may be over when it answers.
+    const isLast = Date.now() > limit;
+    if (!isInUse(basename(profile), await listPrograms())) {
+      return removeProfile(profile);
+    }
+    if (isLast) return false;
+    await sleep(100);
+  }
+}
+
+/**
+ * Erases what sign-ins stopped by force left behind. Returns the profiles that
+ * stay: one of their programs seems to be running, or the system refused.
+ */
+export async function removeProfiles(
+  folder: string,
+  platform: NodeJS.Platform = process.platform,
+  run: Run = runProgram,
+): Promise<string[]> {
+  if (!existsSync(folder)) return [];
+  const left: string[] = [];
+  const alone: string[] = [];
+  for (const name of readdirSync(folder)) {
+    const [, pid] = PROFILE.exec(name) ?? [];
+    if (!pid) continue;
+    const profile = join(folder, name);
+    const programs = [Number(pid), browserOf(profile)];
+    const isOpen = programs.some((program) => program && isAlive(program));
+    (isOpen ? left : alone).push(profile);
+  }
+  if (alone.length === 0) return left;
+  // The browser goes away a moment after the program that opened it. It takes
+  // its link away first, then writes its settings: only the end of its programs
+  // counts. One list is enough for all, but only here: whoever could start a
+  // browser on one of these profiles had already ended.
+  const programs = await listPrograms(platform, run);
+  for (const profile of alone) {
+    const isOpen = isInUse(basename(profile), programs);
+    if (isOpen || !(await removeProfile(profile))) left.push(profile);
+  }
+  return left;
+}
+
+/** Windows has no such link. */
+function browserOf(profile: string): number | null {
+  try {
+    const [pid] =
+      /\d+$/.exec(readlinkSync(join(profile, "SingletonLock"))) ?? [];
+    return pid ? Number(pid) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * False when it stays. Another program, such as an antivirus, can hold a file
+ * for a moment. `maxRetries` would start again for the file, for its folder and
+ * for the profile, each time in full: eleven minutes for one file.
+ */
+async function removeProfile(path: string): Promise<boolean> {
+  const limit = Date.now() + HELD_MS;
+  while (true) {
+    await rm(path, { recursive: true, force: true }).catch(() => {});
+    if (!existsSync(path)) return true;
+    if (Date.now() > limit) return false;
+    await sleep(100);
+  }
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Only browsers that can be driven through a pipe. Downloads nothing. */
+function findBrowser(): string {
+  const chosen = process.env.MOODLE_AGENT_BROWSER?.trim();
+  const found = (chosen ? [chosen] : knownBrowsers()).find(isUsable);
+  if (!found) throw new Problem("browserMissing");
+  return found;
+}
+
+function isUsable(path: string): boolean {
+  return existsSync(path) && !isSnap(realpathSync(path));
+}
+
+/** Snap hides our folder from its programs, and theirs from us. */
+export function isSnap(path: string): boolean {
+  return /^\/(snap|usr\/bin\/snap)\b/.test(path);
+}
+
+function knownBrowsers(): string[] {
+  const { env, platform } = process;
+  if (platform === "win32") {
+    const folders = [
+      env.ProgramFiles,
+      env["ProgramFiles(x86)"],
+      env.LOCALAPPDATA,
+    ];
+    return [
+      "Google\\Chrome\\Application\\chrome.exe",
+      "Microsoft\\Edge\\Application\\msedge.exe",
+      "BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+      "Chromium\\Application\\chrome.exe",
+    ].flatMap((program) =>
+      folders.flatMap((folder) => (folder ? [join(folder, program)] : [])),
+    );
+  }
+  if (platform === "darwin") {
+    const folders = ["/Applications", join(env.HOME ?? "", "Applications")];
+    return ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"]
+      .map((name) => `${name}.app/Contents/MacOS/${name}`)
+      .flatMap((program) => folders.map((folder) => join(folder, program)));
+  }
+  return [
+    "/opt/google/chrome/chrome",
+    "/usr/bin/google-chrome-stable",
+    "/opt/microsoft/msedge/msedge",
+    "/usr/bin/microsoft-edge-stable",
+    "/opt/brave.com/brave/brave",
+    "/usr/bin/brave-browser",
+    "/usr/bin/chromium",
+  ];
+}

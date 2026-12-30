@@ -1,5 +1,6 @@
 export type ProblemCode =
   | "notConfigured"
+  | "calendarNotSet"
   | "badLink"
   | "insecureLink"
   | "badTimezone"
@@ -15,11 +16,50 @@ export type ProblemCode =
   | "storeUnreadable"
   | "storeTooNew"
   | "storeNotPrivate"
-  | "storeUnavailable";
+  | "storeUnavailable"
+  | "storeBusy"
+  | "interrupted"
+  | "keychainMissing"
+  | "keychainRefused"
+  | "keyPlace"
+  | "vaultKeyMissing"
+  | "vaultDamaged"
+  | "badSite"
+  | "insecureSite"
+  | "siteNeeded"
+  | "siteMoved"
+  | "notMoodle"
+  | "tooManyRedirects"
+  | "maintenance"
+  | "moodleError"
+  | "sessionExpired"
+  | "stepRequired"
+  | "keyRefused"
+  | "keyBlocked"
+  | "serviceDisabled"
+  | "badKey"
+  | "browserMissing"
+  | "browserFailed"
+  | "profileLeft"
+  | "noScreen"
+  | "signInClosed"
+  | "signInTimeout"
+  | "cookieNotEnough"
+  | "cancelled"
+  | "badUsage"
+  | "secretInArguments"
+  | "secretMissing";
+
+/** The answer may be another one in a while: what was given can be kept. */
+export function isPassing({ code, detail }: Problem): boolean {
+  if (code === "httpStatus") return Number(detail) >= 500;
+  return ["timeout", "network", "maintenance"].includes(code);
+}
 
 /**
- * A failure the user can be told about. It never carries the calendar link:
- * `detail` is only a status number, an error code or a local path.
+ * A failure the user can be told about. It never carries a secret:
+ * `detail` is only a status number, an error code, a local path or, for a
+ * browser, the step that failed.
  */
 export class Problem extends Error {
   readonly code: ProblemCode;

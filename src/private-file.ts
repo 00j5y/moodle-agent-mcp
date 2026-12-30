@@ -1,0 +1,147 @@
+import { chmodSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { Problem } from "./problem.ts";
+
+const SQLITE_BUSY = 5;
+const SQLITE_CORRUPT = 11;
+const SQLITE_NOTADB = 26;
+
+export interface Schema {
+  version: number;
+  /** Creates the tables. The version is set apart. */
+  tables: string;
+  /** Brings the content of the previous version up to this one. */
+  upgrade?: (db: DatabaseSync) => void;
+  /** How long to wait for another process that is writing. */
+  waitMs: number;
+}
+
+/**
+ * Opens an SQLite file that only this user can read. SQLite keeps it whole
+ * when a write is cut or two processes meet.
+ */
+export function openDatabase(path: string, schema: Schema): DatabaseSync {
+  const db = createPrivately(path, () => new DatabaseSync(path));
+  try {
+    // SQLite writes nothing before its first command.
+    for (const suffix of SQLITE_FILES) keepPrivate(realpathSync(path) + suffix);
+    db.exec(`PRAGMA busy_timeout = ${schema.waitMs}`);
+    // What is deleted is overwritten, not only forgotten.
+    db.exec("PRAGMA secure_delete = ON");
+    if (versionOf(db) !== schema.version) {
+      atomically(db, () => {
+        const version = versionOf(db);
+        if (version > schema.version) throw new Problem("storeTooNew", path);
+        if (version === schema.version) return;
+        if (version === 0) db.exec(schema.tables);
+        else schema.upgrade?.(db);
+        db.exec(`PRAGMA user_version = ${schema.version}`);
+      });
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+function versionOf(db: DatabaseSync): number {
+  return Number(db.prepare("PRAGMA user_version").get()?.user_version);
+}
+
+/** All or nothing, one process at a time. */
+export function atomically<T>(db: DatabaseSync, run: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = run();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/**
+ * Like `atomically`, when something else must be waited for in between. Never
+ * in the server: its other requests would block each other.
+ */
+export async function whileLocked<T>(
+  db: DatabaseSync,
+  run: () => Promise<T>,
+): Promise<T> {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = await run();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** What `create` makes is for this user only, where the system has a say. */
+export function createPrivately<T>(path: string, create: () => T): T {
+  const umask = process.umask(0o077);
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    return create();
+  } finally {
+    process.umask(umask);
+  }
+}
+
+/** What SQLite can put next to its file. The file itself comes first. */
+export const SQLITE_FILES = ["", "-journal", "-wal", "-shm"];
+
+/**
+ * Takes away the access other users have to a file that was already there, a
+ * restored copy for example.
+ */
+export function keepPrivate(file: string): void {
+  // Windows has no such modes: the user's folder protects the file.
+  if (process.platform === "win32" || isPrivate(file)) return;
+  try {
+    chmodSync(file, 0o600);
+  } catch {
+    // Checked below: some disks refuse, others change nothing in silence.
+  }
+  if (!isPrivate(file)) throw new Problem("storeNotPrivate", file);
+}
+
+/** True for a file that does not exist. */
+function isPrivate(file: string): boolean {
+  const { mode = 0 } = statSync(file, { throwIfNoEntry: false }) ?? {};
+  return (mode & 0o077) === 0;
+}
+
+/** Explains what the system or SQLite refused to do with this file. */
+export function fileProblem(error: unknown, path: string): unknown {
+  if (!(error instanceof Error) || error instanceof Problem) return error;
+  const { code, errcode, syscall } = error as {
+    code?: string;
+    errcode?: number;
+    syscall?: string;
+  };
+  if (code === "ERR_SQLITE_ERROR") {
+    const reason = (errcode ?? 0) & 0xff;
+    if (reason === SQLITE_BUSY) return new Problem("storeBusy", path);
+    const damaged = [SQLITE_CORRUPT, SQLITE_NOTADB].includes(reason);
+    return new Problem(damaged ? "storeUnreadable" : "storeUnavailable", path);
+  }
+  return syscall ? new Problem("storeUnavailable", path) : error;
+}
+
+/** Nothing in this file can be erased separately: only the whole of it. */
+export function isBeyondUse(error: unknown): boolean {
+  return (
+    error instanceof Problem &&
+    ["storeUnreadable", "vaultDamaged", "storeTooNew"].includes(error.code)
+  );
+}
+
+export function removeDatabase(path: string): void {
+  for (const suffix of SQLITE_FILES) rmSync(path + suffix, { force: true });
+}

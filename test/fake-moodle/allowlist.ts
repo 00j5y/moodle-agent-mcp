@@ -24,6 +24,11 @@ const allowed: { method: string; path: RegExp; params: string[] }[] = [
   },
   {
     method: "GET",
+    path: /^\/moodle\/webservice\/rest\/server\.php$/,
+    params: ["wstoken", "wsfunction", "moodlewsrestformat"],
+  },
+  {
+    method: "GET",
     path: /^\/moodle\/calendar\/export_execute\.php$/,
     params: ["userid", "authtoken", "preset_what", "preset_time"],
   },

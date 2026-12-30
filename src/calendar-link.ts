@@ -1,11 +1,8 @@
 import { createHash } from "node:crypto";
+import { get, isSafe } from "./http.ts";
 import { Problem } from "./problem.ts";
 
 const DAY_MS = 86_400_000;
-const LOOPBACK = ["127.0.0.1", "[::1]", "localhost"];
-const TIMEOUT_MS = 20_000;
-const MAX_BYTES = 5_000_000;
-const REDIRECTS = [301, 302, 303, 307, 308];
 
 /**
  * Moodle's calendar export link. It opens the user's calendar to anyone who
@@ -26,10 +23,7 @@ export class CalendarLink {
   constructor(link: string) {
     const url = URL.parse(link.trim());
     if (!url || url.username || url.password) throw new Problem("badLink");
-    const local = LOOPBACK.includes(url.hostname);
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
-      throw new Problem("insecureLink");
-    }
+    if (!isSafe(url)) throw new Problem("insecureLink");
     url.hash = "";
     this.#url = url;
 
@@ -44,50 +38,20 @@ export class CalendarLink {
   }
 
   /** Reads the calendar with a single GET. Throws only `Problem`s. */
-  async download(timeoutMs = TIMEOUT_MS): Promise<Buffer> {
-    try {
-      const response = await fetch(this.#url, {
-        redirect: "manual",
-        headers: { "user-agent": "moodle-agent-mcp" },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (response.status !== 200) {
-        await response.body?.cancel();
-        // A redirect could take the key to another site: never followed.
-        throw REDIRECTS.includes(response.status)
-          ? new Problem("redirected")
-          : new Problem("httpStatus", `${response.status}`);
-      }
-      const body = await readBody(response);
-      // Moodle answers 200 even when it refuses the key.
-      if (body.toString().trim() === "Invalid authentication") {
-        throw new Problem("linkRefused");
-      }
-      return body;
-    } catch (error) {
-      throw error instanceof Problem ? error : networkProblem(error);
+  async download(timeoutMs?: number): Promise<Buffer> {
+    const { status, location, body } = await get(this.#url, { timeoutMs });
+    // A redirect could take the key to another site: never followed.
+    if (location !== null) throw new Problem("redirected");
+    if (status !== 200) throw new Problem("httpStatus", `${status}`);
+    // Moodle answers 200 even when it refuses the key.
+    if (body.toString().trim() === "Invalid authentication") {
+      throw new Problem("linkRefused");
     }
+    return body;
   }
-}
 
-async function readBody(response: Response): Promise<Buffer> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of response.body ?? []) {
-    size += chunk.length;
-    if (size > MAX_BYTES) throw new Problem("tooBig");
-    chunks.push(chunk);
+  /** The Moodle site this calendar comes from. */
+  get site(): string {
+    return this.#url.origin + this.#url.pathname;
   }
-  return Buffer.concat(chunks);
-}
-
-/** Keeps the error code only: messages from `fetch` can quote the link. */
-function networkProblem(error: unknown): Problem {
-  if (!(error instanceof Error)) return new Problem("network");
-  if (error.name === "TimeoutError") return new Problem("timeout");
-  const code = (error.cause as { code?: unknown } | undefined)?.code;
-  return new Problem(
-    "network",
-    typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? code : "",
-  );
 }

@@ -1,6 +1,5 @@
-import { chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
-import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { existsSync } from "node:fs";
+import type { DatabaseSync } from "node:sqlite";
 import * as z from "zod";
 import {
   CHANGE_KINDS,
@@ -8,21 +7,23 @@ import {
   type Comparison,
   type KnownEvent,
 } from "./changes.ts";
-import type { Calendar } from "./ical.ts";
+import { type Calendar, decodeHtml } from "./ical.ts";
+import {
+  atomically,
+  fileProblem,
+  isBeyondUse,
+  openDatabase,
+  removeDatabase,
+} from "./private-file.ts";
 import { Problem, type ProblemCode } from "./problem.ts";
+import { isDue, wasSetBack } from "./spacing.ts";
 
-/** After a good reading, and after a failed one. */
-export const READ_EVERY_MS = 15 * 60_000;
-export const RETRY_AFTER_MS = 60_000;
 /** Longer than a download can last: past this, its process has died. */
 const ABANDONED_AFTER_MS = 30_000;
-/** Computers adjust their clock by a little all the time: not a set back. */
-const CLOCK_ADJUSTMENT_MS = 60_000;
 
-const VERSION = 1;
 // Reminders will read this file from another process. Instants are in
 // milliseconds since 1970; see `EventTime` for the start and end of events.
-const SCHEMA = `
+const TABLES = `
 CREATE TABLE calendar (
   id TEXT PRIMARY KEY,
   attempted_at INTEGER NOT NULL,
@@ -53,8 +54,35 @@ CREATE TABLE change (
   before TEXT,
   after TEXT
 ) STRICT;
-PRAGMA user_version = ${VERSION};
 `;
+const SCHEMA = {
+  version: 2,
+  tables: TABLES,
+  upgrade: decodeTitles,
+  waitMs: 5000,
+};
+
+/**
+ * Version 1 kept titles and courses as Moodle writes them, "&amp;" included.
+ * Without this, the next reading would call them renamed.
+ */
+function decodeTitles(db: DatabaseSync): void {
+  db.function("decode_html", { deterministic: true }, (text) =>
+    decodeHtml(`${text}`),
+  );
+  db.exec(
+    "UPDATE event SET title = decode_html(title), course = decode_html(course)",
+  );
+  for (const side of ["before", "after"]) {
+    // What is damaged stays so: reading it says it.
+    db.exec(
+      `UPDATE change SET ${side} = json_set(${side},
+        '$.title', decode_html(${side} ->> '$.title'),
+        '$.course', decode_html(${side} ->> '$.course'))
+        WHERE json_valid(${side}) AND json_type(${side}) = 'object'`,
+    );
+  }
+}
 
 const time = z.string().refine((text) => !Number.isNaN(Date.parse(text)));
 const savedEvent = z.object({
@@ -72,9 +100,6 @@ const savedChange = z.object({
   after: savedEvent.nullable(),
 });
 
-const SQLITE_CORRUPT = 11;
-const SQLITE_NOTADB = 26;
-
 export interface CalendarState {
   attemptedAt: number;
   running: boolean;
@@ -89,10 +114,7 @@ export interface DetectedChange extends Change {
   detectedAt: number;
 }
 
-/**
- * What is known about the calendars, shared by every agent of this user.
- * SQLite keeps it whole when a write is cut or two processes meet.
- */
+/** What is known about the calendars, shared by every agent of this user. */
 export class Store {
   readonly #db: DatabaseSync;
   readonly #path: string;
@@ -109,42 +131,29 @@ export class Store {
   ): Promise<T> {
     let db: DatabaseSync | undefined;
     try {
-      db = openPrivately(path);
-      keepPrivate(path);
-      const store = new Store(db, path);
-      store.#prepare();
-      return await use(store);
+      db = openDatabase(path, SCHEMA);
+      return await use(new Store(db, path));
     } catch (error) {
-      throw storeProblem(error, path);
+      throw fileProblem(error, path);
     } finally {
       db?.close();
     }
   }
 
-  #prepare(): void {
-    this.#db.exec("PRAGMA busy_timeout = 5000");
-    if (this.#version() === VERSION) return;
-    this.#atomically(() => {
-      const version = this.#version();
-      if (version > VERSION) throw new Problem("storeTooNew", this.#path);
-      if (version === 0) this.#db.exec(SCHEMA);
-    });
-  }
-
-  #version(): number {
-    return Number(this.#db.prepare("PRAGMA user_version").get()?.user_version);
-  }
-
-  /** All or nothing, one process at a time. */
-  #atomically<T>(run: () => T): T {
-    this.#db.exec("BEGIN IMMEDIATE");
+  /** Forgets every calendar, even if the file is damaged. */
+  static async erase(path: string): Promise<void> {
+    if (!existsSync(path)) return;
     try {
-      const result = run();
-      this.#db.exec("COMMIT");
-      return result;
+      await Store.use(path, (store) =>
+        atomically(store.#db, () =>
+          store.#db.exec(
+            "DELETE FROM change; DELETE FROM event; DELETE FROM calendar",
+          ),
+        ),
+      );
     } catch (error) {
-      if (this.#db.isTransaction) this.#db.exec("ROLLBACK");
-      throw error;
+      if (!isBeyondUse(error)) throw error;
+      removeDatabase(path);
     }
   }
 
@@ -197,12 +206,18 @@ export class Store {
    * Books the next reading, for one process only, and says when. Null when the
    * last one is recent enough or still going on. The clock is read once the
    * file is ours: another process may have read the calendar while we waited.
+   * A calendar that is not there is only created if `mayCreate`: what the user
+   * has just erased must not come back.
    */
-  claimReading(calendar: string, clock: () => number): number | null {
-    return this.#atomically(() => {
+  claimReading(
+    calendar: string,
+    clock: () => number,
+    mayCreate = true,
+  ): number | null {
+    return atomically(this.#db, () => {
       const now = clock();
       const state = this.state(calendar);
-      if (state && !isReadingDue(state, now)) return null;
+      if (state ? !isReadingDue(state, now) : !mayCreate) return null;
       this.#db
         .prepare(
           `INSERT INTO calendar (id, attempted_at, running) VALUES (?, ?, 1)
@@ -212,6 +227,30 @@ export class Store {
         .run(calendar, now);
       return now;
     });
+  }
+
+  /** Undoes `claimReading`, as if nobody had asked. */
+  giveUpReading(calendar: string, claimedAt: number): void {
+    const claimed = "id = ? AND attempted_at = ? AND running = 1";
+    atomically(this.#db, () => {
+      this.#db
+        .prepare(`DELETE FROM calendar WHERE ${claimed} AND read_at IS NULL`)
+        .run(calendar, claimedAt);
+      this.#db
+        .prepare(`UPDATE calendar SET running = 0 WHERE ${claimed}`)
+        .run(calendar, claimedAt);
+    });
+  }
+
+  /** The link was changed: what went wrong with the last one is over. */
+  forgetFailure(calendar: string): void {
+    this.#db
+      .prepare(
+        `UPDATE calendar SET attempted_at = 0, problem = NULL,
+          problem_detail = NULL
+          WHERE id = ? AND running = 0 AND problem IS NOT NULL`,
+      )
+      .run(calendar);
   }
 
   /** `claimedAt` is the time given by `claimReading`. */
@@ -233,7 +272,7 @@ export class Store {
       previous: CalendarState,
     ) => Comparison,
   ): void {
-    this.#atomically(() => {
+    atomically(this.#db, () => {
       const state = this.state(calendar);
       // A process that slept through its turn holds an outdated calendar.
       if (!state?.running || state.attemptedAt !== claimedAt) return;
@@ -293,64 +332,8 @@ export class Store {
 }
 
 function isReadingDue(state: CalendarState, now: number): boolean {
-  const age = now - state.attemptedAt;
-  if (age < -CLOCK_ADJUSTMENT_MS) return true; // The clock was set back.
-  if (state.running) return age >= ABANDONED_AFTER_MS;
-  return age >= (state.problem ? RETRY_AFTER_MS : READ_EVERY_MS);
-}
-
-/** Creates what is missing, for this user only where the system has a say. */
-function openPrivately(path: string): DatabaseSync {
-  const umask = process.umask(0o077);
-  try {
-    mkdirSync(dirname(path), { recursive: true });
-    return new DatabaseSync(path);
-  } finally {
-    process.umask(umask);
+  if (state.running && !wasSetBack(state.attemptedAt, now)) {
+    return now - state.attemptedAt >= ABANDONED_AFTER_MS;
   }
-}
-
-/** What SQLite can put next to its file. The file itself comes first. */
-const SQLITE_FILES = ["", "-journal", "-wal", "-shm"];
-
-/**
- * Takes away the access other users have to a file that was already there, a
- * restored copy for example. SQLite writes nothing before its first command.
- */
-function keepPrivate(path: string): void {
-  // Windows has no such modes: the user's folder protects the file.
-  if (process.platform === "win32") return;
-  const realPath = realpathSync(path);
-  for (const suffix of SQLITE_FILES) {
-    const file = realPath + suffix;
-    if (isPrivate(file)) continue;
-    try {
-      chmodSync(file, 0o600);
-    } catch {
-      // Checked below: some disks refuse, others change nothing in silence.
-    }
-    if (!isPrivate(file)) throw new Problem("storeNotPrivate", file);
-  }
-}
-
-/** True for a file that does not exist. */
-function isPrivate(file: string): boolean {
-  const { mode = 0 } = statSync(file, { throwIfNoEntry: false }) ?? {};
-  return (mode & 0o077) === 0;
-}
-
-function storeProblem(error: unknown, path: string): unknown {
-  if (!(error instanceof Error) || error instanceof Problem) return error;
-  const { code, errcode, syscall } = error as {
-    code?: string;
-    errcode?: number;
-    syscall?: string;
-  };
-  if (code === "ERR_SQLITE_ERROR") {
-    const damaged = [SQLITE_CORRUPT, SQLITE_NOTADB].includes(
-      (errcode ?? 0) & 0xff,
-    );
-    return new Problem(damaged ? "storeUnreadable" : "storeUnavailable", path);
-  }
-  return syscall ? new Problem("storeUnavailable", path) : error;
+  return isDue(state.attemptedAt, state.problem !== null, now);
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { readSettings } from "../src/settings.ts";
+import { environmentForOthers, readSettings } from "../src/settings.ts";
 
 const chosen = resolve("chosen");
 
@@ -32,4 +32,17 @@ test("the data goes where each system keeps it", (t) => {
   // The standard says to ignore a relative folder.
   pretend("linux");
   assert.equal(dataFile({ XDG_DATA_HOME: "chosen" }), dataFile({}));
+});
+
+test("our settings, the link among them, are not for other programs", (t) => {
+  const name = "MOODLE_AGENT_CALENDAR_URL";
+  const before = process.env[name];
+  t.after(() => {
+    if (before === undefined) delete process.env[name];
+    else process.env[name] = before;
+  });
+  process.env[name] = "https://moodle.example.org/export.php";
+  const names = Object.keys(environmentForOthers());
+  assert.ok(names.length > 0);
+  assert.ok(!names.some((name) => /^moodle_agent_/i.test(name)));
 });

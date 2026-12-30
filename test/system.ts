@@ -1,0 +1,179 @@
+import { execFile } from "node:child_process";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+import { LIST } from "../src/programs.ts";
+
+const execute = promisify(execFile);
+const ENDING_MS = 10_000;
+
+/** For tests that need the browser and the keychain of this computer. */
+export const onRealSystem = {
+  skip:
+    !process.env.MOODLE_AGENT_TEST_SYSTEM &&
+    "uses the real browser and keychain: set MOODLE_AGENT_TEST_SYSTEM=1",
+};
+
+/** What a system shows to every program about another one. */
+export interface Running {
+  pid: number;
+  arguments: string;
+}
+
+/** The programs whose arguments hold one of these texts, on every system. */
+export async function running(...texts: string[]): Promise<Running[]> {
+  const all = process.platform === "win32" ? await onWindows() : await onUnix();
+  return all.filter((program) =>
+    texts.some((text) => program.arguments.includes(text)),
+  );
+}
+
+async function onUnix(): Promise<Running[]> {
+  const list = await ask("ps", ["-Aww", "-o", "pid=,command="]);
+  return list.split("\n").map((line) => {
+    const [, pid, given = ""] = /^\s*(\d+) (.*)$/.exec(line) ?? [];
+    return { pid: Number(pid), arguments: given };
+  });
+}
+
+async function onWindows(): Promise<Running[]> {
+  const list: { ProcessId: number; CommandLine: string | null }[] = JSON.parse(
+    await powershell(
+      "Get-CimInstance Win32_Process -Property ProcessId, CommandLine | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress",
+    ),
+  );
+  return list.map(({ ProcessId, CommandLine }) => ({
+    pid: ProcessId,
+    arguments: CommandLine ?? "",
+  }));
+}
+
+/** The titles of their windows: an error can be shown there. Windows only. */
+export async function windowTitles(programs: Running[]): Promise<string[]> {
+  if (process.platform !== "win32" || programs.length === 0) return [];
+  const pids = programs.map(({ pid }) => pid).join(",");
+  const titles = await powershell(
+    `Get-Process -Id ${pids} -ErrorAction SilentlyContinue | ForEach-Object MainWindowTitle`,
+  );
+  return titles.split(/\r?\n/).filter((title) => title.trim());
+}
+
+export const POWERSHELL = join(
+  process.env.SystemRoot ?? "C:\\Windows",
+  "System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+);
+
+/**
+ * How long PowerShell takes to start, then to start and do this, for a program
+ * that has this environment: what is slow on a computer out of reach.
+ */
+export async function timesOfPowershell(
+  env: NodeJS.ProcessEnv,
+  what = "the list",
+  script = LIST,
+) {
+  const time = async (script: string) => {
+    const started = Date.now();
+    const args = ["-NoProfile", "-NonInteractive", "-Command", script];
+    const end = await execute(POWERSHELL, args, {
+      env,
+      timeout: 60_000,
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+    }).then(
+      () => "",
+      ({ code, killed }) => (killed ? " (stopped)" : ` (failed: ${code})`),
+    );
+    return `${secondsSince(started)}${end}`;
+  };
+  // One after the other: together, each would slow the other down.
+  const start = await time("exit 0");
+  return `PowerShell alone: ${start}, with ${what}: ${await time(script)}`;
+}
+
+export const secondsSince = (started: number) =>
+  `${((Date.now() - started) / 1000).toFixed(1)} s`;
+
+function powershell(script: string): Promise<string> {
+  const args = ["-NoProfile", "-NonInteractive", "-Command", script];
+  return ask(POWERSHELL, args);
+}
+
+async function ask(command: string, args: string[]): Promise<string> {
+  const options = { maxBuffer: 64 * 1024 * 1024, windowsHide: true };
+  return (await execute(command, args, options)).stdout;
+}
+
+/** Stops the programs whose arguments hold one of these, and sees them end. */
+export async function endAll(...texts: string[]): Promise<void> {
+  const isOver = async () => {
+    const programs = await running(...texts);
+    for (const { pid } of programs) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // It ended meanwhile.
+      }
+    }
+    return programs.length === 0;
+  };
+  await until(isOver, "the end of the programs", ENDING_MS);
+}
+
+/** Waits for something that must happen. */
+export async function until(
+  condition: () => boolean | Promise<boolean>,
+  what: string,
+  limitMs = 30_000,
+): Promise<void> {
+  const started = Date.now();
+  while (!(await condition())) {
+    if (Date.now() - started > limitMs) {
+      throw new Error(`still waiting after ${limitMs / 1000} s: ${what}`);
+    }
+    await sleep(100);
+  }
+}
+
+/**
+ * Cleans up whatever happens, each step even when another one fails: a server
+ * left open would keep the tests from ending. The first failure is the one to
+ * tell: those that come after it are only reported.
+ */
+export async function withCleanup<T>(
+  run: () => Promise<T>,
+  cleanUp: (() => unknown)[],
+  report: (text: string) => void,
+): Promise<T> {
+  const [result] = await Promise.allSettled([run()]);
+  const failures = result.status === "rejected" ? [result.reason] : [];
+  for (const step of cleanUp) {
+    try {
+      await step();
+    } catch (error) {
+      if (failures.length > 0) report(`then, cleaning up: ${error}`);
+      failures.push(error);
+    }
+  }
+  if (result.status === "rejected" || failures.length > 0) throw failures[0];
+  return result.value;
+}
+
+/** Whether a program waits for connections on the network. Linux only. */
+export function isListening(pid: number): boolean {
+  const waiting = ["tcp", "tcp6"].flatMap((file) =>
+    readFileSync(`/proc/${pid}/net/${file}`, "utf8")
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .filter(([, , , state]) => state === "0A")
+      .map((fields) => `socket:[${fields[9]}]`),
+  );
+  return readdirSync(`/proc/${pid}/fd`).some((name) => {
+    try {
+      return waiting.includes(readlinkSync(`/proc/${pid}/fd/${name}`));
+    } catch {
+      return false; // Closed meanwhile.
+    }
+  });
+}
