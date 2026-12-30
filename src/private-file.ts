@@ -3,9 +3,12 @@ import {
   closeSync,
   mkdirSync,
   openSync,
+  readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { devNull } from "node:os";
 import { dirname } from "node:path";
@@ -104,6 +107,43 @@ export function createPrivately<T>(path: string, create: () => T): T {
     return create();
   } finally {
     process.umask(umask);
+  }
+}
+
+/** Null when there is no such file. */
+export function readText(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return null;
+    throw fileProblem(error, path);
+  }
+}
+
+/** Others read all of it or nothing: it is renamed once complete. */
+export function writeWhole(path: string, text: string): void {
+  const draft = `${path}.${process.pid}`;
+  try {
+    createPrivately(draft, () => writeFileSync(draft, text));
+    replace(path, draft);
+  } catch (error) {
+    rmSync(draft, { force: true });
+    throw fileProblem(error, path);
+  }
+}
+
+/** Windows refuses it as long as another program reads the old one. */
+function replace(path: string, draft: string): void {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      renameSync(draft, path);
+      return;
+    } catch (error) {
+      const { code = "" } = error as { code?: string };
+      const isRead = /^(EPERM|EACCES|EBUSY)$/.test(code);
+      if (process.platform !== "win32" || !isRead || tries === 20) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
   }
 }
 
