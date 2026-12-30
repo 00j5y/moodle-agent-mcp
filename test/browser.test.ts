@@ -80,6 +80,9 @@ function replaceFile(path: string, content?: string): () => void {
   return () => renameSync(`${path}-kept`, path);
 }
 
+const vaultOf = (home: Home) =>
+  new Vault(home.file("vault.db"), home.file("vault.key"));
+
 const applicationIn = (home: Home) =>
   join(home.folder, "Fake Browser.app", "Contents");
 const helperIn = (home: Home) =>
@@ -260,6 +263,7 @@ test("a profile is erased for good, however the sign-in ends", {
           FAKE_STUCK: "1",
           FAKE_DEAF: "1",
         };
+        let erased: ReturnType<Vault["erase"]> | undefined;
         let signedOut: ReturnType<Home["try"]> | undefined;
         const { code, said } = await signIn(
           moodle,
@@ -267,9 +271,13 @@ test("a profile is erased for good, however the sign-in ends", {
           env,
           /slow to close/,
           () => {
+            // A slow computer can take longer to start a command than this
+            // browser to end: what the command does first is done at once.
+            erased = vaultOf(home).erase();
             signedOut = home.try(["signout"]);
           },
         );
+        assert.equal(await erased, null);
         assert.ok(await signedOut);
         assert.equal(code, 1, said);
         assert.match(said, /Not signed in: another command erased/);
@@ -283,8 +291,6 @@ test("a profile is erased for good, however the sign-in ends", {
     t.test("does not say it is signed in to another site", (t) =>
       trial(t, async (moodle, home) => {
         const site = "https://moodle.example.org";
-        const vault = () =>
-          new Vault(home.file("vault.db"), home.file("vault.key"));
         let replaced: Promise<boolean> | undefined;
         const { code, said } = await signIn(
           moodle,
@@ -293,7 +299,7 @@ test("a profile is erased for good, however the sign-in ends", {
           /slow to close/,
           () => {
             // As the sign-in of another command would, but at once.
-            replaced = vault().update(({ session }) => {
+            replaced = vaultOf(home).update(({ session }) => {
               if (session) session.site = site;
             });
           },
@@ -302,7 +308,7 @@ test("a profile is erased for good, however the sign-in ends", {
         assert.equal(code, 1, said);
         assert.match(said, /another command erased or replaced the session/);
         assert.doesNotMatch(said, /Signed in\./);
-        const kept = await vault().read();
+        const kept = await vaultOf(home).read();
         assert.equal(kept.session?.site, site, "the other one is still there");
         await assertNothingComesBack(home);
       }),
