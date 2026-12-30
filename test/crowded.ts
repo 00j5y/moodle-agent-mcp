@@ -14,7 +14,7 @@ import { Store } from "../src/store.ts";
 
 const [, , folder = ""] = process.argv;
 
-// As `cli.ts` does. The warning of Node.js 22 about SQLite comes once all the
+// As `main.ts` does. The warning of Node.js 22 about SQLite comes once all the
 // files are taken: on macOS, opening this to show it would take one more.
 void process.stderr;
 

@@ -44,6 +44,26 @@ test("explains the commands in both languages", async () => {
   assert.deepEqual(home.files(), [], "nothing is written");
 });
 
+test("an old Node.js gets a clear sentence, and nothing is written", async () => {
+  // The modules of an old one cannot be imitated: only its number is.
+  const as = (version: string) => ({
+    NODE_OPTIONS: `--import=data:text/javascript,Object.defineProperty(process,'versions',{value:{node:'${version}'}})`,
+  });
+  for (const version of ["18.20.8", "20.19.0", "22.17.1"]) {
+    for (const args of [[], ["calendar", "--key-file"], ["--help"]]) {
+      const output = await home.fail(args, moodle.calendarUrl, as(version));
+      assert.match(output, /needs Node\.js 22\.18 or newer/);
+      assert.match(output, /a besoin de Node\.js 22\.18 ou plus récent/);
+      assert.equal(output.split(version).length, 3, output);
+    }
+  }
+  assert.deepEqual(home.files(), []);
+  assert.deepEqual(moodle.requests, []);
+  for (const version of ["22.18.0", "24.0.0"]) {
+    assert.match(await home.run(["--help"], "", as(version)), /your AI agents/);
+  }
+});
+
 test("a command that is not understood does nothing", async () => {
   for (const args of [
     ["calender"],
