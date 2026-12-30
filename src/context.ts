@@ -1,0 +1,55 @@
+import type { Connections } from "./connections.ts";
+import type { Messages } from "./messages.ts";
+import type { Paths } from "./settings.ts";
+import type { KeyPlaceName, Secrets, Vault } from "./vault.ts";
+
+/** What each command works with. */
+export interface Context {
+  messages: Messages;
+  paths: Paths;
+  connections: Connections;
+  place: KeyPlaceName | undefined;
+  /** What follows the name of the command. */
+  given: string[];
+  say: (text: string) => void;
+}
+
+/** The command to copy: it depends on how this program was started. */
+export function commandLine(name: string): string {
+  return process.env.npm_command === "exec"
+    ? `npx moodle-agent-mcp ${name}`
+    : `node "${process.argv[1]}" ${name}`;
+}
+
+type Change = (secrets: Secrets) => void;
+
+/**
+ * Checks that the vault works before asking the user for anything, then lets
+ * `obtain` save there what it got. Leaves no empty vault behind if it got
+ * nothing.
+ */
+export async function keep(
+  { connections: { vault }, place }: Context,
+  obtain: (save: (change: Change) => Promise<void>) => Promise<void>,
+): Promise<void> {
+  const isNew = await vault.prepare(place);
+  try {
+    await obtain(async (change) => {
+      // Another command may have erased the vault meanwhile.
+      while (!(await vault.update(change))) await vault.prepare(place);
+    });
+  } catch (error) {
+    // The first trouble is the one to tell; an empty vault does no harm.
+    if (isNew) await vault.discardIfEmpty().catch(() => {});
+    throw error;
+  }
+}
+
+export async function sayWhereKeyIs(
+  { messages, paths, say }: Context,
+  vault: Vault,
+): Promise<void> {
+  if ((await vault.keyPlace()) === "file") {
+    say(messages.keptInFile(paths.keyFile));
+  }
+}

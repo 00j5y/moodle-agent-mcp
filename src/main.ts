@@ -1,5 +1,6 @@
 import { Console } from "node:console";
-import { commandLine, runCommand } from "./commands.ts";
+import { runCommand } from "./commands.ts";
+import { commandLine } from "./context.ts";
 import { messagesFor } from "./messages.ts";
 
 // Node.js 22 tells at each start that its SQLite is new: users can do nothing
