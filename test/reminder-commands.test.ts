@@ -156,7 +156,7 @@ test("reminders are sent once, even by several commands at the same time", async
     const all = outputs.join("");
     assert.equal(count(all, `“${title}”`), 1, all);
     assert.equal(count(all, "“"), 1, "only what is new");
-    assert.equal(count(all, "Nothing new to send."), 3);
+    assert.equal(count(all, "Nothing to send for now."), 3);
   }
   const status = await home.run(["status"]);
   assert.match(status, /terminal: last sent on /);

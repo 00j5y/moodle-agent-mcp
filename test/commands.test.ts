@@ -216,7 +216,7 @@ test("every command the texts give exists", () => {
       language,
       (name) => `{{${name}}}`,
     );
-    const texts = Object.values(problems).map((problem) => problem(""));
+    const texts = Object.values(problems).map((problem) => problem("mail"));
     for (const text of [...texts, help, sessionNotSet, keyNotSet]) {
       for (const [, name = ""] of text.matchAll(/{{(.*?)}}/g)) given.push(name);
     }
@@ -224,6 +224,7 @@ test("every command the texts give exists", () => {
       "--help",
       language === "en" ? "<command>" : "<commande>",
       "calendar",
+      "destination add mail",
       "key",
       "signin",
       "signout",

@@ -4,6 +4,10 @@ import { AGENTS, type DestinationName } from "./reminder-settings.ts";
 /** Where reminders are sent. */
 export interface Destination {
   name: string;
+  /** How long to wait between two messages. */
+  pauseMs?: number;
+  /** Whether it takes a message of this length. Any, when absent. */
+  fits?(message: Message): boolean;
   /**
    * Resolves once the message has left, and not before. Throws a `Problem`
    * otherwise. Must stop when `signal` says so.
@@ -28,11 +32,12 @@ const terminal: Destination = {
     }),
 };
 
-const DESTINATIONS: Record<
-  Exclude<DestinationName, typeof AGENTS>,
-  Destination
-> = { terminal };
+const DESTINATIONS: Partial<Record<DestinationName, Destination>> = {
+  terminal,
+};
 
 export function destinationsFor(names: DestinationName[]): Destination[] {
-  return names.filter((name) => name !== AGENTS).map((n) => DESTINATIONS[n]);
+  return names
+    .filter((name) => name !== AGENTS)
+    .flatMap((name) => DESTINATIONS[name] ?? []);
 }

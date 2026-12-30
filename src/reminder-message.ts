@@ -4,6 +4,8 @@
  * they must stay a text wherever they go.
  */
 export interface Message {
+  /** The same for the same reminders: a service can tell it is a repeat. */
+  id: string;
   title: string;
   items: MessageItem[];
   /** What to know about these dates, such as their age. */
@@ -22,10 +24,19 @@ export interface MessageItem {
   doubt: string;
 }
 
-export function asText({ title, items, notes }: Message): string {
+/** Titles and courses go through `name`, which must keep them a text. */
+export function asText(message: Message, name = quote): string {
+  return asBlocks(message, name).join("\n\n");
+}
+
+/** One for each deadline, between the title and the notes. */
+export function asBlocks(
+  { title, items, notes }: Message,
+  name = quote,
+): string[] {
   const blocks = items.map((item) =>
     [
-      [item.title, item.course].filter(Boolean).map(quote).join(" · "),
+      [item.title, item.course].filter(Boolean).map(name).join(" · "),
       `${item.about} · ${item.when}`,
       item.before,
       item.doubt,
@@ -33,10 +44,10 @@ export function asText({ title, items, notes }: Message): string {
       .filter(Boolean)
       .join("\n"),
   );
-  return [title, ...blocks, ...notes].join("\n\n");
+  return [title, ...blocks, ...notes];
 }
 
 /** What is inside cannot close the quotes, and pass for our own words. */
-function quote(text: string): string {
+export function quote(text: string): string {
   return `“${text.replace(/["“”„‟«»]/g, "'")}”`;
 }

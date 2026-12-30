@@ -68,7 +68,19 @@ export type ProblemCode =
   | "badDestinations"
   | "unknownDeadline"
   | "sendFailed"
-  | "sendTimeout";
+  | "sendTimeout"
+  | "unknownDestination"
+  | "badField"
+  | "destinationNotSet"
+  | "destinationRefused"
+  | "destinationBusy"
+  | "recipientRefused"
+  | "templateRefused"
+  | "messageRefused"
+  | "mailNotEncrypted"
+  | "serviceFailed"
+  | "serviceUnreachable"
+  | "serviceRedirected";
 
 /** The answer may be another one in a while: what was given can be kept. */
 export function isPassing({ code, detail }: Problem): boolean {
@@ -76,18 +88,32 @@ export function isPassing({ code, detail }: Problem): boolean {
   return ["timeout", "network", "maintenance"].includes(code);
 }
 
+/** Asking again would only give the same answer: the user must act first. */
+export function isFinal({ code }: Problem): boolean {
+  return [
+    "destinationNotSet",
+    "destinationRefused",
+    "recipientRefused",
+    "templateRefused",
+    "messageRefused",
+  ].includes(code);
+}
+
 /**
  * A failure the user can be told about. It never carries a secret:
  * `detail` is only a status number, an error code, a local path or, for a
- * browser, the step that failed.
+ * browser, the step that failed. For a destination, its name and a number.
  */
 export class Problem extends Error {
   readonly code: ProblemCode;
   readonly detail: string;
+  /** How long a service asked to be left alone. */
+  readonly waitMs: number;
 
-  constructor(code: ProblemCode, detail = "") {
+  constructor(code: ProblemCode, detail = "", waitMs = 0) {
     super(detail ? `${code}: ${detail}` : code);
     this.code = code;
     this.detail = detail;
+    this.waitMs = waitMs;
   }
 }

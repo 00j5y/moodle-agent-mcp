@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import type { CalendarLink } from "./calendar-link.ts";
 import type { KnownEvent } from "./changes.ts";
 import { clean, cleanLine, isCut } from "./cleaning.ts";
@@ -167,10 +168,38 @@ export class Presentation {
       items.some(hasCut) ? text.namesCut : undefined,
       this.#failure(state),
     ];
+    const told = notices.map(({ kind, event, told }) => [kind, event.id, told]);
     return {
+      id: createHash("sha256").update(JSON.stringify(told)).digest("hex"),
       title: text.remindersCount(notices.length),
       items,
       notes: notes.filter((note) => note !== undefined),
+    };
+  }
+
+  date(instant: number): string {
+    return this.#readable(instant);
+  }
+
+  /** An invented reminder, to try a destination out. */
+  sample(): Message {
+    const text = this.#messages;
+    const hour = Math.ceil((this.#now + 2 * DAY_MS) / HOUR_MS) * HOUR_MS;
+    const start = new Date(hour).toISOString();
+    return {
+      id: randomUUID(),
+      title: text.remindersCount(1),
+      items: [
+        {
+          title: text.sampleTitle,
+          course: text.sampleCourse,
+          about: capitalize(this.#remaining(start)),
+          when: this.#readable(start),
+          before: "",
+          doubt: "",
+        },
+      ],
+      notes: [text.sampleNote],
     };
   }
 

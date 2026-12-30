@@ -1,13 +1,17 @@
 import type { DatabaseSync } from "node:sqlite";
 import { atomically } from "./private-file.ts";
-import { Problem, type ProblemCode } from "./problem.ts";
+import { isFinal, Problem, type ProblemCode } from "./problem.ts";
 import type { Notice, Told } from "./reminders.ts";
 import { wasSetBack } from "./spacing.ts";
 
 /** Longer than sending can last: past this, its process has died. */
 const ABANDONED_AFTER_MS = 2 * 60_000;
 /** How long to wait after each failure. After the last, no more tries. */
-export const RETRY_AFTER_MS = [1, 5, 15, 60, 240].map((min) => min * 60_000);
+export const RETRY_AFTER_MS = [1, 5, 15, 60, 240, 480, 720].map(
+  (min) => min * 60_000,
+);
+/** No service has a good reason to ask for more. */
+const MAX_PAUSE_MS = 24 * 60 * 60_000;
 
 // `since_change`: changes up to this one are no news for this destination.
 // `claimed_at`: a process is sending a message there since then.
@@ -38,6 +42,14 @@ CREATE TABLE done (
   PRIMARY KEY (calendar, uid)
 ) STRICT;
 `;
+/** Services that asked to be left alone for a while. */
+export const PAUSE_TABLE = `
+CREATE TABLE pause (
+  destination TEXT PRIMARY KEY,
+  asked_at INTEGER NOT NULL,
+  until INTEGER NOT NULL
+) STRICT;
+`;
 
 export interface DestinationState {
   sinceChange: number;
@@ -49,6 +61,8 @@ export interface DestinationState {
   failures: number;
   failedAt: number | null;
   problem: Problem | null;
+  /** Nothing leaves before, not even something new. */
+  pausedUntil: number | null;
 }
 
 export interface Booking {
@@ -74,7 +88,8 @@ export class Deliveries {
 
   erase(): void {
     this.#db.exec(
-      "DELETE FROM told; DELETE FROM done; DELETE FROM destination",
+      `DELETE FROM told; DELETE FROM done; DELETE FROM destination;
+        DELETE FROM pause`,
     );
   }
 
@@ -93,7 +108,50 @@ export class Deliveries {
       problem: row.problem
         ? new Problem(row.problem as ProblemCode, `${row.problem_detail ?? ""}`)
         : null,
+      pausedUntil: this.#pause(name)?.until ?? null,
     };
+  }
+
+  /** How long the service still has to be left alone. */
+  pauseLeft(name: string, now: number): number {
+    const pause = this.#pause(name);
+    if (!pause || wasSetBack(pause.askedAt, now)) return 0;
+    return Math.max(0, pause.until - now);
+  }
+
+  pause(name: string, now: number, waitMs: number): void {
+    this.#db
+      .prepare(
+        `INSERT OR REPLACE INTO pause (destination, asked_at, until)
+          VALUES (?, ?, ?)`,
+      )
+      .run(name, now, now + Math.min(waitMs, MAX_PAUSE_MS));
+  }
+
+  /** It works, or it was set up again: earlier troubles say nothing more. */
+  forgetFailures(name: string): void {
+    atomically(this.#db, () => {
+      this.#db
+        .prepare(
+          `UPDATE destination SET failures = 0, failed_at = NULL,
+            problem = NULL, problem_detail = NULL WHERE name = ?`,
+        )
+        .run(name);
+      this.#db.prepare("DELETE FROM pause WHERE destination = ?").run(name);
+    });
+  }
+
+  /** Removed by the user. It starts afresh if it comes back. */
+  forget(name: string): void {
+    atomically(this.#db, () => {
+      for (const [table, column] of [
+        ["destination", "name"],
+        ["told", "destination"],
+        ["pause", "destination"],
+      ]) {
+        this.#db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(name);
+      }
+    });
   }
 
   /**
@@ -132,6 +190,7 @@ export class Deliveries {
       const now = clock();
       const state = this.#open(name, calendar, now, alerts);
       if (!state || isSending(state, now)) return null;
+      if (this.pauseLeft(name, now) > 0) return null;
       const notices = search(
         now,
         state.sinceChange,
@@ -182,13 +241,19 @@ export class Deliveries {
   }
 
   failed(name: string, claimedAt: number, now: number, problem: Problem): void {
-    this.#db
-      .prepare(
-        `UPDATE destination SET claimed_at = NULL, failures = failures + 1,
-          failed_at = ?, problem = ?, problem_detail = ?
-          WHERE name = ? AND claimed_at = ?`,
-      )
-      .run(now, problem.code, problem.detail, name, claimedAt);
+    atomically(this.#db, () => {
+      const { changes } = this.#db
+        .prepare(
+          `UPDATE destination SET claimed_at = NULL, failures = failures + 1,
+            failed_at = ?, problem = ?, problem_detail = ?
+            WHERE name = ? AND claimed_at = ?`,
+        )
+        .run(now, problem.code, problem.detail, name, claimedAt);
+      // Otherwise it was erased or removed by the user meanwhile.
+      if (changes > 0 && problem.waitMs > 0) {
+        this.pause(name, now, problem.waitMs);
+      }
+    });
   }
 
   /** The identifiers of the events the user is done with. */
@@ -239,6 +304,15 @@ export class Deliveries {
     return this.state(name);
   }
 
+  #pause(name: string): { askedAt: number; until: number } | null {
+    const row = this.#db
+      .prepare("SELECT asked_at, until FROM pause WHERE destination = ?")
+      .get(name);
+    return row
+      ? { askedAt: Number(row.asked_at), until: Number(row.until) }
+      : null;
+  }
+
   #told(name: string, calendar: string): Map<string, Told> {
     const rows = this.#db
       .prepare(
@@ -270,7 +344,11 @@ function isRetryDue(state: DestinationState, now: number): boolean {
 export function nextTry({
   failures,
   failedAt,
+  problem,
+  pausedUntil,
 }: DestinationState): number | null {
   const wait = RETRY_AFTER_MS[failures - 1];
-  return failedAt === null || wait === undefined ? null : failedAt + wait;
+  if (failedAt === null || wait === undefined) return null;
+  if (problem && isFinal(problem)) return null;
+  return Math.max(failedAt + wait, pausedUntil ?? 0);
 }

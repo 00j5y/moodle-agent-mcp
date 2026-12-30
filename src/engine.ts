@@ -45,23 +45,30 @@ export async function remind(
   const search = searchIn(calendar, settings, settings.quiet);
 
   async function tell(destination: Destination): Promise<Report> {
-    const { name } = destination;
+    const { name, pauseMs = 0, fits = () => true } = destination;
     const report: Report = { name, sent: 0, problem: null };
+    const compose = (notices: Notice[]) =>
+      present.message(calendar.state, notices);
+    let left = 0;
     while (report.sent < MAX_MESSAGES && !signal?.aborted) {
       const booking = deliveries.book(
         name,
         id,
         clock,
         settings.changes,
-        (...known) => search(...known).slice(0, MAX_NOTICES),
+        (...known) => {
+          const due = search(...known);
+          const chosen = due.slice(0, MAX_NOTICES);
+          while (chosen.length > 1 && !fits(compose(chosen))) chosen.pop();
+          left = due.length - chosen.length;
+          return chosen;
+        },
       );
       if (!booking) break;
       try {
-        const message = present.message(calendar.state, booking.notices);
-        await sendInTime(destination, message, sendTimeoutMs);
+        await sendInTime(destination, compose(booking.notices), sendTimeoutMs);
       } catch (error) {
-        const problem =
-          error instanceof Problem ? error : new Problem("sendFailed");
+        const problem = error as Problem;
         await insist(
           () => deliveries.failed(name, booking.claimedAt, clock(), problem),
           signal,
@@ -73,6 +80,7 @@ export async function remind(
       // anything there as long as the file is held.
       await insist(() => deliveries.sent(name, id, booking, clock()), signal);
       report.sent++;
+      if (left > 0) await sleep(pauseMs, null, { signal }).catch(() => {});
     }
     return report;
   }
@@ -128,11 +136,14 @@ function searchIn(
     );
 }
 
-/** Goes on without a destination that does not even obey the signal. */
-async function sendInTime(
+/**
+ * Goes on without a destination that does not even obey the signal. Always
+ * fails with a `Problem`.
+ */
+export async function sendInTime(
   destination: Destination,
   message: Message,
-  timeoutMs: number,
+  timeoutMs = SEND_TIMEOUT_MS,
 ): Promise<void> {
   const tooLate = new AbortController();
   const sent = new AbortController();
@@ -143,6 +154,8 @@ async function sendInTime(
   };
   try {
     await Promise.race([destination.send(message, tooLate.signal), timeout()]);
+  } catch (error) {
+    throw error instanceof Problem ? error : new Problem("sendFailed");
   } finally {
     sent.abort();
   }

@@ -8,7 +8,7 @@ import {
   type Comparison,
   type KnownEvent,
 } from "./changes.ts";
-import { Deliveries, REMINDER_TABLES } from "./deliveries.ts";
+import { Deliveries, PAUSE_TABLE, REMINDER_TABLES } from "./deliveries.ts";
 import { type Calendar, type CalendarEvent, decodeHtml } from "./ical.ts";
 import {
   atomically,
@@ -65,12 +65,15 @@ UPDATE event SET absent = 1
 ALTER TABLE event DROP COLUMN seen_at;
 `;
 const SCHEMA = {
-  version: 3,
-  tables: TABLES + REMINDER_TABLES,
+  version: 4,
+  tables: TABLES + REMINDER_TABLES + PAUSE_TABLE,
   upgrade: (db: DatabaseSync, from: number) => {
     if (from < 2) decodeTitles(db);
-    db.exec(ABSENT_INSTEAD_OF_SEEN);
-    db.exec(REMINDER_TABLES);
+    if (from < 3) {
+      db.exec(ABSENT_INSTEAD_OF_SEEN);
+      db.exec(REMINDER_TABLES);
+    }
+    db.exec(PAUSE_TABLE);
   },
   waitMs: 5000,
 };

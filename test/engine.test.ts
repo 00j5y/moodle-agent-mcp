@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Destination } from "../src/destinations.ts";
 import { pending } from "../src/engine.ts";
 import { Problem } from "../src/problem.ts";
 import { asText } from "../src/reminder-message.ts";
@@ -323,36 +324,164 @@ test("one that fails, then hangs, does not hold the others back", async () => {
   assert.deepEqual(inbox.take(), []);
 });
 
-test("a failure is tried again less and less, then only for something new", async () => {
-  add("TP1", 7 * DAY);
+/** What `status` says of the destination. */
+function told(): Promise<string> {
+  return withDates(setting, ({ store, present }) =>
+    present.destination("inbox", store.deliveries.state("inbox")),
+  );
+}
+
+/** Notes when each try happens, in minutes from now. */
+function failWith(problem: Problem): number[] {
   const start = now;
   const tries: number[] = [];
   inbox.act = () => {
     tries.push((now - start) / MINUTE);
-    throw new Problem("sendFailed");
+    throw problem;
   };
+  return tries;
+}
+
+test("a failure is tried again less and less, then only for something new", async () => {
+  add("TP1", 7 * DAY);
+  const tries = failWith(new Problem("sendFailed"));
   await pass();
   await pass(MINUTE);
-  await watch(5 * MINUTE, 10 * HOUR);
-  assert.deepEqual(tries, [0, 1, 6, 21, 81, 321]);
-  const status = () =>
-    withDates(setting, ({ store, present }) =>
-      present.destination("inbox", store.deliveries.state("inbox")),
-    );
+  await watch(5 * MINUTE, 30 * HOUR);
+  assert.deepEqual(tries, [0, 1, 6, 21, 81, 321, 801, 1521]);
   assert.match(
-    await status(),
-    /^inbox: nothing sent yet. Failures in a row: 6. It could not be sent. No other try until/,
+    await told(),
+    /^inbox: nothing sent yet. Failures in a row: 8. It could not be sent. No other try until/,
   );
 
   add("Quiz", 20 * DAY);
   await pass(HOUR);
-  assert.equal(tries.length, 7);
-  assert.match(await status(), /Failures in a row: 1\. .* Next try from /);
+  assert.equal(tries.length, 9);
+  assert.match(await told(), /Failures in a row: 1\. .* Next try from /);
   inbox.act = () => {};
   assert.deepEqual(await pass(MINUTE), [
-    ["TP1: In 7 days", "Quiz: New in the calendar, in 20 days"],
+    ["TP1: In 6 days", "Quiz: New in the calendar, in 20 days"],
   ]);
-  assert.match(await status(), /^inbox: last sent on [^.]*\. Reminders last/);
+  assert.match(await told(), /^inbox: last sent on [^.]*\. Reminders last/);
+});
+
+test("a service that asks to wait is left alone, even for something new", async () => {
+  add("TP1", 7 * DAY);
+  const tries = failWith(
+    new Problem("destinationBusy", "discord 429", 90 * MINUTE),
+  );
+  await pass();
+  assert.match(
+    await told(),
+    /Discord \(429\) received too many.* Next try from .* at 15:30\./,
+  );
+  await pass(10 * MINUTE);
+  add("Quiz", 20 * DAY);
+  await pass(79 * MINUTE);
+  assert.deepEqual(tries, [0]);
+  await pass(MINUTE);
+  assert.deepEqual(tries, [0, 90]);
+
+  // Asked to wait for years, it is tried again the next day.
+  failWith(new Problem("destinationBusy", "discord 429", 9000 * DAY));
+  await pass(90 * MINUTE);
+  inbox.act = () => {};
+  assert.deepEqual(await pass(DAY - MINUTE), []);
+  assert.equal((await pass(MINUTE)).length, 1);
+});
+
+test("a wait does not last when the clock of the computer goes back", async () => {
+  add("TP1", 7 * DAY);
+  failWith(new Problem("destinationBusy", "slack 429", HOUR));
+  await pass();
+  inbox.act = () => {};
+  assert.deepEqual(await pass(-MINUTE), []);
+  add("Quiz", 7 * DAY);
+  assert.equal((await pass(-3 * HOUR)).length, 1);
+});
+
+test("a refusal is not tried again before there is something new", async () => {
+  for (const code of [
+    "destinationNotSet",
+    "destinationRefused",
+    "recipientRefused",
+    "templateRefused",
+    "messageRefused",
+  ] as const) {
+    now += HOUR;
+    add(code, 7 * DAY);
+    const tries = failWith(new Problem(code, "telegram 403"));
+    await pass();
+    await watch(HOUR, 6 * HOUR);
+    assert.deepEqual(tries, [0], code);
+    assert.match(await told(), /Failures in a row: 1\. .*No other try until/);
+  }
+  now += HOUR;
+  add("Quiz", 7 * DAY);
+  inbox.act = () => {};
+  assert.equal((await pass()).flat().length, 6);
+
+  // Set up again, it is tried at once.
+  now += HOUR;
+  add("Exam", 7 * DAY);
+  failWith(new Problem("destinationRefused", "telegram 401"));
+  await pass();
+  inbox.act = () => {};
+  assert.deepEqual(await pass(HOUR), []);
+  await withDates(setting, ({ store }) =>
+    store.deliveries.forgetFailures("inbox"),
+  );
+  assert.equal((await pass()).length, 1);
+});
+
+test("a message is cut where the destination says, with a pause in between", async () => {
+  for (const name of ["TP1", "TP2", "TP3", "TP4", "TP5"]) add(name, 7 * DAY);
+  const small: Destination = {
+    name: "small",
+    pauseMs: 100,
+    fits: ({ items }) => items.length <= 2,
+    send: async ({ items }) => {
+      left.push([performance.now(), items.map(({ title }) => title)]);
+    },
+  };
+  const left: [number, string[]][] = [];
+  await passOf(setting, [small]);
+  assert.deepEqual(
+    left.map(([, titles]) => titles),
+    [["TP1", "TP2"], ["TP3", "TP4"], ["TP5"]],
+  );
+  const times = left.map(([at]) => at);
+  for (const [index, at] of times.slice(1).entries()) {
+    assert.ok(at - (times[index] ?? 0) >= 95, `${times}`);
+  }
+
+  // Even when nothing fits, each one leaves rather than none.
+  const picky: Destination = { ...small, name: "picky", fits: () => false };
+  left.length = 0;
+  await passOf(setting, [picky]);
+  assert.equal(left.length, 5);
+});
+
+test("another try has the same identifier, another message does not", async () => {
+  add("TP1", 7 * DAY);
+  const ids: string[] = [];
+  const picky: Destination = {
+    name: "picky",
+    send: async ({ id }) => {
+      ids.push(id);
+      if (ids.length < 3) throw new Problem("serviceFailed", "openbot 503");
+    },
+  };
+  for (let at = 0; at < 3; at++) {
+    await passOf(setting, [picky]);
+    now += HOUR;
+  }
+  add("Quiz", 7 * DAY);
+  await passOf(setting, [picky]);
+  assert.equal(ids.length, 4);
+  assert.match(ids[0] ?? "", /^[0-9a-f]{64}$/);
+  assert.equal(new Set(ids.slice(0, 3)).size, 1);
+  assert.notEqual(ids[3], ids[0]);
 });
 
 test("known dates are enough when Moodle is down, and their age is told", async () => {
