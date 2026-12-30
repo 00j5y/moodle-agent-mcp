@@ -68,15 +68,18 @@ export async function stopPrograms(
   programs: Program[],
   platform: NodeJS.Platform = process.platform,
   run: Run = runProgram,
-  timeoutMs?: number,
+  timeoutMs = 30_000,
 ): Promise<void> {
   if (programs.length === 0) return;
+  // For all of them: a system that does not answer must not take it each time.
+  const limit = Date.now() + timeoutMs;
   if (platform === "win32") {
     await run(POWERSHELL, powershell(stopScript(programs)), "", timeoutMs);
     return;
   }
   for (const { pid, command } of programs) {
     const asked = Date.now();
+    if (asked >= limit) return;
     const now =
       platform === "linux"
         ? commandOf(pid)
@@ -84,7 +87,7 @@ export async function stopPrograms(
             "/bin/ps",
             ["-ww", "-o", "command=", "-p", `${pid}`],
             "",
-            timeoutMs,
+            limit - asked,
           ).then((answer) => answer?.stdout);
     // macOS gives its numbers in turn: it takes far longer to come back to one.
     const isSame = now?.trimEnd() === command.trimEnd();

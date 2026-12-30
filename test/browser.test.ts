@@ -635,6 +635,28 @@ test("a number that now belongs to another program stops nothing", async (t) => 
   assert.doesNotMatch(scripts[0] ?? "", /exit|b\.exe/, "only numbers");
 });
 
+test("a system that does not answer is not waited for each time", async () => {
+  const programs = Array.from({ length: 50 }, (_, index) => ({
+    // No system gives such a number to a program.
+    pid: 99_999_900 + index,
+    startedAt: "",
+    command: "it --a",
+  }));
+  const given: number[] = [];
+  const silent = async (...args: Parameters<Run>) => {
+    const timeoutMs = args[3] ?? Number.NaN;
+    given.push(timeoutMs);
+    await sleep(Math.min(timeoutMs, 200));
+    return null;
+  };
+  const started = performance.now();
+  await stopPrograms(programs, "darwin", silent, 1_000);
+  assert.ok(performance.now() - started < 3_000, "one time for all of them");
+  assert.ok(given.length < programs.length);
+  assert.ok(given.every((ms) => ms > 0 && ms <= 1_000));
+  assert.ok((given.at(-1) ?? 0) < 1_000, "only what is left of it");
+});
+
 test("a name is looked for in the arguments of every program", async (t) => {
   const name = `browser-${process.pid}-Ab12`;
   const answer = (code: number | null, stdout = "") => ({
