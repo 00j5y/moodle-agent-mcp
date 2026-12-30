@@ -128,6 +128,26 @@ async function ask(command: string, args: string[]): Promise<string> {
   return (await execute(command, args, options)).stdout;
 }
 
+/**
+ * Makes these programs stand still, as if they were stuck. They do not end when
+ * they are asked to, only when they are stopped by force.
+ */
+export async function freeze(programs: Running[]): Promise<void> {
+  if (process.platform !== "win32") {
+    for (const { pid } of programs) process.kill(pid, "SIGSTOP");
+    return;
+  }
+  const pids = programs.map(({ pid }) => pid).join(",");
+  await powershell(`$ErrorActionPreference = 'Stop'
+Add-Type -Namespace Trial -Name System -MemberDefinition '
+[DllImport("ntdll.dll")]
+public static extern int NtSuspendProcess(System.IntPtr process);'
+Get-Process -Id ${pids} | ForEach-Object {
+  $result = [Trial.System]::NtSuspendProcess($_.Handle)
+  if ($result -ne 0) { throw "not suspended: $result" }
+}`);
+}
+
 /** Stops the programs whose arguments hold one of these, and sees them end. */
 export async function endAll(...texts: string[]): Promise<void> {
   const isOver = async () => {

@@ -157,6 +157,7 @@ async function signin(context: Context): Promise<void> {
     const cookies = await untilCancelled((signal) =>
       signIn(site, paths.folder, signal, {
         opened: () => say(messages.signInOpens(site.host)),
+        slow: () => say(messages.browserSlow),
         left: (profile) => say(messages.browserLeft(profile)),
         older: (profile) => say(messages.olderBrowserLeft(profile)),
       }),

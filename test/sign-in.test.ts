@@ -14,6 +14,7 @@ import { cli, type Home } from "./agent.ts";
 import {
   browserGone,
   browserOf,
+  closingsOf,
   dataOf,
   KEY_PLACE,
   onDesktop,
@@ -26,6 +27,7 @@ import {
 import type { FakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
 import {
+  freeze,
   isListening,
   onRealSystem,
   running,
@@ -108,6 +110,7 @@ const directly = (
     cancelled,
     {
       opened: () => {},
+      slow: () => {},
       left: (profile) => assert.fail(profile),
       older: (profile) => assert.fail(profile),
     },
@@ -281,6 +284,32 @@ test("signing in with a browser", {
           assert.ok(!home.files().some((path) => path.endsWith(".dmp")));
           assertNothingLeaked(moodle, home, said);
         }),
+    ),
+
+    t.test("goes away even with programs that are stuck", (t) =>
+      onDesktop(t, async (moodle, home) => {
+        moodle.signInByItself = false;
+        const controller = new AbortController();
+        const signingIn = directly(moodle, home, undefined, controller.signal);
+        const refused = assert.rejects(signingIn, { code: "cancelled" });
+        await until(
+          () => moodle.requests.some(({ path }) => path === "/cas/login"),
+          "the form",
+        );
+        const others = (await browserOf(home)).filter(({ arguments: given }) =>
+          /--(type|database)=/.test(given),
+        );
+        assert.ok(others.length > 1);
+        await freeze(others);
+        controller.abort();
+        await refused;
+        assert.deepEqual(profileFolders(home), []);
+        assert.deepEqual(await browserOf(home), [], "none is left");
+        const [closing] = closingsOf(home);
+        assert.ok(closing?.isErased);
+        // Windows may end some of them, stuck or not, with their browser.
+        if (process.platform !== "win32") assert.ok(closing.stopped.length > 0);
+      }),
     ),
 
     t.test("takes neither a wrong password nor a visitor for a sign-in", (t) =>

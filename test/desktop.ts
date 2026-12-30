@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { subscribe } from "node:diagnostics_channel";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { CLOSINGS, type Closing } from "../src/browser.ts";
 import { Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { endAll, running, until, windowTitles, withCleanup } from "./system.ts";
@@ -33,6 +35,7 @@ export async function trial(
   moodle.credentials.password = PASSWORD;
   moodle.signInByItself = true;
   const home = new Home();
+  home.env = reporting(home, home.env);
   const started = Date.now();
   const report = async () => {
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
@@ -58,6 +61,7 @@ export async function trial(
         throw error;
       } finally {
         over.abort();
+        for (const closing of closingsOf(home)) t.diagnostic(shown(closing));
       }
     },
     [
@@ -66,6 +70,7 @@ export async function trial(
       () => isWindows && home.file("vault.db") && home.run(["signout"]),
       () => moodle.close(),
       () => home.remove(),
+      () => rmSync(closingsFile(home), { force: true }),
     ],
     (text) => t.diagnostic(text),
   );
@@ -80,7 +85,7 @@ export function onDesktop(
   run: (moodle: FakeMoodle, home: Home) => Promise<void>,
 ): Promise<void> {
   return trial(t, async (moodle, home) => {
-    home.env = desktop(home);
+    home.env = reporting(home, desktop(home));
     await run(moodle, home);
   });
 }
@@ -143,6 +148,46 @@ function replaceIn(
   return { ...Object.fromEntries(kept), ...others };
 }
 
+/** Not in the home folder: many trials look at all that is there. */
+const closingsFile = (home: Home) => `${home.folder}.closings`;
+
+/** Has the commands tell how their browsers went away. */
+function reporting(home: Home, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const loaded = `--import=${new URL("closings.ts", import.meta.url).href}`;
+  return {
+    ...env,
+    NODE_OPTIONS: [env.NODE_OPTIONS, loaded].filter(Boolean).join(" "),
+    FAKE_CLOSINGS: closingsFile(home),
+  };
+}
+
+const ownClosings: Closing[] = [];
+subscribe(CLOSINGS, (closing) => {
+  ownClosings.push(closing as Closing);
+});
+
+/** How the browsers of a trial went away, with the command or without it. */
+export function closingsOf(home: Home): Closing[] {
+  const file = closingsFile(home);
+  const lines = existsSync(file) ? readFileSync(file, "utf8").split("\n") : [];
+  return [
+    ...ownClosings.filter(({ profile }) => profile.startsWith(home.folder)),
+    ...lines.filter(Boolean).map((line) => JSON.parse(line)),
+  ];
+}
+
+/** For the log: no path, and nothing of what was on the pages. */
+function shown(closing: Closing): string {
+  const { browserMs, wasStopped, othersMs, late, stopped, isErased } = closing;
+  return [
+    `closed: browser ${browserMs} ms${wasStopped ? " (stopped)" : ""}`,
+    `others ${othersMs} ms`,
+    `still there after the usual time: ${late.join(", ") || "none"}`,
+    `stopped: ${stopped.join(", ") || "none"}`,
+    `profile ${isErased ? "erased" : "LEFT"}`,
+  ].join("; ");
+}
+
 /** Its programs: the folder of the trial is in their arguments. */
 export const browserOf = (home: Home) => running(basename(home.folder));
 
@@ -168,7 +213,9 @@ export const profiles = (home: Home) =>
 async function situation(moodle: FakeMoodle, home: Home): Promise<string> {
   const programs = await browserOf(home);
   const kinds = programs.map(
-    ({ arguments: given }) => /--type=([\w-]+)/.exec(given)?.[1] ?? "main",
+    ({ arguments: given }) =>
+      /--type=([\w-]+)/.exec(given)?.[1] ??
+      (given.includes("--database=") ? "crashpad-handler" : "main"),
   );
   const requests = moodle.requests.map(
     ({ method, path, connector }) =>

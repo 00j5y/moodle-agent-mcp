@@ -346,6 +346,8 @@ destination: one answer on each line, in the order of the questions.`,
   signInOpens: (host: string) =>
     `A browser window opens on ${host}. Sign in there as usual: the window closes by itself. To give up, close it.`,
   signedIn: "Signed in. The session is saved, encrypted.",
+  browserSlow:
+    "The browser is slow to close. What is left of it is stopped, then erased: 30 seconds more at most.",
   browserLeft: (profile: string) =>
     `The temporary profile of the browser could not be erased: one of its programs may still be running. The next sign-in tries again. To do it now, close that browser and delete: ${profile}`,
   olderBrowserLeft: (profile: string) =>
@@ -804,6 +806,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   signInOpens: (host) =>
     `Une fenêtre de navigateur s'ouvre sur ${host}. S'y connecter comme d'habitude : elle se ferme toute seule. Pour abandonner, la fermer.`,
   signedIn: "Connecté. La session est enregistrée, chiffrée.",
+  browserSlow:
+    "Le navigateur tarde à se fermer. Ce qui en reste est arrêté, puis effacé : encore 30 secondes au plus.",
   browserLeft: (profile) =>
     `Le profil temporaire du navigateur n'a pas pu être effacé : un de ses programmes tourne peut-être encore. La prochaine connexion essaiera de nouveau. Pour le faire maintenant, fermer ce navigateur et supprimer : ${profile}`,
   olderBrowserLeft: (profile) =>

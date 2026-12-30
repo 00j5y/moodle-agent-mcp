@@ -34,6 +34,7 @@ export type Run = (
   command: string,
   args: string[],
   input?: string,
+  timeoutMs?: number,
 ) => Promise<Result | null>;
 
 /**
