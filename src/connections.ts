@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { CalendarLink } from "./calendar-link.ts";
+import { withoutSecret } from "./cleaning.ts";
 import { checkKey } from "./moodle-key.ts";
 import { Problem } from "./problem.ts";
 import { checkSession, Jar } from "./session.ts";
@@ -141,17 +142,15 @@ export class Connections {
     throw new Problem("signInAgain");
   }
 
-  /** Takes our secrets out of a text, in case Moodle repeats them. */
-  async hideSecrets(text: string): Promise<string> {
+  /** What takes our secrets out of a text, in case Moodle repeats them. */
+  async secretHider(): Promise<(text: string) => string> {
     const { calendar, session, key } = await this.vault.read();
     const link = this.#link ?? (calendar ? new CalendarLink(calendar) : null);
-    const secrets = (session?.cookies ?? []).map(({ value }) => value);
-    return [key?.token ?? "", ...secrets]
-      .filter(({ length }) => length >= MIN_SECRET)
-      .reduce(
-        (hidden, secret) => hidden.replaceAll(secret, "…"),
-        link?.hideIn(text) ?? text,
-      );
+    const cookies = (session?.cookies ?? []).map(({ value }) => value);
+    const secrets = [key?.token ?? "", ...cookies].filter(
+      ({ length }) => length >= MIN_SECRET,
+    );
+    return (text) => secrets.reduce(withoutSecret, link?.hideIn(text) ?? text);
   }
 
   /** Moodle has just refused this key: it will not be tried again. */

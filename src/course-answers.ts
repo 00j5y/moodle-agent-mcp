@@ -21,11 +21,19 @@ export class CourseAnswers {
   readonly #messages: Messages;
   readonly #zone: TimeZone;
   readonly #now: number;
+  readonly #hide: (text: string) => string;
 
-  constructor(messages: Messages, zone: TimeZone, now: number) {
+  /** `hide` takes the user's secrets out of a text that repeats them. */
+  constructor(
+    messages: Messages,
+    zone: TimeZone,
+    now: number,
+    hide = (text: string) => text,
+  ) {
     this.#messages = messages;
     this.#zone = zone;
     this.#now = now;
+    this.#hide = hide;
   }
 
   courses({ answer: courses }: Found<Course[]>, part = 1): string {
@@ -37,8 +45,8 @@ export class CourseAnswers {
     };
     const shown = courses.map((course) => ({
       id: course.id,
-      name: clean(course.name, MAX_NAME),
-      shortName: clean(course.shortName, MAX_NAME) || undefined,
+      name: this.#clean(course.name, MAX_NAME),
+      shortName: this.#clean(course.shortName, MAX_NAME) || undefined,
       period: this.#period(course),
       start: this.#date(course.start),
       end: this.#date(course.end),
@@ -138,11 +146,11 @@ export class CourseAnswers {
   #section(section: Section) {
     return {
       section: section.number,
-      name: clean(section.name, MAX_NAME),
+      name: this.#clean(section.name, MAX_NAME),
       insideSection: section.parent ?? undefined,
       hidden: section.isHidden || undefined,
-      restriction: clean(section.restriction, MAX_TEXT) || undefined,
-      summary: clean(section.summary, MAX_TEXT) || undefined,
+      restriction: this.#clean(section.restriction, MAX_TEXT) || undefined,
+      summary: this.#clean(section.summary, MAX_TEXT) || undefined,
     };
   }
 
@@ -155,15 +163,15 @@ export class CourseAnswers {
       readable: isKnown && item.isOpen,
       reason: item.isOpen ? undefined : unread.restricted,
       hidden: item.isHidden || undefined,
-      restriction: clean(item.restriction, MAX_TEXT) || undefined,
-      text: clean(item.text, MAX_TEXT) || undefined,
+      restriction: this.#clean(item.restriction, MAX_TEXT) || undefined,
+      text: this.#clean(item.text, MAX_TEXT) || undefined,
       dates: this.#dates(item.dates),
       files: files ? files.length : undefined,
     };
   }
 
   #name({ id, type, name }: Item) {
-    return { id, type, name: clean(name, MAX_NAME) };
+    return { id, type, name: this.#clean(name, MAX_NAME) };
   }
 
   /**
@@ -177,10 +185,12 @@ export class CourseAnswers {
     const mark = randomBytes(8).toString("hex");
     const pages = (
       document?.pages ?? (file || unread ? [] : [opened?.text ?? ""])
-    ).map(cleanLines);
+    ).map((text) => this.#hide(cleanLines(text)));
     const isNumbered = document?.numbered === true;
     const empty = pages.flatMap((text, index) => (text ? [] : [index + 1]));
-    const files = file ? [] : (opened?.files ?? []).map(shownName);
+    const files = file
+      ? []
+      : (opened?.files ?? []).map((file) => shownName(file, this.#hide));
     const address =
       item.type === "label"
         ? `/course/view.php?id=${course}`
@@ -188,14 +198,14 @@ export class CourseAnswers {
     const hasText = pages.some((text) => text);
     const header = {
       item: this.#name(item),
-      file: file ? shownName(file) : undefined,
+      file: file ? shownName(file, this.#hide) : undefined,
       address: site.page(address).href,
       message: unread
         ? this.#messages.unread[unread]
         : !file && !hasText && files.length === 0
           ? noInstructions
           : undefined,
-      restriction: clean(item.restriction, MAX_TEXT) || undefined,
+      restriction: this.#clean(item.restriction, MAX_TEXT) || undefined,
       dates: this.#dates(opened?.dates ?? []),
       pages: isNumbered ? document.total : undefined,
       pagesWithoutText:
@@ -253,13 +263,17 @@ export class CourseAnswers {
   #dates(dates: ItemDate[]): string[] | undefined {
     if (dates.length === 0) return undefined;
     return dates.slice(0, MAX_DATES).map((date) => {
-      if (typeof date === "string") return clean(date, MAX_NAME);
-      return `${clean(date.label, MAX_NAME)} ${this.#zone.toIso(date.at)}`;
+      if (typeof date === "string") return this.#clean(date, MAX_NAME);
+      return `${this.#clean(date.label, MAX_NAME)} ${this.#zone.toIso(date.at)}`;
     });
   }
 
   #date(instant: number | null): string | undefined {
     return instant === null ? undefined : this.#zone.toIso(instant);
+  }
+
+  #clean(text: string, maxLength: number): string {
+    return clean(text, maxLength, this.#hide);
   }
 
   /** What an answer can still hold once this is in it. */

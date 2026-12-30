@@ -60,14 +60,17 @@ export function createServer(
     });
   }
 
-  function answerCourses(
-    read: (courses: Courses, answers: CourseAnswers) => Promise<string[]>,
+  function answerCourses<T>(
+    read: (courses: Courses) => Promise<T>,
+    write: (answers: CourseAnswers, found: T) => string[],
   ) {
     return answer(async () => {
       const { connections, courses, settings } = open();
-      const answers = new CourseAnswers(messages, settings.zone, Date.now());
-      const texts = await read(courses, answers);
-      return Promise.all(texts.map((text) => connections.hideSecrets(text)));
+      const found = await read(courses);
+      const hide = await connections.secretHider();
+      const { zone } = settings;
+      const answers = new CourseAnswers(messages, zone, Date.now(), hide);
+      return write(answers, found).map(hide);
     });
   }
 
@@ -147,9 +150,10 @@ export function createServer(
       annotations,
     },
     ({ part }) =>
-      answerCourses(async (courses, answers) => [
-        answers.courses(await courses.list(), part),
-      ]),
+      answerCourses(
+        (courses) => courses.list(),
+        (answers, found) => [answers.courses(found, part)],
+      ),
   );
 
   server.registerTool(
@@ -171,14 +175,14 @@ export function createServer(
       annotations,
     },
     ({ course, section, part }) =>
-      answerCourses(async (courses, answers) => {
-        const found = await courses.content(course, section);
-        return [
+      answerCourses(
+        (courses) => courses.content(course, section),
+        (answers, found) => [
           section === undefined
             ? answers.course(found, course, part)
             : answers.section(found, course, section, part),
-        ];
-      }),
+        ],
+      ),
   );
 
   server.registerTool(
@@ -195,8 +199,9 @@ export function createServer(
       annotations,
     },
     ({ course, item, file, part }) =>
-      answerCourses(async (courses, answers) =>
-        answers.reading(await courses.read(course, item, file), course, part),
+      answerCourses(
+        (courses) => courses.read(course, item, file),
+        (answers, found) => answers.reading(found, course, part),
       ),
   );
 

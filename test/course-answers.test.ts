@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { withoutSecret } from "../src/cleaning.ts";
 import { CourseAnswers } from "../src/course-answers.ts";
 import type { Item, Section } from "../src/course-model.ts";
 import type { Reading } from "../src/courses.ts";
@@ -223,6 +224,59 @@ test("no answer is longer than an agent can read, and all of it can be asked", (
     [...all.matchAll(/^p(\d+) /gm)].map(([, number]) => Number(number)),
     numbers,
   );
+});
+
+test("a secret is taken out before a text is cut", () => {
+  const secret = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+  const hide = (text: string) => withoutSecret(text, secret);
+  const zone = new TimeZone("Europe/Paris");
+  const answers = new CourseAnswers(messages, zone, NOW, hide);
+  /** The longest piece of it that can be seen. */
+  const seen = (text: string) => {
+    let length = secret.length;
+    const starts = (length: number) =>
+      Array.from({ length: secret.length - length + 1 }, (_, start) =>
+        secret.slice(start, start + length),
+      );
+    while (starts(length).every((piece) => !text.includes(piece))) length -= 1;
+    return length;
+  };
+  // Wherever the limit falls, for a name, a summary and a part.
+  for (const max of [200, 500]) {
+    for (const shift of [1, 8, 16, 31]) {
+      const long = `${"x".repeat(max - shift)}${secret} suite`;
+      const given = [
+        section(1, [item({ name: long, text: long, restriction: long })], {
+          name: long,
+          summary: long,
+          restriction: long,
+        }),
+      ];
+      const found = { site, answer: given };
+      for (const text of [
+        answers.course(found, 2),
+        answers.section(found, 2, 1, 1),
+      ]) {
+        assert.ok(seen(text) < 8, `${max - shift}: ${seen(text)}`);
+      }
+    }
+  }
+  const pages = [`${`${"y".repeat(968)}${secret}`.repeat(60)} fin`];
+  let parts = 1;
+  for (let part = 1; part <= parts; part += 1) {
+    const answer = reading(pages);
+    const texts = answers.reading({ site, answer }, 2, part);
+    parts = JSON.parse(texts[0] ?? "").parts;
+    for (const text of texts) assert.ok(seen(text) < 8, `part ${part}`);
+  }
+  assert.ok(parts > 2);
+
+  // The document itself was cut in the middle of the secret.
+  for (const length of [31, 16, 8]) {
+    const cut = `voici ${secret.slice(0, length)}`;
+    assert.equal(withoutSecret(cut, secret), "voici …");
+  }
+  assert.equal(withoutSecret("voici 0a1b", secret), "voici 0a1b");
 });
 
 test("a long document is given in parts, with the number of each page", () => {

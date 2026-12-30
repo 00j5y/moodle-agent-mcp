@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { extractText } from "../src/documents.ts";
 import { formatOf } from "../src/formats.ts";
+import { MAX_LENGTH, PlainText } from "../src/plain-text.ts";
 import {
   lockedPdf,
   openDocument,
@@ -160,4 +161,15 @@ test("keeps the start of a very long text", async () => {
   assert.ok("pages" in extraction);
   assert.equal(extraction.pages[0]?.length, 2_000_000);
   assert.equal(extraction.isCut, true);
+});
+
+test("nothing is added to a text that is full, not even around a cell", () => {
+  // What hides the start of a secret looks for it at the very end.
+  const text = new PlainText();
+  text.add("x".repeat(MAX_LENGTH - 5));
+  text.startCell();
+  text.add("0a1b2c3d");
+  text.startCell();
+  text.add("4e5f6071");
+  assert.match(text.toString(), /x \| 0a1b2c3d$/);
 });

@@ -24,6 +24,7 @@ export class PlainText {
 
   /** Between the cells of a table. */
   startCell(): void {
+    if (this.isFull) return;
     if (this.#line.trim()) this.#line = `${this.#line.trimEnd()} | `;
   }
 
