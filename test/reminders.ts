@@ -72,8 +72,9 @@ export function withDates<T>(
 /**
  * When to pass, from `start` on: at a regular pace, and around each time in
  * `dues`, a minute before, at that time, and 3 minutes after, when the engine
- * no longer waits for a program that is still sending. The pace can then be
- * slow, and nothing leaves early, late or twice unseen.
+ * no longer waits for a program that is still sending. Something sent early,
+ * late or twice is seen around these times. What could leave for a short while
+ * only, between two passes, is not: the pace must suit what the test watches.
  */
 export function passTimes(
   start: number,

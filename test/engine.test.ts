@@ -389,7 +389,8 @@ test("quiet hours delay a message, but never past the deadline", async () => {
     ["At 23:00: In 30 minutes", "At 1:00: In 3 hours"],
   ]);
   const dues = [at("05-11T01:30"), at("05-11T05:00")];
-  assert.deepEqual(await watch(3 * HOUR, DAY, dues, settings), [
+  // A pass in each hour of the night: none can be left out of the quiet hours.
+  assert.deepEqual(await watch(HOUR, DAY, dues, settings), [
     ["05-11T01:30", ["At 6:30: In 3 hours"]],
     [
       "05-11T05:00",
