@@ -94,7 +94,7 @@ async function signout(context: Context): Promise<void> {
   if (given.length > 0) throw new Problem("badUsage");
   // What cannot be erased must not protect the rest. What runs by itself goes
   // first, then the link: a reading that starts from now on finds none.
-  const [startup] = await Promise.allSettled([turnOff(paths)]);
+  const [startup] = await Promise.allSettled([turnOff(context)]);
   const [keyProblem] = await Promise.allSettled([connections.vault.erase()]);
   const [dates, profiles, settings] = await Promise.allSettled([
     Store.erase(paths.dataFile),
@@ -102,7 +102,7 @@ async function signout(context: Context): Promise<void> {
     removeReminderSettings(paths.settingsFile),
     (async () => removeDatabase(paths.paceFile))(),
   ]);
-  for (const result of [startup, keyProblem, dates, profiles, settings]) {
+  for (const result of [keyProblem, dates, profiles, settings]) {
     if (result.status === "rejected") throw result.reason;
   }
   say(messages.signedOut);
@@ -110,6 +110,8 @@ async function signout(context: Context): Promise<void> {
   if (keyProblem.status === "fulfilled" && keyProblem.value) {
     say(messages.keyLeft);
   }
+  if (startup.status === "rejected") throw startup.reason;
+  if (startup.value === "unsure") throw new Problem("autostartUnsure");
   if (profiles.status === "fulfilled" && profiles.value.length > 0) {
     throw new Problem("profileLeft", profiles.value.join(", "));
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, symlinkSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { runProgram } from "../src/keychain.ts";
 import { ACCESS, FakeServices } from "./fake-services.ts";
@@ -167,6 +167,19 @@ test(
           .filter((path) => /autostart|service|plist/.test(path));
         assert.deepEqual(left, []);
         assert.match(await home.run(["status"]), /Automatic start: off\./);
+
+        // Our folder deleted by hand: what runs ends, and the system is told.
+        await home.run(["autostart", "on"]);
+        assert.equal(await systemKnows(), true);
+        rmSync(file);
+        await until(
+          async () => (await running(file)).length === 0,
+          "the end of the reminders",
+        );
+        rmSync(dirname(file), { recursive: true, maxRetries: 5 });
+        const again = await home.run(["autostart", "off"]);
+        assert.match(again, /Stopped, and removed/);
+        assert.equal(await systemKnows(), false);
         assert.equal(services.received.length, 0);
       },
       [

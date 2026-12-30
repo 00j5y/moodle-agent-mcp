@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -50,8 +51,10 @@ export class Systemd {
     });
   }
 
+  /** Even by a link to a file that is gone. */
   get isEnabled(): boolean {
-    return existsSync(join(this.folder, "enabled"));
+    const links: string[] = JSON.parse(this.#read("enabled") || "[]");
+    return links.some((path) => lstatSync(path, { throwIfNoEntry: false }));
   }
 
   /** What the program wrote: in the journal of the user, with the true one. */

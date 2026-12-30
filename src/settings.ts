@@ -90,7 +90,7 @@ function dataFolder(env: NodeJS.ProcessEnv): string {
 }
 
 /** Where each system keeps settings. On macOS, a hidden folder of the user. */
-function configFolder(env: NodeJS.ProcessEnv): string {
+export function configFolder(env: NodeJS.ProcessEnv): string {
   if (process.platform === "win32") {
     return env.APPDATA || join(homeFolder(env), "AppData", "Roaming");
   }

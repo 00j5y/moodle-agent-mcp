@@ -228,6 +228,7 @@ test("every command the texts give exists", () => {
     assert.deepEqual([...new Set(given)].sort(), [
       "--help",
       language === "en" ? "<command>" : "<commande>",
+      "autostart off",
       "calendar",
       "destination add discord",
       "destination add mail",

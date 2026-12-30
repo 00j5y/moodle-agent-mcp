@@ -94,7 +94,8 @@ export type ProblemCode =
   | "nothingToStart"
   | "autostartMissing"
   | "autostartRefused"
-  | "autostartFailed";
+  | "autostartFailed"
+  | "autostartUnsure";
 
 /** The answer may be another one in a while: what was given can be kept. */
 export function isPassing({ code, detail }: Problem): boolean {

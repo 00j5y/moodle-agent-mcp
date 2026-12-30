@@ -8,19 +8,45 @@ import { spawn } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
+  mkdirSync,
   openSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const folder = process.env.FAKE_SYSTEMD ?? "";
 const [user, action, ...args] = process.argv.slice(2);
-const link = join(folder, "enabled");
+const enabled = join(folder, "enabled");
 const pidFile = join(folder, "pid");
 appendFileSync(join(folder, "calls"), `${process.argv.slice(2).join(" ")}\n`);
 const is = (state: string) => existsSync(join(folder, state));
+
+/** What it keeps of a service: links to its file, for the next sessions. */
+const links: string[] = existsSync(enabled)
+  ? JSON.parse(readFileSync(enabled, "utf8"))
+  : [];
+const isLink = (path: string) =>
+  lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+/** When the file is gone, so is the service, for all but its links. */
+const [known = ""] = links.filter((path) => existsSync(path));
+
+function enable(unit: string): void {
+  const { XDG_CONFIG_HOME, HOME = "" } = process.env;
+  const user = join(XDG_CONFIG_HOME || join(HOME, ".config"), "systemd/user");
+  const paths = ["", "default.target.wants"].map((part) =>
+    join(user, part, basename(unit)),
+  );
+  for (const path of paths) {
+    if (isLink(path)) continue;
+    mkdirSync(dirname(path), { recursive: true });
+    symlinkSync(unit, path);
+  }
+  writeFileSync(enabled, JSON.stringify(paths));
+}
 
 function stop(code: number, message = ""): never {
   if (message) process.stderr.write(`${message}\n`);
@@ -77,21 +103,22 @@ if (is("refusing")) stop(1, "Access denied");
 if (action === "enable") {
   const [now, unit = ""] = args;
   if (now !== "--now" || !existsSync(unit)) stop(1, "Unit does not exist.");
-  writeFileSync(link, unit);
+  enable(unit);
   // What runs already is left as it is, even if its file changed.
   if (!is("idle") && !running()) start(unit);
 } else if (action === "disable") {
   if (is("holding")) stop(1, "Access denied");
-  const known = existsSync(link) ? readFileSync(link, "utf8") : "";
   if (basename(known) !== args[1]) stop(1, `Unit ${args[1]} does not exist.`);
-  rmSync(link);
+  for (const path of [...links, enabled]) rmSync(path, { force: true });
+  await end();
+} else if (action === "stop") {
   await end();
 } else if (action === "is-enabled") {
-  if (!existsSync(link)) stop(4, "not-found");
-  console.info("enabled");
+  console.info(known ? "enabled" : "not-found");
+  process.exit(known ? 0 : 4);
 } else if (action === "login") {
   // Not in the true one: the user opens a session.
-  if (existsSync(link)) start(readFileSync(link, "utf8"));
+  if (known) start(known);
 } else if (action === "logout") {
   await end();
 }

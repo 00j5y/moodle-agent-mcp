@@ -112,9 +112,11 @@ test(
     await ready();
     await on();
     const { pid } = systemd;
-    // As if its files were lost: it stops by itself.
+    // It stops by itself, and our files are gone, but the system keeps it.
     systemd.set("absent");
-    await off();
+    const said = await home.fail(["autostart", "off"]);
+    assert.match(said, /The system did not answer: it may still start this/);
+    assert.doesNotMatch(said, /^Stopped/m);
     assert.equal(isThere(pid), false);
     assert.deepEqual(files(), []);
   },

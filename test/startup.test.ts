@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { Result } from "../src/keychain.ts";
@@ -15,11 +22,18 @@ const STARTED = {
   file: "/data/été 100%/autostart.json",
 };
 
+/** What says where the system keeps what it starts: never the true ones. */
+const FOLDERS = ["HOME", "USERPROFILE", "XDG_CONFIG_HOME"];
+
 interface Call {
   command: string;
   args: string[];
   input: string;
 }
+
+const withLinks = {
+  skip: process.platform === "win32" && "a link takes an administrator there",
+};
 
 let home: Home;
 let before: NodeJS.ProcessEnv;
@@ -31,12 +45,11 @@ beforeEach(() => {
   calls = [];
   answer = () => ({});
   before = { ...process.env };
-  const { HOME, USERPROFILE } = home.env;
-  Object.assign(process.env, { HOME, USERPROFILE });
+  for (const name of FOLDERS) process.env[name] = home.env[name];
 });
 
 afterEach(() => {
-  for (const name of ["HOME", "USERPROFILE"]) {
+  for (const name of FOLDERS) {
     if (before[name] === undefined) delete process.env[name];
     else process.env[name] = before[name];
   }
@@ -99,6 +112,67 @@ test("on Linux, a service that stays is not told as removed", async () => {
   assert.equal(home.file(".service"), "");
 });
 
+test(
+  "on Linux, links to a file that is gone are found and removed",
+  withLinks,
+  async () => {
+    // The system may not have our variables: it then reads the usual folder.
+    for (const folder of [
+      process.env.XDG_CONFIG_HOME ?? "",
+      join(home.folder, ".config"),
+    ]) {
+      const wants = join(folder, "systemd", "user", "default.target.wants");
+      mkdirSync(wants, { recursive: true });
+      const ours = ["..", "."].map((part) =>
+        join(wants, part, "moodle-agent-mcp.service"),
+      );
+      const other = join(wants, "moodle-agent-mcp-2.service");
+      for (const link of [...ours, other]) symlinkSync("/gone/service", link);
+      assert.equal(await on("linux").isKnown(), true);
+      // What the true one says once the file is gone.
+      answer = ({ args }) =>
+        args.includes("is-enabled")
+          ? { code: 4, stdout: "not-found\n" }
+          : { code: args.includes("disable") ? 1 : 0 };
+      calls = [];
+      assert.equal(await on("linux").uninstall(), true);
+      assert.ok(said().includes("--user stop moodle-agent-mcp.service"));
+      assert.equal(await on("linux").isKnown(), false);
+      assert.deepEqual(readdirSync(wants), ["moodle-agent-mcp-2.service"]);
+    }
+  },
+);
+
+test("what the system still knows is asked to the system", async () => {
+  const { autostartFile } = readPaths(home.env);
+  for (const [stdout, known] of [
+    ["ours\r\n", true],
+    ["other\r\n", false],
+    ["none\r\n", false],
+  ] as const) {
+    answer = () => ({ stdout });
+    assert.equal(await on("win32").isKnown(), known, stdout);
+    assert.deepEqual(JSON.parse(calls.at(-1)?.input ?? ""), {
+      file: autostartFile,
+    });
+  }
+  assert.equal(await on("darwin").isKnown(), false);
+  await on("darwin").install(STARTED);
+  assert.equal(await on("darwin").isKnown(), true);
+  // Without an answer, nothing is sure.
+  for (const silent of [null, { code: null }] as const) {
+    answer = () => silent;
+    assert.equal(await on("win32").isKnown(), null);
+    for (const platform of ["win32", "darwin"] as const) {
+      assert.equal(await on(platform).uninstall(), false, platform);
+    }
+  }
+  answer = () => ({ code: 1, stderr: "Failed to connect to bus: No medium" });
+  assert.equal(await on("linux").uninstall(), false);
+  answer = () => null;
+  assert.equal(await on("linux").uninstall(), true, "no systemd, no start");
+});
+
 test("on macOS, an agent of this user holds the exact paths", async () => {
   // Known until it is stopped, and a little after.
   let left = 0;
@@ -117,12 +191,15 @@ test("on macOS, an agent of this user holds the exact paths", async () => {
   ]);
   assert.ok(calls.every(({ command }) => command === "/bin/launchctl"));
   const text = readFileSync(plist, "utf8");
-  const words = [...text.matchAll(/^ {4}<string>(.*)<\/string>$/gm)].map(
-    ([, word = ""]) =>
-      word
-        .replaceAll("&lt;", "<")
-        .replaceAll("&gt;", ">")
-        .replaceAll("&amp;", "&"),
+  const written = [...text.matchAll(/^ {4}<string>(.*)<\/string>$/gm)].map(
+    ([, word = ""]) => word,
+  );
+  assert.doesNotMatch(written.join(""), /[<>]/, "a tag for macOS");
+  const words = written.map((word) =>
+    word
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&amp;", "&"),
   );
   assert.deepEqual(words, [
     STARTED.node,
@@ -180,8 +257,12 @@ test("on Windows, a task of this user receives the exact paths", async () => {
     arguments: `"${STARTED.program}" "autostart" "start" "${STARTED.file}"`,
   });
   calls = [];
-  await on("win32").uninstall();
-  assert.match(calls[0]?.args.at(-1) ?? "", /Unregister-ScheduledTask/);
+  assert.equal(await on("win32").uninstall(), true);
+  const removal = calls[0]?.args.at(-1) ?? "";
+  assert.match(
+    removal,
+    /Unregister-ScheduledTask -TaskPath '\\' -TaskName 'moodle-agent-mcp' /,
+  );
   assert.deepEqual(home.files(), []);
 });
 

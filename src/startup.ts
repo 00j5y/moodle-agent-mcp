@@ -1,10 +1,10 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { POWERSHELL, type Result, type Run, runProgram } from "./keychain.ts";
 import { createPrivately, fileProblem } from "./private-file.ts";
 import { Problem } from "./problem.ts";
-import { homeFolder, type Paths } from "./settings.ts";
+import { configFolder, homeFolder, type Paths } from "./settings.ts";
 
 const NAME = "moodle-agent-mcp";
 const LABEL = `io.github.00j5y.${NAME}`;
@@ -25,24 +25,42 @@ export interface Started {
 export interface Startup {
   /** Starts it now too. */
   install(started: Started): Promise<void>;
-  /** Stops it too, where the system can. Does nothing when it is not there. */
-  uninstall(): Promise<void>;
+  /**
+   * Whether the system would start it, even when our own files are gone. Null
+   * when it does not answer.
+   */
+  isKnown(): Promise<boolean | null>;
+  /**
+   * Stops it too, where the system can. Does nothing when it is not there.
+   * Returns false when the system does not answer.
+   */
+  uninstall(): Promise<boolean>;
 }
 
 export function systemStartup(
-  { folder }: Paths,
+  { folder, autostartFile }: Paths,
   platform: NodeJS.Platform = process.platform,
   run: Run = runProgram,
 ): Startup {
   if (platform === "darwin") return launchAgent(run);
-  if (platform === "win32") return scheduledTask(run);
+  if (platform === "win32") return scheduledTask(autostartFile, run);
   return systemdService(join(folder, `${NAME}.service`), run);
 }
 
 /** A service of this user alone, in our folder: systemd only links to it. */
 function systemdService(unit: string, run: Run): Startup {
+  const service = `${NAME}.service`;
   const systemctl = (...args: string[]) =>
     run("systemctl", ["--user", ...args]);
+  // What tells systemd to start it: links to our file, in the folder that it
+  // reads. It may not have our variables.
+  const { XDG_CONFIG_HOME: _, ...usual } = process.env;
+  const links = [configFolder(process.env), configFolder(usual)].flatMap(
+    (folder) =>
+      ["", "default.target.wants"].map((part) =>
+        join(folder, "systemd", "user", part, service),
+      ),
+  );
   return {
     async install({ node, program, file }) {
       // Its `:` keeps every `$` as it is. Through a shell, since systemd takes no
@@ -71,20 +89,31 @@ WantedBy=default.target
       }
       accept("systemctl", result);
     },
+    isKnown: async () => links.some(isThere),
     async uninstall() {
-      const service = `${NAME}.service`;
+      let hasAnswered = true;
       const result = await systemctl("disable", "--now", service);
       if (result?.code !== 0) {
-        const { stdout = "" } = (await systemctl("is-enabled", service)) ?? {};
-        if (!/^(not-found)?$/.test(stdout.trim())) {
-          accept("systemctl", result);
-        }
+        const known = await systemctl("is-enabled", service);
+        const state = known?.stdout.trim();
+        if (state && state !== "not-found") accept("systemctl", result);
+        // Without systemd, nothing starts. An older one has no word for it.
+        hasAnswered =
+          !known || Boolean(state) || /no such file/i.test(known.stderr);
+        // Once our file is gone, it neither stops it nor removes the links.
+        if (links.some(isThere)) await systemctl("stop", service);
       }
-      rmSync(unit, { force: true });
+      for (const path of [...links, unit]) rmSync(path, { force: true });
       await systemctl("daemon-reload");
       await systemctl("reset-failed", service);
+      return hasAnswered;
     },
   };
+}
+
+/** Even a link to a file that is gone. */
+function isThere(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
 /** `%` has a meaning of its own there. */
@@ -130,14 +159,20 @@ ${words.map((word) => `    <string>${asXml(word)}</string>`).join("\n")}
       }
       accept("launchctl", result);
     },
+    // It is read at each login: without it, nothing starts.
+    isKnown: async () => existsSync(plist),
     async uninstall() {
       const result = await launchctl("bootout", service);
       const deadline = Date.now() + FORGET_MS;
-      while ((await launchctl("print", service))?.code === 0) {
+      for (;;) {
+        const known = await launchctl("print", service);
+        if (known?.code !== 0) {
+          rmSync(plist, { force: true });
+          return typeof known?.code === "number";
+        }
         if (Date.now() > deadline) return refuse("launchctl", result);
         await sleep(200);
       }
-      rmSync(plist, { force: true });
     },
   };
 }
@@ -159,18 +194,29 @@ $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -Ru
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
 Register-ScheduledTask -TaskName '${NAME}' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName '${NAME}'`;
-const UNINSTALL_TASK = `$ErrorActionPreference = 'Stop'
-if (Get-ScheduledTask -TaskName '${NAME}' -ErrorAction SilentlyContinue) {
-  Unregister-ScheduledTask -TaskName '${NAME}' -Confirm:$false
+/** Ours alone: this name, at the root. Another trouble than its absence stops. */
+const FIND_TASK = `$ErrorActionPreference = 'Stop'
+try {
+  $task = Get-ScheduledTask -TaskPath '\\' -TaskName '${NAME}'
+} catch {
+  if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }
+  'none'
+  exit 0
 }`;
+const KNOWN_TASK = `${FIND_TASK}
+$given = [Console]::In.ReadToEnd() | ConvertFrom-Json
+if ("$($task.Actions.Arguments)".Contains($given.file)) { 'ours' } else { 'other' }`;
+const UNINSTALL_TASK = `${FIND_TASK}
+Unregister-ScheduledTask -TaskPath '\\' -TaskName '${NAME}' -Confirm:$false`;
 
-function scheduledTask(run: Run): Startup {
-  async function call(script: string, input = "") {
-    const args = ["-NoProfile", "-NonInteractive", "-Command", script];
-    const result = await run(POWERSHELL, args, input);
-    if (!result) throw new Problem("autostartMissing");
-    accept("Register-ScheduledTask", result);
-  }
+/** A task has no file of its own to look at: the one that it gives us tells. */
+function scheduledTask(ours: string, run: Run): Startup {
+  const call = (script: string, input: object = {}) =>
+    run(
+      POWERSHELL,
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      asAscii(JSON.stringify(input)),
+    );
   return {
     async install({ node, program, file }) {
       // A program of the terminal keeps a window open: this one starts another
@@ -180,9 +226,20 @@ function scheduledTask(run: Run): Startup {
         command: node,
         arguments: words.map((word) => `"${word}"`).join(" "),
       };
-      await call(INSTALL_TASK, asAscii(JSON.stringify(given)));
+      const result = await call(INSTALL_TASK, given);
+      if (!result) throw new Problem("autostartMissing");
+      accept("Register-ScheduledTask", result);
     },
-    uninstall: () => call(UNINSTALL_TASK),
+    async isKnown() {
+      const result = await call(KNOWN_TASK, { file: ours });
+      return result?.code === 0 ? result.stdout.trim() === "ours" : null;
+    },
+    async uninstall() {
+      const result = await call(UNINSTALL_TASK);
+      if (typeof result?.code !== "number") return false;
+      accept("Unregister-ScheduledTask", result);
+      return true;
+    },
   };
 }
 

@@ -40,7 +40,7 @@ const FOLDERS = ["HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA"];
 
 /** Sends reminders without a terminal left open, from login to logout. */
 export async function autostart(context: Context): Promise<void> {
-  const { messages, paths, given, say } = context;
+  const { messages, given, say } = context;
   const [action, file, ...others] = given;
   // These two are for the system, not for the user.
   if (action === "start" && file && others.length === 0) return start(file);
@@ -48,8 +48,9 @@ export async function autostart(context: Context): Promise<void> {
   if (file !== undefined) throw new Problem("badUsage");
   if (action === "on") return turnOn(context);
   if (action !== "off") throw new Problem("badUsage");
-  const wasOn = await turnOff(paths);
-  say(wasOn ? messages.autostartOff : messages.autostartWasOff);
+  const stop = await turnOff(context);
+  if (stop === "unsure") throw new Problem("autostartUnsure");
+  say(stop === "done" ? messages.autostartOff : messages.autostartWasOff);
 }
 
 /** Whether this copy of the program is already at work. */
@@ -65,15 +66,28 @@ export async function turnOn(context: Context): Promise<void> {
   if (!hasServices(readReminderSettings(paths.settingsFile).destinations))
     throw new Problem("nothingToStart");
   say(messages.autostartStarts);
+  const { endedAt, problem } = await startAnew(context);
+  const zone = readTimeZone(process.env);
+  const present = new Presentation(messages, zone, Date.now());
+  say(messages.autostartOn(present.date(endedAt)));
+  if (problem) {
+    const { code, detail } = problem;
+    console.error(explain(messages, new Problem(code, detail)));
+  }
+}
+
+/** Gives its first pass. Leaves nothing behind when there is none. */
+async function startAnew(context: Context): Promise<LastPass> {
+  const { messages, paths } = context;
   const startup = systemStartup(paths);
   // The one of another copy of this program, or of an older Node.js. Even when
-  // our file was deleted, the system may still know it.
-  if (!(await turnOff(paths, startup))) await startup.uninstall();
+  // it is not of our folder, there is only one. A system that does not answer
+  // says so below.
+  if ((await turnOff(context, startup)) === "none") await startup.uninstall();
   const file = paths.autostartFile;
   const autostart = describeThis(messages.locale.startsWith("fr"));
-  let first: LastPass;
   try {
-    first = await untilCancelled(async (signal) => {
+    return await untilCancelled(async (signal) => {
       writeAutostart(file, autostart);
       const { node, program } = autostart;
       await startup.install({ node, program, file });
@@ -81,15 +95,8 @@ export async function turnOn(context: Context): Promise<void> {
     });
   } catch (error) {
     // The first trouble is the one to tell.
-    await turnOff(paths, startup).catch(() => {});
+    await turnOff(context, startup).catch(() => {});
     throw error;
-  }
-  const zone = readTimeZone(process.env);
-  const present = new Presentation(messages, zone, Date.now());
-  say(messages.autostartOn(present.date(first.endedAt)));
-  const { problem } = first;
-  if (problem) {
-    console.error(explain(messages, new Problem(problem.code, problem.detail)));
   }
 }
 
@@ -121,26 +128,32 @@ async function firstPass(
   }
 }
 
-/** Returns false when it was not on. */
+/** Unsure when the system does not say whether it still starts it. */
+export type Stop = "done" | "none" | "unsure";
+
 export async function turnOff(
-  paths: Paths,
+  { paths }: Pick<Context, "paths">,
   startup: Startup = systemStartup(paths),
-): Promise<boolean> {
+): Promise<Stop> {
   const file = paths.autostartFile;
-  const known = readAutostart(file);
-  if (readText(file) === null) return false;
-  // From here on, what runs stops by itself, and nothing can start again, even
-  // if the system refuses the rest.
-  const { node = "", program = "" } = known ?? {};
-  writeAutostart(file, { id: "", node, program, env: {} });
-  await startup.uninstall();
+  const isOurs = readText(file) !== null;
+  if (isOurs) {
+    // From here on, what runs stops by itself, and nothing can start again,
+    // even if the system refuses the rest.
+    const { node = "", program = "" } = readAutostart(file) ?? {};
+    writeAutostart(file, { id: "", node, program, env: {} });
+  }
+  // Our file may have been deleted by hand: the system does not know that.
+  const isKnown = isOurs || (await startup.isKnown());
+  const hasAnswered = isKnown ? await startup.uninstall() : isKnown !== null;
   const deadline = Date.now() + STOP_MS;
   while (isRunning(file)) {
     if (Date.now() > deadline) throw new Problem("storeBusy", file);
     await sleep(200);
   }
   removeAutostart(file);
-  return true;
+  if (!hasAnswered) return "unsure";
+  return isKnown ? "done" : "none";
 }
 
 /** Windows shows a window for a program of the terminal: this one has none. */
