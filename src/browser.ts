@@ -16,6 +16,7 @@ import { type Run, runProgram } from "./keychain.ts";
 import { createPrivately, fileProblem } from "./private-file.ts";
 import { Problem } from "./problem.ts";
 import {
+  commandOf,
   isInUse,
   listPrograms,
   programsWith,
@@ -86,8 +87,8 @@ export class Browser extends EventEmitter {
   readonly #startedAt = Date.now();
   #lastId = 0;
   #hadPage = false;
-  /** How the command lines of its programs start. */
-  #paths: string[] = [];
+  /** How the command lines of its other programs start. */
+  #helpers: string[] = [];
   #closing: Promise<void> | undefined;
 
   private constructor(
@@ -168,8 +169,7 @@ export class Browser extends EventEmitter {
         throw this.#failedAt("first page");
       });
     }
-    // A script that starts the browser has given it its place by now.
-    this.#paths = pathsOf(this.#program, this.#process.pid);
+    this.#helpers = helpersOf(this.#program, this.#profile);
     // Not in the arguments of the browser: other users could read them. The
     // answer comes with the page: a slow site must not look like a failure.
     const [page] = this.pages();
@@ -217,8 +217,8 @@ export class Browser extends EventEmitter {
     const started = Date.now();
     const limit = started + CLOSED_MS;
     // The first page may never have come.
-    if (this.#paths.length === 0) {
-      this.#paths = pathsOf(this.#program, this.#process.pid);
+    if (this.#helpers.length === 0) {
+      this.#helpers = helpersOf(this.#program, this.#profile);
     }
     const wasStopped = await this.#endBrowser();
     const ended = Date.now();
@@ -262,11 +262,16 @@ export class Browser extends EventEmitter {
    * one that saves crashes after all the others. One that is stuck never does,
    * and those that wait for it neither: past the usual time, they are stopped.
    * Any other program that has this profile in its arguments is left alone, and
-   * the profile with it.
+   * the profile with it: it can be the usual browser of the user. The main one of
+   * this window needs no such search: it was stopped as the one that was started.
+   * A script can stand between the two: it then ends once the others have.
    */
   async #eraseOnceUnused(limit: number, slow: () => void) {
     const name = basename(this.#profile);
+    // Browsers can follow the links that lead to it.
+    const profiles = [this.#profile, realPathOf(this.#profile)];
     const patience = Date.now() + CLOSING_MS;
+    let grace = 0;
     const late = new Set<string>();
     const stopped = new Set<string>();
     let isErased = false;
@@ -281,7 +286,7 @@ export class Browser extends EventEmitter {
       if (isLate) {
         const programs = programsWith(name, list ?? "");
         const own = programs.filter(({ command }) =>
-          isOfBrowser(command, this.#paths, name),
+          isHelper(command, this.#helpers, profiles),
         );
         if (stopped.size === 0) {
           for (const program of programs) {
@@ -289,11 +294,13 @@ export class Browser extends EventEmitter {
           }
           if (own.length > 0) slow();
         }
-        if (own.length === 0 || timeLeft() === 1) break;
+        if (timeLeft() === 1) break;
+        if (own.length === 0 && Date.now() > grace) break;
         for (const program of own) stopped.add(describe(program));
         await stopPrograms(own, undefined, undefined, timeLeft()).catch(
           () => {},
         );
+        if (own.length > 0) grace = Date.now() + HELD_MS;
       }
       await sleep(100);
     }
@@ -408,63 +415,99 @@ function newProfile(folder: string): string {
 }
 
 /**
- * How the command lines of the programs of a browser start. Empty when it is not
- * certain: none of them is then stopped by force.
+ * How the command lines of the other programs of a browser start, up to what its
+ * main program cannot have at this place, whatever it is given. Empty when it is
+ * not certain: none of them is then stopped by force.
  */
-export function pathsOf(
+export function helpersOf(
   program: string,
-  pid: number | undefined,
+  profile: string,
   platform: NodeJS.Platform = process.platform,
 ): string[] {
   try {
     if (platform === "linux") {
-      // What was started is often a script, that gives its place to the browser.
+      // What was started is often a script, or another program that starts the
+      // browser. Only the browser itself writes its number in its profile.
+      const pid = browserOf(profile) ?? Number.NaN;
+      if (!commandOf(pid).includes(basename(profile))) return [];
       const path = readlinkSync(`/proc/${pid}/exe`);
       return [
-        path,
+        // A browser that is given a type first is not a main one.
+        `${path} --type=`,
         // The ones that save crashes, in Chrome and Edge.
-        join(dirname(path), "chrome_crashpad_handler"),
-        join(dirname(path), "msedge_crashpad_handler"),
-      ].map((path) => `${path} `);
+        `${join(dirname(path), "chrome_crashpad_handler")} `,
+        `${join(dirname(path), "msedge_crashpad_handler")} `,
+      ];
     }
     const paths = [program, realpathSync.native(program)];
-    if (platform === "win32") return paths.map((path) => `${path} `);
-    // On macOS, each kind has its own program, in the folder of the application.
-    return paths.flatMap((path) => /^\/.*?\.app\//.exec(path)?.[0] ?? []);
+    if (platform === "win32") return paths.map((path) => `${path} --type=`);
+    // On macOS, they have programs of their own, away from the main one.
+    return paths.flatMap((path) => {
+      const [application] = /^\/.*?\.app\//.exec(path) ?? [];
+      return application ? [`${application}Contents/Frameworks/`] : [];
+    });
   } catch {
     return [];
   }
 }
 
 /**
- * Whether this is a program of the browser that uses this profile, and not one
- * that only has its path in its arguments, such as an editor or a search. The
- * path has no end of its own there: another address after it is not a part of it.
+ * Whether this is certainly one of these other programs, and one that uses this
+ * profile. Its path alone does not tell: the usual browser of the user can have
+ * the same, and anything in its arguments. macOS does not show where each one
+ * ends, nor does Linux once a browser has written them again: only a text made
+ * for it could then pass for an option, so two profiles are one too many.
  */
-export function isOfBrowser(
+export function isHelper(
   command: string,
-  paths: string[],
-  name: string,
+  helpers: string[],
+  profiles: string[],
+  platform: NodeJS.Platform = process.platform,
 ): boolean {
-  const given = `${comparable(command)} `;
-  const option = new RegExp(
-    ` --(user-data-dir|database)=((?! --| /| \\w:|://).)*[\\\\/]${name}([\\\\/]crashes)? `,
-  );
-  return (
-    option.test(given) &&
-    paths.some((path) => given.startsWith(comparable(path)))
-  );
+  const isWindows = platform === "win32";
+  const given = comparable(isWindows ? separated(command) : command, platform);
+  const line = given.replaceAll("\0", " ");
+  const isKnown = (start: string) =>
+    line.startsWith(comparable(start, platform));
+  if (!helpers.some(isKnown)) return false;
+  const end = given.includes("\0") ? "\0" : " ";
+  const text = `${given}${end}`;
+  const [, used, another] = text.split(`${end}--user-data-dir=`);
+  if (another !== undefined) return false;
+  return profiles.some((profile) => {
+    const path = comparable(profile, platform);
+    // The ones that save crashes only name a folder in it.
+    return used === undefined
+      ? text.includes(`${end}--database=${path}${isWindows ? "\\" : "/"}`)
+      : used.startsWith(`${path}${end}`);
+  });
 }
 
-/** PowerShell writes accents in another encoding, and Windows adds quotes. */
-function comparable(text: string): string {
-  return text.replaceAll('"', "").replace(/[^ -~]/g, "?");
+/** Ends each argument as Linux does. A quote after a backslash is a text. */
+function separated(command: string): string {
+  return command
+    .replace(/(?<!\\)(?:\\\\)*\\"/g, "?")
+    .replace(/"([^"]*)"|\s+/g, (_, quoted?: string) => quoted ?? "\0");
+}
+
+/** PowerShell writes accents in another encoding. The list has no line break. */
+function comparable(text: string, platform: NodeJS.Platform): string {
+  const shown = text.replace(/\s/g, " ").replace(/[^\0-~]/g, "?");
+  return platform === "win32" ? shown.toLowerCase() : shown;
+}
+
+function realPathOf(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
 }
 
 /** What it does in the browser, without any path. */
 function describe({ command }: { command: string }): string {
-  const [, type] = / --type=([\w-]+)/.exec(command) ?? [];
-  return type ?? (/ --database=/.test(command) ? "crashpad-handler" : "main");
+  const [, type] = /\W--type=([\w-]+)/.exec(command) ?? [];
+  return type ?? (/\W--database=/.test(command) ? "crashpad-handler" : "main");
 }
 
 /**
@@ -535,7 +578,7 @@ function isAlive(pid: number): boolean {
 }
 
 /** Only browsers that can be driven through a pipe. Downloads nothing. */
-function findBrowser(): string {
+export function findBrowser(): string {
   const chosen = process.env.MOODLE_AGENT_BROWSER?.trim();
   const found = (chosen ? [chosen] : knownBrowsers()).find(isUsable);
   if (!found) throw new Problem("browserMissing");

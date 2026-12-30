@@ -1,12 +1,15 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   createReadStream,
   createWriteStream,
   existsSync,
   mkdirSync,
+  rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +22,10 @@ import { fileURLToPath } from "node:url";
  * FAKE_PROGRAMS are its other programs, by their type. FAKE_END is how long they
  * take to end; until then, they write again and again if FAKE_WRITES is there,
  * or stand still if FAKE_STUCK is. The browser does not close when it is asked
- * to if FAKE_DEAF is there. FAKE_PATH is the path that these programs show.
+ * to if FAKE_DEAF is there, or only a little after all of these programs if it
+ * is "others". As a real one, it writes its number in its profile,
+ * unless FAKE_NAMELESS is there. FAKE_PATH is the path that these programs show: by
+ * default, as those of a real one do on Linux.
  */
 const given = (name: string) =>
   process.argv
@@ -36,7 +42,8 @@ const {
   FAKE_WRITES,
   FAKE_STUCK,
   FAKE_DEAF,
-  FAKE_PATH = process.execPath,
+  FAKE_NAMELESS,
+  FAKE_PATH,
 } = process.env;
 const CRASHES = "crashpad-handler";
 
@@ -46,6 +53,10 @@ function write(name: string) {
 }
 
 if (given("type") || given("database")) {
+  // A browser also writes their arguments again, as one text.
+  if (!FAKE_PATH && given("type")) {
+    process.title = [process.execPath, ...process.argv.slice(2)].join(" ");
+  }
   // Until the end of the main one.
   process.stdin.resume();
   await new Promise((resolve) => process.stdin.on("close", resolve));
@@ -59,18 +70,29 @@ if (given("type") || given("database")) {
   write("Preferences");
 } else {
   write("Visited");
+  // Windows has no such link.
+  if (!FAKE_NAMELESS && process.platform !== "win32") {
+    const link = join(profile, "SingletonLock");
+    symlinkSync(`computer-${process.pid}`, link);
+    process.on("exit", () => rmSync(link, { force: true }));
+  }
   const self = fileURLToPath(import.meta.url);
+  const others: Promise<unknown>[] = [];
   for (const type of FAKE_PROGRAMS.split(",")) {
     // As in a real one, this program has no type and names another folder.
     const options =
       type === CRASHES
         ? [`--database=${join(profile, "crashes")}`]
         : [`--type=${type}`, `--user-data-dir=${profile}`];
-    spawn(process.execPath, [self, ...options], {
-      argv0: FAKE_PATH,
+    const handler = join(dirname(process.execPath), "chrome_crashpad_handler");
+    const path = type === CRASHES ? handler : process.execPath;
+    const other = spawn(process.execPath, [self, ...options], {
+      argv0: FAKE_PATH ?? path,
       stdio: ["pipe", "ignore", "ignore"],
       detached: true,
-    }).unref();
+    });
+    other.unref();
+    others.push(once(other, "exit"));
   }
 
   const output = createWriteStream("", { fd: 4 });
@@ -102,6 +124,12 @@ if (given("type") || given("database")) {
       if (method === "Target.setDiscoverTargets") show("about:blank");
       if (method === "Page.navigate") goOn();
       if (method === "Browser.close" && !FAKE_DEAF) process.exit();
+      if (method === "Browser.close" && FAKE_DEAF === "others") {
+        Promise.all(others)
+          .then(() => sleep(1_000))
+          // `exit` would wait for the pipe, that is still being read.
+          .then(() => process.kill(process.pid, "SIGKILL"));
+      }
     }
   });
   input.on("end", () => process.exit());

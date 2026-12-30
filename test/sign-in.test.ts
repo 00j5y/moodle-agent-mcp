@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { isSnap } from "../src/browser.ts";
+import { findBrowser, isSnap } from "../src/browser.ts";
 import { checkSession } from "../src/session.ts";
 import { signIn } from "../src/sign-in.ts";
 import { MoodleSite } from "../src/site.ts";
@@ -27,6 +27,7 @@ import {
 import type { FakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
 import {
+  endAll,
   freeze,
   isListening,
   onRealSystem,
@@ -103,6 +104,7 @@ const directly = (
   home: Home,
   timeoutMs = 60_000,
   cancelled = new AbortController().signal,
+  left: (profile: string) => void = (profile) => assert.fail(profile),
 ) =>
   signIn(
     new MoodleSite(moodle.url),
@@ -111,7 +113,7 @@ const directly = (
     {
       opened: () => {},
       slow: () => {},
-      left: (profile) => assert.fail(profile),
+      left,
       older: (profile) => assert.fail(profile),
     },
     timeoutMs,
@@ -138,6 +140,36 @@ async function assertKeepsWaiting(
   await Promise.race([ended, sleep(GRACE_MS)]);
   controller.abort();
   await assert.rejects(signingIn, { code: "cancelled" });
+}
+
+/** A window that shows the form, and whose other programs are all stuck. */
+async function startFrozen(
+  moodle: FakeMoodle,
+  home: Home,
+  left?: (profile: string) => void,
+) {
+  moodle.signInByItself = false;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const signingIn = directly(moodle, home, undefined, signal, left);
+  signingIn.catch(() => {});
+  await until(
+    () => moodle.requests.some(({ path }) => path === "/cas/login"),
+    "the form",
+  );
+  const others = (await browserOf(home)).filter(({ arguments: given }) =>
+    /--(type|database)=/.test(given),
+  );
+  assert.ok(others.length > 1);
+  await freeze(others);
+  const [profile = ""] = profileFolders(home);
+  return {
+    profile,
+    cancel: () => {
+      controller.abort();
+      return signingIn;
+    },
+  };
 }
 
 async function assertCalendarWorks(moodle: FakeMoodle, home: Home) {
@@ -288,27 +320,78 @@ test("signing in with a browser", {
 
     t.test("goes away even with programs that are stuck", (t) =>
       onDesktop(t, async (moodle, home) => {
-        moodle.signInByItself = false;
-        const controller = new AbortController();
-        const signingIn = directly(moodle, home, undefined, controller.signal);
-        const refused = assert.rejects(signingIn, { code: "cancelled" });
-        await until(
-          () => moodle.requests.some(({ path }) => path === "/cas/login"),
-          "the form",
-        );
-        const others = (await browserOf(home)).filter(({ arguments: given }) =>
-          /--(type|database)=/.test(given),
-        );
-        assert.ok(others.length > 1);
-        await freeze(others);
-        controller.abort();
-        await refused;
+        const { cancel } = await startFrozen(moodle, home);
+        await assert.rejects(cancel(), { code: "cancelled" });
         assert.deepEqual(profileFolders(home), []);
         assert.deepEqual(await browserOf(home), [], "none is left");
         const [closing] = closingsOf(home);
         assert.ok(closing?.isErased);
         // Windows may end some of them, stuck or not, with their browser.
         if (process.platform !== "win32") assert.ok(closing.stopped.length > 0);
+      }),
+    ),
+
+    t.test("leaves the usual browser alone, whatever it is given", (t) =>
+      onDesktop(t, async (moodle, home) => {
+        const usual: ChildProcess[] = [];
+        const isRunning = ({ exitCode, signalCode }: ChildProcess) =>
+          exitCode === null && signalCode === null;
+        const left: string[] = [];
+        const { cancel, profile } = await startFrozen(moodle, home, (path) =>
+          left.push(path),
+        );
+        try {
+          for (const [name, page] of [
+            ["path", `./${basename(profile)}`],
+            ["text", `about:blank? --type=x --user-data-dir=${profile} y`],
+          ] as const) {
+            const folder = join(home.folder, `usual ${name}`);
+            const flags = [
+              "--no-first-run",
+              "--no-default-browser-check",
+              "--password-store=basic",
+              "--use-mock-keychain",
+              "--disable-background-networking",
+              "--disable-component-update",
+              "--disable-sync",
+              `--user-data-dir=${folder}`,
+            ];
+            usual.push(
+              spawn(findBrowser(), [page, ...flags], {
+                cwd: dirname(profile),
+                env: home.env,
+                stdio: "ignore",
+              }),
+            );
+            // It has its other programs too.
+            await until(
+              async () =>
+                (await running(folder)).some(({ arguments: given }) =>
+                  given.includes("--type=renderer"),
+                ),
+              "the usual browser",
+            );
+          }
+          await assert.rejects(cancel(), { code: "cancelled" });
+          assert.deepEqual(left, [profile], "named, not erased");
+          assert.ok(usual.every(isRunning), "still open");
+          const [closing] = closingsOf(home);
+          assert.ok(closing && !closing.isErased);
+          assert.ok(closing.late.includes("another"));
+          const others = (await running(basename(profile))).filter(
+            ({ pid }) => !usual.some((browser) => browser.pid === pid),
+          );
+          assert.deepEqual(others, [], "those of the window are stopped");
+          if (process.platform !== "win32") {
+            assert.ok(closing.stopped.length > 0);
+          }
+        } finally {
+          for (const browser of usual) browser.kill("SIGKILL");
+        }
+        await endAll(basename(home.folder));
+        // Signing out would rightly refuse it, as long as this test runs.
+        assert.deepEqual(profileFolders(home), left);
+        rmSync(profile, { recursive: true });
       }),
     ),
 

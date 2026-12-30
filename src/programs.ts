@@ -11,7 +11,7 @@ export interface Program {
   pid: number;
   /** When it started. Only Windows tells it. */
   startedAt: string;
-  /** Its path and its arguments. */
+  /** Its path and its arguments. Linux has a `\0` between them. */
   command: string;
 }
 
@@ -134,10 +134,11 @@ function listProc(): string {
 }
 
 /** Empty when it has ended. A program of the system itself has none. */
-function commandOf(pid: number): string {
+export function commandOf(pid: number): string {
   try {
     const command = readFileSync(`/proc/${pid}/cmdline`, "utf8");
-    return command.replace(/[\0\s]/g, " ").trim();
+    // The end of each argument tells an option from a text that looks like one.
+    return command.replace(/\s/g, " ").replace(/\0+$/, "").trim();
   } catch {
     return "";
   }

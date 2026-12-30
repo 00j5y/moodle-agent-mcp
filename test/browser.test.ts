@@ -7,6 +7,7 @@ import fs, {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -15,8 +16,8 @@ import { basename, dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { isOfBrowser, pathsOf, removeProfiles } from "../src/browser.ts";
-import type { Result } from "../src/keychain.ts";
+import { helpersOf, isHelper, removeProfiles } from "../src/browser.ts";
+import type { Result, Run } from "../src/keychain.ts";
 import {
   isInUse,
   listPrograms,
@@ -36,6 +37,7 @@ import type { FakeMoodle } from "./fake-moodle/server.ts";
 import { endAll, until } from "./system.ts";
 
 const CRASHES = "crashpad-handler";
+const isLinux = process.platform === "linux";
 const fake = fileURLToPath(new URL("fake-browser.ts", import.meta.url));
 
 /** One file to start, like a real one: Windows cannot do that with a script. */
@@ -45,23 +47,28 @@ const onUnix = {
 
 /**
  * Signs in with the fake browser. Once the command says this, sends it a signal:
- * by default, as a user who gives up.
+ * by default, as a user who gives up. With FAKE_LAUNCHER, what is started goes
+ * on until the browser has ended, instead of giving it its place.
  */
 async function signIn(
   moodle: FakeMoodle,
   home: Home,
   env: NodeJS.ProcessEnv,
   stopAt?: RegExp,
-  signal: NodeJS.Signals = "SIGINT",
+  signal: NodeJS.Signals | (() => unknown) = "SIGINT",
 ) {
-  // On macOS, a browser is an application: its programs are all in its folder.
+  // On macOS, a browser is an application, that holds its other programs.
   const application = join(home.folder, "Fake Browser.app", "Contents");
   const isMac = process.platform === "darwin";
   mkdirSync(join(application, "MacOS"), { recursive: true });
   const program = join(application, "MacOS", "browser");
   writeFileSync(
     program,
-    `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`,
+    `#!/bin/sh
+[ -n "$FAKE_LAUNCHER" ] || exec "${process.execPath}" "${fake}" "$@"
+"${process.execPath}" "${fake}" "$@"
+exit $?
+`,
   );
   chmodSync(program, 0o700);
   const child = spawn(
@@ -72,7 +79,7 @@ async function signIn(
         ...home.env,
         MOODLE_AGENT_BROWSER: program,
         DISPLAY: ":0",
-        ...(isMac && { FAKE_PATH: join(application, "Helpers", "helper") }),
+        ...(isMac && { FAKE_PATH: join(application, "Frameworks", "helper") }),
         ...env,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -85,7 +92,9 @@ async function signIn(
       said += text;
       // Only once: the second time is a stop by force.
       if (!isStopped && stopAt?.test(said)) {
-        isStopped = child.kill(signal);
+        isStopped = true;
+        if (typeof signal === "string") child.kill(signal);
+        else signal();
       }
     });
   }
@@ -204,6 +213,60 @@ test("a profile is erased for good, however the sign-in ends", {
       }),
     ),
 
+    t.test("started by a script that waits for it", (t) =>
+      trial(t, async (moodle, home) => {
+        const others = ["renderer", CRASHES];
+        const { code, said } = await signIn(moodle, home, {
+          ...(await session(moodle)),
+          FAKE_LAUNCHER: "1",
+          FAKE_PROGRAMS: others.join(","),
+          FAKE_DEAF: "others",
+        });
+        assert.equal(code, 0, said);
+        assert.match(said, /slow to close.*Signed in/s);
+        // Stopping the script does not stop the browser, that ends after them.
+        const [closing] = closingsOf(home);
+        assert.deepEqual(closing?.late.sort(), ["another", ...others].sort());
+        assert.deepEqual(closing?.stopped.sort(), others.sort());
+        assert.deepEqual(await browserOf(home), [], "none is left");
+        await assertNothingComesBack(home);
+      }),
+    ),
+
+    t.test(
+      "stops nothing when the browser is not known for certain",
+      { skip: !isLinux && "only Linux has to ask which one it is" },
+      (t) =>
+        trial(t, async (moodle, home) => {
+          const go = join(home.folder, "go");
+          const signingIn = signIn(moodle, home, {
+            ...(await session(moodle)),
+            FAKE_LAUNCHER: "1",
+            FAKE_NAMELESS: "1",
+            FAKE_STUCK: "1",
+            FAKE_WAIT: go,
+          });
+          await until(() => profileFolders(home).length > 0, "the profile");
+          const [profile = ""] = profileFolders(home);
+          // Another one, with the same program as the script.
+          const stranger = spawn(
+            "/bin/sh",
+            ["-c", "while :; do sleep 1; done", `--user-data-dir=${profile}`],
+            { argv0: "/bin/sh --type=x" },
+          );
+          writeFileSync(go, "");
+          const { code, said } = await signingIn;
+          assert.equal(code, 0, said);
+          assert.match(said, /could not be erased.*Signed in/s);
+          assert.ok(said.includes(profile), said);
+          assert.deepEqual(closingsOf(home)[0]?.stopped, []);
+          assert.equal(stranger.exitCode ?? stranger.signalCode, null);
+          assert.equal((await browserOf(home)).length, 2, "left alone");
+          await endAll(profile);
+          await home.run(["signout"]);
+        }),
+    ),
+
     t.test("the one of another sign-in is left alone", (t) =>
       trial(t, async (moodle, home) => {
         const go = join(home.folder, "go");
@@ -259,11 +322,18 @@ test("a profile is erased for good, however the sign-in ends", {
         });
         await until(() => profileFolders(home).length > 0, "the profile");
         const [profile = ""] = profileFolders(home);
-        // They have nothing to do with the browser, even the one that has the
-        // same program as this one: they look at its folder.
+        // They have nothing to do with this window, even the usual browser of
+        // the user, that has the same program: they look at its folder.
         const waits = "setInterval(() => {}, 1000)";
         const loop = "while :; do sleep 1; done";
+        const own = `--user-data-dir=${home.folder}`;
         const strangers = [
+          spawn(process.execPath, ["-e", waits, "--", own, `./${profile}`]),
+          spawn(process.execPath, [
+            "-e",
+            waits,
+            `what is --type=x --user-data-dir=${profile} please`,
+          ]),
           spawn(process.execPath, ["-e", waits, join(profile, "Default")]),
           spawn("/bin/sh", ["-c", `${loop} # b --user-data-dir=${profile}`]),
           spawn("/bin/sh", ["-c", loop, "x", `--user-data-dir=${profile}`]),
@@ -292,88 +362,203 @@ test("a profile is erased for good, however the sign-in ends", {
   ]);
 });
 
-test("only what is certainly a program of the browser is stopped", () => {
+test("only what is certainly another program of the window is stopped", () => {
   const name = "browser-12-Ab12Cd";
-  const systems = {
-    linux: {
-      paths: ["/opt/google/chrome/chrome ", "/opt/x/chrome_crashpad_handler "],
-      own: [
-        `/opt/google/chrome/chrome --type=gpu-process --user-data-dir=/a é/${name} --x`,
-        `/opt/x/chrome_crashpad_handler --database=/a b/${name}/crashes --url=`,
+  const linux = "/opt/google/chrome/chrome";
+  const crashes = "/opt/google/chrome/chrome_crashpad_handler";
+  const mac = "/Applications/Google Chrome.app/Contents";
+  const macMain = `${mac}/MacOS/Google Chrome`;
+  const macHelper = `${mac}/Frameworks/x/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)`;
+  const windows = '"C:\\Users\\Zoé\\Chrome\\chrome.exe"';
+  const systems: {
+    platform: NodeJS.Platform;
+    helpers: string[];
+    folders: string[];
+    own: (profile: string) => string[];
+    others: (profile: string) => string[];
+  }[] = [
+    {
+      platform: "linux",
+      helpers: [`${linux} --type=`, `${crashes} `],
+      folders: ["/p", "/home/zoé/a  b", '/a "b"', "/a ", "/a --b", "/a\nb"],
+      own: (profile) => [
+        // Written again by the browser, as one text, or as they were given.
+        `${linux} --type=renderer --a=, --user-data-dir=${profile} --x`,
+        `${linux} --type=zygote --user-data-dir=${profile}`,
+        `${linux}\0--type=utility\0--user-data-dir=${profile}\0--x`,
+        `${crashes}\0--monitor-self\0--database=${profile}/crashes\0--x=a b`,
+        `${crashes} --monitor-self --database=${profile}/crashes --x`,
       ],
-      others: [
-        "/opt/google/chrome/chrome --user-data-dir=/home/me/.config/chrome",
-        `/opt/google/chrome/chrome /a/${name}/index.html`,
-        `/opt/google/chrome/chrome --user-data-dir=/home/me /a/${name}`,
-        `/opt/google/chrome/chrome --user-data-dir=/home/me file:///a/${name}`,
-        `/opt/google/chrome/chrome --user-data-dir=/home/me --x /a/${name}`,
-        `/opt/google/chrome/chrome --user-data-dir=/a/${name}x`,
-        `/opt/google/chrome/chrome --user-data-dir=/a/x${name}`,
-        `/opt/google/chrome/chrome --user-data-dir=/a/${name}/Default`,
-        `/opt/google/chrome/chrome --user-data-dir=/b --log=/a/${name}`,
-        `/opt/google/chrome/chrome2 --user-data-dir=/a/${name}`,
-        `/usr/bin/grep -r -- --user-data-dir=/a/${name} /opt/google/chrome`,
-        `bash -c /opt/google/chrome/chrome --user-data-dir=/a/${name}`,
-        `vim /a/${name}/Default/Preferences`,
+      others: (profile) => [
+        // The main one of this window, and any other main one.
+        `${linux} --incognito --user-data-dir=${profile} about:blank`,
+        `${linux}\0--incognito\0--user-data-dir=${profile}\0about:blank`,
+        `${linux} --user-data-dir=/home/me/.config/x file://${profile}`,
+        `${linux} --user-data-dir=/home/me/x --app=file://${profile} `,
+        `${linux} https://x.test/?q=%20--user-data-dir=${profile}`,
+        `${linux} --profile-directory=Default --load-extension=${profile}`,
+        `${linux} --user-data-dir=/home/me/x ~${profile}`,
+        `${linux} --user-data-dir=/home/me/x ..${profile}`,
+        `${linux} --user-data-dir=/home/me/x ${profile.slice(1)}`,
+        `${linux} --user-data-dir=/home/me/x ./${name}`,
+        `${linux} --user-data-dir=/home/me/x ${profile}`,
+        `${linux} --user-data-dir=/home/me/x mailto:a@b?x=${profile}`,
+        `${linux} --user-data-dir=/home/me/x about:blank?/${name}`,
+        `${linux} --user-data-dir=/home/me/x -x=${profile}`,
+        `${linux} --disk-cache-dir=${profile}`,
+        `${linux} x --user-data-dir=${profile} --user-data-dir=/home/me/x`,
+        `${linux} what is « --user-data-dir=${profile} » please`,
+        `${linux} what is --type=renderer --user-data-dir=${profile} please`,
+        `${linux}\0--app=x --type=renderer\0--user-data-dir=${profile}`,
+        // Another one of another browser.
+        `${linux} --type=renderer --user-data-dir=/home/me/x`,
+        `${linux} --type=renderer --user-data-dir=${profile}x`,
+        `${linux} --type=renderer --user-data-dir=/x${profile}`,
+        `${linux} --type=renderer --user-data-dir=${profile}/Default`,
+        `${linux} --type=renderer --user-data-dir=/home/me/${name}`,
+        `${linux} --type=renderer --js-flags=--user-data-dir=${profile} --x`,
+        `${linux} --type=x --y=a --user-data-dir=${profile} --user-data-dir=/x`,
+        `${linux} --type=x --user-data-dir=${profile} --y --user-data-dir=/x`,
+        `${linux} --type=x --user-data-dir=/x --y=a --user-data-dir=${profile}`,
+        `${linux}\0--type=renderer\0--y=a --user-data-dir=${profile} \0--x`,
+        `${crashes}\0--database=/x\0--y=a --database=${profile}/crashes`,
+        `${crashes}\0--database=${profile}x/crashes`,
+        `${crashes}\0--user-data-dir=/x\0--database=${profile}/crashes`,
+        // Not a browser.
+        `/usr/bin/bash -c ${linux} --type=x --user-data-dir=${profile}`,
+        `/usr/bin/bash\0-c\0x\0--type=x\0--user-data-dir=${profile}`,
+        `${linux}-old --type=x --user-data-dir=${profile}`,
+        `/tmp/x${linux} --type=x --user-data-dir=${profile}`,
+        `strace ${linux} --type=x --user-data-dir=${profile}`,
+        `vim ${profile}/Default/Preferences`,
       ],
     },
-    darwin: {
-      paths: ["/Applications/Google Chrome.app/"],
-      own: [
-        `/Applications/Google Chrome.app/Contents/Frameworks/x/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --user-data-dir=/private/var/a b/${name} --y`,
-        `/Applications/Google Chrome.app/Contents/x/chrome_crashpad_handler --monitor-self --database=/var/${name}/crashes --url=`,
+    {
+      platform: "darwin",
+      helpers: [`${mac}/Frameworks/`],
+      folders: ["/var/folders/x", "/Users/zoé/Library/Application Support"],
+      own: (profile) => [
+        `${macHelper} --type=renderer --user-data-dir=${profile} --y`,
+        `${mac}/Frameworks/x/Helpers/chrome_crashpad_handler --monitor-self --database=${profile}/crashes --url=`,
       ],
-      others: [
-        `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --type=renderer`,
-        `/Applications/Notes.app/Contents/MacOS/Notes /var/${name}`,
-        `/usr/bin/open -a /Applications/Google Chrome.app/ --args --user-data-dir=/var/${name}`,
-      ],
-    },
-    win32: {
-      paths: ["C:\\Users\\Zoé\\Chrome\\chrome.exe "],
-      own: [
-        `"C:\\Users\\Zoé\\Chrome\\chrome.exe" --type=renderer --user-data-dir="D:\\a b\\${name}" /prefetch:4`,
-        `C:\\Users\\Zo\uFFFD\\Chrome\\chrome.exe --type=x "--user-data-dir=D:\\a b\\${name}"`,
-        `"C:\\Users\\Zoé\\Chrome\\chrome.exe" --database=D:\\a\\${name}\\crashes --x`,
-      ],
-      others: [
-        `"C:\\Windows\\notepad.exe" D:\\a\\${name}\\file`,
-        `"C:\\Windows\\cmd.exe" /c chrome.exe --user-data-dir=D:\\a\\${name}`,
-        `"C:\\Users\\Zoé\\Chrome\\chrome.exe" --profile-directory=Default`,
-        `"C:\\Users\\Zoé\\Chrome\\chrome.exe" --user-data-dir="D:\\me" D:\\a\\${name}`,
+      others: (profile) => [
+        `${macMain} --user-data-dir=${profile} about:blank`,
+        `${macMain} --user-data-dir=/Users/me/x ${profile}`,
+        `${macMain} --user-data-dir=/Users/me/x ${profile.slice(1)}`,
+        `${macMain} what is --type=renderer --user-data-dir=${profile} please`,
+        `${macMain} --type=renderer --user-data-dir=${profile}`,
+        `${macMain} ${mac}/Frameworks/ --user-data-dir=${profile}`,
+        `${macHelper} --type=renderer --user-data-dir=/Users/me/x`,
+        `/Applications/Google Chrome.app.bak/Contents/Frameworks/x --type=x --user-data-dir=${profile}`,
+        `/Applications/Notes.app/Contents/MacOS/Notes ${profile}`,
+        `/usr/bin/open -a ${macMain} --args --user-data-dir=${profile}`,
       ],
     },
-  };
-  for (const { paths, own, others } of Object.values(systems)) {
-    for (const command of own) {
-      assert.ok(isOfBrowser(command, paths, name), command);
-      assert.ok(!isOfBrowser(command, [], name), "the browser is not known");
-    }
-    for (const command of others) {
-      assert.ok(!isOfBrowser(command, paths, name), command);
+    {
+      platform: "win32",
+      helpers: ["C:\\Users\\Zoé\\Chrome\\chrome.exe --type="],
+      folders: ["D:\\p", "C:\\Users\\Zoé 😀\\a b", "D:\\a --b"],
+      own: (profile) => [
+        `${windows} --type=renderer --user-data-dir="${profile}" /prefetch:4`,
+        `${windows} --type=crashpad-handler "--user-data-dir=${profile}" /prefetch:4 "--database=${profile}\\Crashpad" "--metrics-dir=${profile}"`,
+        `${windows} --type=x "--database=${profile}\\crashes" --y`,
+        `${windows.toUpperCase()}  --type=x --user-data-dir="${profile}"`,
+        // As PowerShell writes the accents.
+        `${windows} --type=x "--user-data-dir=${profile}"`.replace(
+          /[^ -~]/g,
+          "\uFFFD",
+        ),
+      ],
+      others: (profile) => [
+        `${windows} --incognito --user-data-dir="${profile}" about:blank`,
+        `${windows} --user-data-dir="D:\\me" "${profile}"`,
+        `${windows} --user-data-dir="D:\\me" \\\\srv\\p\\${name}`,
+        `${windows} --user-data-dir="D:\\me" .\\p\\${name}`,
+        `${windows} --user-data-dir="D:\\me" "..\\p\\${name}"`,
+        `${windows} --single-argument https://x.test/ --user-data-dir=${profile}`,
+        `${windows} --user-data-dir="D:\\me" -- "x --user-data-dir=${profile}"`,
+        `${windows} -- --type=x "--user-data-dir=${profile}"`,
+        `${windows} "x --type=x" "--user-data-dir=${profile}"`,
+        `${windows} --type=x --y="a --user-data-dir=${profile} b"`,
+        `${windows} --type=x "--y=\\"a\\" --user-data-dir=${profile} b"`,
+        `${windows} --type=x "--y=\\" --user-data-dir=${profile} b"`,
+        `${windows} --type=x "--user-data-dir=${profile}x"`,
+        `${windows} --type=x "--user-data-dir=D:\\me" "--database=${profile}\\crashes"`,
+        `"C:\\Windows\\notepad.exe" ${profile}\\file`,
+        `"C:\\Windows\\cmd.exe" /c chrome.exe --type=x "--user-data-dir=${profile}"`,
+      ],
+    },
+  ];
+  for (const { platform, helpers, folders, own, others } of systems) {
+    for (const folder of folders) {
+      const profile = `${folder}${platform === "win32" ? "\\" : "/"}${name}`;
+      const known = (command: string, from = helpers, profiles = [profile]) =>
+        isHelper(command.replaceAll("\n", " "), from, profiles, platform);
+      for (const command of own(profile)) {
+        assert.ok(known(command), command);
+        assert.ok(known(command, helpers, ["/link", profile]), "its real path");
+        assert.ok(!known(command, []), "the browser is not known");
+      }
+      for (const command of others(profile)) {
+        assert.ok(!known(command), command);
+      }
     }
   }
 });
 
-test("the programs of a browser are known by its path", () => {
+test("the other programs of a browser are known by its path", async (t) => {
   const none = "/none/Google Chrome.app/Contents/MacOS/Google Chrome";
-  assert.deepEqual(pathsOf(none, undefined, "darwin"), []);
-  assert.deepEqual(pathsOf(none, undefined, "win32"), []);
-  assert.deepEqual(pathsOf(none, undefined, "linux"), []);
+  assert.deepEqual(helpersOf(none, "/p", "darwin"), []);
+  assert.deepEqual(helpersOf(none, "/p", "win32"), []);
+  assert.deepEqual(helpersOf(none, "/p", "linux"), []);
   // A script that starts one is not in the folder of an application.
-  assert.deepEqual(pathsOf(process.execPath, undefined, "darwin"), []);
+  assert.deepEqual(helpersOf(process.execPath, "/p", "darwin"), []);
   assert.ok(
-    pathsOf(process.execPath, undefined, "win32").includes(
-      `${process.execPath} `,
+    helpersOf(process.execPath, "/p", "win32").includes(
+      `${process.execPath} --type=`,
     ),
   );
-  if (process.platform === "linux") {
-    const folder = dirname(process.execPath);
-    assert.deepEqual(pathsOf("/usr/bin/a-script", process.pid), [
-      `${process.execPath} `,
-      `${folder}/chrome_crashpad_handler `,
-      `${folder}/msedge_crashpad_handler `,
+  if (process.platform !== "win32") {
+    const folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-helpers-"));
+    t.after(() => rmSync(folder, { recursive: true }));
+    const application = join(folder, "Fake Browser.app", "Contents");
+    const program = join(application, "MacOS", "browser");
+    mkdirSync(dirname(program), { recursive: true });
+    writeFileSync(program, "");
+    const known = helpersOf(program, "/p", "darwin");
+    assert.equal(known[0], `${application}/Frameworks/`);
+    assert.ok(
+      known.every((path) => path.endsWith(".app/Contents/Frameworks/")),
+    );
+  }
+  if (isLinux) {
+    // Known by the number it writes in its profile, not by what was started.
+    const folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-helpers-"));
+    t.after(() => rmSync(folder, { recursive: true }));
+    const waits = "console.log('ready'); setInterval(() => {}, 1000)";
+    const start = async (name: string) => {
+      const profile = join(folder, name);
+      const child = spawn(process.execPath, ["-e", waits, profile]);
+      t.after(() => child.kill("SIGKILL"));
+      await once(child.stdout, "data");
+      return child.pid;
+    };
+    const known = (name: string, pid?: number) => {
+      const profile = join(folder, name);
+      mkdirSync(profile);
+      if (pid) symlinkSync(`computer-${pid}`, join(profile, "SingletonLock"));
+      return helpersOf("/usr/bin/a-script", profile);
+    };
+    const bin = dirname(process.execPath);
+    assert.deepEqual(known("browser-1-Ab", await start("browser-1-Ab")), [
+      `${process.execPath} --type=`,
+      `${bin}/chrome_crashpad_handler `,
+      `${bin}/msedge_crashpad_handler `,
     ]);
+    assert.deepEqual(known("browser-1-No"), [], "it wrote nothing");
+    const other = await start("browser-1-Cd");
+    assert.deepEqual(known("browser-1-Ef", other), [], "not on this profile");
+    assert.deepEqual(known("browser-1-Gh", 99_999_999), [], "it has ended");
   }
 });
 
@@ -411,13 +596,14 @@ test("a number that now belongs to another program stops nothing", async (t) => 
   // It has ended: nothing to stop, and no failure.
   await stopPrograms([program], "darwin", async () => answer("it --a\n"));
 
-  if (process.platform === "linux") {
+  if (isLinux) {
     const child = await start();
     const list = (await listPrograms()) ?? "";
     const [own] = programsWith("it's this one", list).filter(
       ({ pid }) => pid === child.pid,
     );
     assert.ok(own);
+    assert.match(own.command, /\0it's this one$/, "each one ends");
     await stopPrograms([{ ...own, command: "another" }]);
     await sleep(50);
     assert.ok(isRunning(child));
