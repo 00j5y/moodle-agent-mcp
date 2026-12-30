@@ -8,7 +8,7 @@ const MAX_ANSWER = 20_000_000;
 
 const apart = new Apart(MAX_ANSWER);
 
-/** The text of a document. */
+/** The text of a document. `Apart` tells what its reader can still do. */
 export function extractText(
   data: Uint8Array,
   format: Format,

@@ -18,16 +18,19 @@ export type Failure = { refused: "tooHeavy" | "damaged" };
  * This is a second barrier, against a flaw in one of the libraries, and Node
  * does not make it complete:
  * - Node 22 and 24 leave it the network. Node 26 does not;
+ * - the first versions of Node 22 let it change the dates of a file;
  * - code that already runs there could get out of these limits, by starting
  *   a thread of its own.
  */
 export class Apart {
   readonly #maxAnswer: number;
+  readonly #program: string;
   #last: Promise<unknown> = Promise.resolve();
 
   /** Beyond `maxAnswer` bytes, an answer is "tooHeavy". */
-  constructor(maxAnswer: number) {
+  constructor(maxAnswer: number, program = PROGRAM) {
     this.#maxAnswer = maxAnswer;
+    this.#program = program;
   }
 
   /** `limitMs` does not count the time spent waiting for its turn. */
@@ -50,7 +53,7 @@ export class Apart {
       const { SystemRoot } = process.env;
       const child = spawn(
         process.execPath,
-        [...rights(), PROGRAM, kind, `${limitMs}`],
+        [...rights(), this.#program, kind, `${limitMs}`],
         {
           env: SystemRoot ? { SystemRoot } : {},
           stdio: ["pipe", "pipe", "ignore"],
@@ -86,10 +89,11 @@ export class Apart {
 function rights(): string[] {
   const library = fileURLToPath(import.meta.resolve("unpdf")).split(sep);
   const libraries = library.slice(0, library.indexOf("node_modules") + 1);
+  const readable = [fileURLToPath(new URL("..", import.meta.url))];
+  if (libraries.length > 0) readable.push(libraries.join(sep) + sep);
   return [
     "--permission",
-    `--allow-fs-read=${fileURLToPath(new URL("..", import.meta.url))}`,
-    `--allow-fs-read=${libraries.join(sep)}${sep}`,
+    ...readable.map((folder) => `--allow-fs-read=${folder}`),
     // To watch what the reading costs, and stop it.
     "--allow-worker",
     // It would write files whatever the permissions, on Node 22 and 24.
