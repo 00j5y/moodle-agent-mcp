@@ -1,4 +1,5 @@
 import type { Connections } from "./connections.ts";
+import { asTyped } from "./launch.ts";
 import type { Messages } from "./messages.ts";
 import type { Asker } from "./prompt.ts";
 import type { Paths } from "./settings.ts";
@@ -20,7 +21,7 @@ export interface Context {
 
 /** The command to copy: this very program, never a name to look up on npm. */
 export function commandLine(name: string): string {
-  return `node "${process.argv[1]}" ${name}`;
+  return `${asTyped(["node", process.argv[1] ?? ""])} ${name}`;
 }
 
 type Change = (secrets: Secrets) => void;

@@ -76,16 +76,22 @@ export function findProgram(
   return null;
 }
 
-/** To copy in a terminal of this system: there, it reads as `words` again. */
+/**
+ * To copy in a terminal of this system: there, it reads as `words` again. On
+ * Windows, that is PowerShell: no quotes are safe both there and in cmd.
+ */
 export function asTyped(
   words: string[],
   platform: NodeJS.Platform = process.platform,
 ): string {
   return words
     .map((word) => {
-      // PowerShell takes a bare `--` for itself.
+      // PowerShell takes a bare `--` or `,` for itself, and a curly quote for a
+      // straight one.
       if (platform === "win32") {
-        return /^(?!--$)[\w@%+=:,./\\-]+$/.test(word) ? word : `"${word}"`;
+        return /^(?!--$)[\w+=:./\\-]+$/.test(word)
+          ? word
+          : `'${word.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
       }
       return /^[\w@%+=:,./-]+$/.test(word)
         ? word

@@ -81,9 +81,12 @@ test("each agent is shown its command, and nothing is changed", async () => {
   const said = await home.run(["connect"]);
   assert.match(
     said,
-    /^Claude Code, in a terminal:\n {2}claude mcp add --scope user moodle /m,
+    /^Claude Code, in (?:a terminal|PowerShell):\n {2}claude mcp add --scope user moodle /m,
   );
-  assert.match(said, /^Codex, in a terminal:\n {2}codex mcp add moodle /m);
+  assert.match(
+    said,
+    /^Codex, in (?:a terminal|PowerShell):\n {2}codex mcp add moodle /m,
+  );
   assert.match(said, /^OpenBot, .*Marketplace > Apps/m);
   assert.match(
     said,
@@ -117,7 +120,7 @@ test("run with npx, nothing names a package of npm", async () => {
   assert.equal(given, 4, "for each agent, and in the command to run next");
   assert.doesNotMatch(said, /npx|-y\b/);
   const status = await home.run(["status"], "", npx);
-  assert.ok(status.includes(`node "${cli}" `), status);
+  assert.ok(status.includes(`${asTyped(["node", cli])} setup`), status);
   assert.doesNotMatch(status, /npx/);
 });
 
@@ -297,8 +300,46 @@ test("a command that is shown reads the same in a shell", withPrograms, () => {
   const typed = asTyped([process.execPath, "-e", print, "--", ...words]);
   const read = execFileSync("/bin/sh", ["-c", typed], { encoding: "utf8" });
   assert.deepEqual(JSON.parse(read), words);
-  assert.equal(
-    asTyped(["claude", "--", "C:\\Élodie M\\node.exe"], "win32"),
-    'claude "--" "C:\\Élodie M\\node.exe"',
-  );
 });
+
+test("a command that is shown reads the same in PowerShell", () => {
+  for (const [word, typed] of [
+    ["C:\\node.exe", "C:\\node.exe"],
+    ["C:\\Élodie M\\node.exe", "'C:\\Élodie M\\node.exe'"],
+    ["--", "'--'"],
+    ["", "''"],
+    ["$HOME", "'$HOME'"],
+    ["$(id)", "'$(id)'"],
+    ["a`nb", "'a`nb'"],
+    ["%PATH%", "'%PATH%'"],
+    ["l'été", "'l''été'"],
+    // It takes a curly quote for a straight one.
+    ["l\u2019été", "'l\u2019\u2019été'"],
+  ] as const) {
+    assert.equal(asTyped([word], "win32"), typed);
+  }
+});
+
+test(
+  "a command to run next can be copied, wherever this program is",
+  withPrograms,
+  async () => {
+    const odd = join(
+      home.folder,
+      "l'été $HOME $(touch pwned) `touch pwned` %d",
+    );
+    mkdirSync(odd);
+    const program = join(odd, "cli.ts");
+    symlinkSync(cli, program);
+    const say = (file: string, args: string[]) =>
+      execFileSync(file, args, {
+        encoding: "utf8",
+        cwd: home.folder,
+        env: home.env,
+      });
+    const status = say(process.execPath, [program, "status"]);
+    const [, typed = ""] = /: (node .*) setup$/m.exec(status) ?? [];
+    assert.match(say("/bin/sh", ["-c", `${typed} help`]), /connect/, status);
+    assert.equal(home.file("pwned"), "");
+  },
+);

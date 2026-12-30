@@ -327,6 +327,7 @@ Usage: ${run("<command>")}
       settings and their destinations from this computer. Turn autostart off.
 
 [site] is the address of Moodle, like https://moodle.example.org
+On Windows, the commands that this program shows are for PowerShell.
 
   --key-file   With setup, calendar, signin, key or destination add, on a
                computer without a keychain: keep the encryption key in a file
@@ -438,7 +439,7 @@ destination: one answer on each line, in the order of the questions.`,
   autostartUnknown: (problem: string) =>
     `Automatic start: state unknown. ${problem}`,
   connectWith: (name: string, command: string) =>
-    `${AGENT_TITLES[name]}, in a terminal:\n  ${command}`,
+    `${AGENT_TITLES[name]}, in ${process.platform === "win32" ? "PowerShell" : "a terminal"}:\n  ${command}`,
   connectOpenBot: (
     name: string,
     command: string,
@@ -890,6 +891,7 @@ Utilisation : ${run("<commande>")}
       rappels, leurs réglages et leurs destinations. Arrêter autostart.
 
 [site] est l'adresse de Moodle, comme https://moodle.example.org
+Sous Windows, les commandes que ce programme affiche sont pour PowerShell.
 
   --key-file   Avec setup, calendar, signin, key ou destination add, sur un
                ordinateur sans trousseau : garder la clé de chiffrement dans un
@@ -1004,7 +1006,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   autostartUnknown: (problem) =>
     `Démarrage automatique : état inconnu. ${problem}`,
   connectWith: (name, command) =>
-    `${AGENT_TITLES[name]}, dans un terminal :\n  ${command}`,
+    `${AGENT_TITLES[name]}, dans ${process.platform === "win32" ? "PowerShell" : "un terminal"} :\n  ${command}`,
   connectOpenBot: (name, command, args, variables) =>
     `OpenBot, sur l'ordinateur qui le fait tourner : Marketplace > Apps, puis ajouter un serveur MCP démarré par une commande.\n  Nom : ${name}\n  Commande : ${command}\n  Arguments :${listed(args, "aucun")}\n  Variables :${listed(variables, "aucune")}`,
   connectOne: (names) =>
