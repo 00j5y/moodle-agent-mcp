@@ -235,7 +235,7 @@ export async function sendInTime(
   const timeout = async () => {
     await sleep(timeoutMs, undefined, { signal: sent.signal });
     tooLate.abort();
-    throw new Problem("sendTimeout");
+    throw new Problem("sendTimeout", destination.name);
   };
   try {
     await Promise.race([destination.send(message, tooLate.signal), timeout()]);

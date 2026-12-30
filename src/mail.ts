@@ -1,4 +1,5 @@
 import SMTPConnection from "nodemailer/lib/smtp-connection";
+import { isUnproven } from "./http.ts";
 import { Problem } from "./problem.ts";
 import { asText, type Message } from "./reminder-message.ts";
 import { matching, type Service } from "./service.ts";
@@ -45,7 +46,7 @@ export const mail: Service = {
         const then = (next: () => void) => (error?: Error | null) =>
           error ? reject(error) : next();
         signal.addEventListener("abort", () =>
-          reject(new Problem("sendTimeout")),
+          reject(new Problem("sendTimeout", "mail")),
         );
         connection.on("error", reject);
         connection.connect(
@@ -113,7 +114,7 @@ function problemFrom(error: unknown): Problem {
   const reason = `${originalCode ?? code}`;
   const known = /^[A-Z0-9_]+$/.test(reason) ? reason : "";
   const detail = `mail ${status || known}`.trim();
-  if (code === "ETLS" || /CERT|SIGNATURE|TLS|SSL|^EPROTO$/.test(known)) {
+  if (code === "ETLS" || isUnproven(known)) {
     return new Problem("mailNotEncrypted", detail);
   }
   if (status >= 400 && status < 500)

@@ -312,6 +312,7 @@ test("one that fails, then hangs, does not hold the others back", async () => {
       ["inbox", 1, undefined],
     ],
   );
+  assert.equal(reports[1]?.problem?.detail, "hanging", "it can be named");
   assert.equal(othersWaited, false, "told to stop, long after the others");
   assert.ok(!readFileSync(setting.file).includes("secret of the service"));
   // Repaired, both catch up. The third one has nothing more to say.

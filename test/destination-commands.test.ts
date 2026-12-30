@@ -7,6 +7,7 @@ import { Home } from "./agent.ts";
 import { FakeMail } from "./fake-mail.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { ACCESS, FakeServices, type Posted, SECRETS } from "./fake-services.ts";
+import { IMPATIENT, preloaded } from "./fast-clock.ts";
 import { leaked } from "./leaks.ts";
 import { DAY, HOUR } from "./reminders.ts";
 
@@ -234,6 +235,29 @@ test("a service that asks for a pause is left alone, even by a test", async () =
   await home.fail(["destination", "test", "telegram"]);
   await home.fail(["destination", "test", "telegram"]);
   assert.equal(services.take().length, 1);
+});
+
+test("a service that does not answer is named, with what to do", async () => {
+  await add("slack");
+  event("TP1", DAY);
+  await home.run(["settings", "destinations", "slack"]);
+  home.env.NODE_OPTIONS += ` ${preloaded(IMPATIENT)}`;
+  const inFrench = { MOODLE_AGENT_LANG: "fr" };
+  const slow = async (command: string[], env = {}) => {
+    services.trouble("slack", "hangs");
+    return home.fail(command, "", env);
+  };
+  const testing = ["destination", "test", "slack"];
+  const english =
+    /Slack took too long to answer\. Check the Internet connection\..* try again later\.$/m;
+  const french =
+    /Slack a mis trop de temps à répondre\. Vérifier la connexion à Internet\..* réessayer plus tard\.$/m;
+  assert.match(await slow(testing), english);
+  assert.match(await slow(testing, inFrench), french);
+  const reminded = await slow(["remind"], inFrench);
+  assert.match(reminded, /^slack : un message n'est pas parti\./m);
+  assert.match(reminded, french);
+  assert.match(await home.run(["status"]), english);
 });
 
 test("once corrected, a destination gets what it had refused", async () => {

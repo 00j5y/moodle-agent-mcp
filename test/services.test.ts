@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:https";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -9,6 +11,7 @@ import { messagesFor } from "../src/messages.ts";
 import { Problem, type ProblemCode } from "../src/problem.ts";
 import type { Message } from "../src/reminder-message.ts";
 import { explain } from "../src/status.ts";
+import { certificateFor } from "./certificate.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import {
   ACCESS,
@@ -53,6 +56,7 @@ const MESSAGE: Message = {
   notes: ["A note."],
 };
 
+const systemFetch = globalThis.fetch;
 let services: FakeServices;
 let access: Partial<Record<string, Record<string, string>>>;
 
@@ -456,7 +460,8 @@ test("a service that is slow or cut does not hold the message for ever", async (
   await Promise.all(
     POSTED.map(async (name) => {
       services.trouble(name, "hangs", "cuts", "cuts midway");
-      assert.equal((await problemOf(name, 300)).code, "sendTimeout", name);
+      const slow = await problemOf(name, 300);
+      assert.deepEqual([slow.code, slow.detail], ["sendTimeout", name]);
       for (const how of ["cut", "cut midway"]) {
         const problem = await problemOf(name);
         assert.equal(problem.code, "serviceUnreachable", `${name} ${how}`);
@@ -468,6 +473,68 @@ test("a service that is slow or cut does not hold the message for ever", async (
   );
   const slow = services.received.filter(({ gaveUp }) => gaveUp);
   assert.equal(slow.length, POSTED.length, "nothing is left open");
+});
+
+test("a service that cannot prove who it is gets nothing", async () => {
+  const { fetch } = globalThis;
+  let received = 0;
+  const server = createServer(certificateFor("localhost"), (_, res) => {
+    received++;
+    res.end("ok");
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address() as AddressInfo;
+  globalThis.fetch = (input, init) =>
+    systemFetch(
+      `https://localhost:${port}${new URL(`${input}`).pathname}`,
+      init,
+    );
+  try {
+    for (const name of POSTED) {
+      const problem = await problemOf(name);
+      assert.deepEqual(
+        [problem.code, problem.detail],
+        ["serviceNotProven", `${name} DEPTH_ZERO_SELF_SIGNED_CERT`],
+      );
+    }
+  } finally {
+    globalThis.fetch = fetch;
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+  }
+  assert.equal(received, 0);
+});
+
+test("what to do depends on why a service cannot be reached", async (t) => {
+  let code = "";
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("fetch failed", { cause: { code } });
+  });
+  const said = async (language: string) =>
+    explain(messagesFor(language, String), await problemOf("slack"));
+  for (code of [
+    "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+    "SELF_SIGNED_CERT_IN_CHAIN",
+    "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+    "CERT_HAS_EXPIRED",
+    "CERT_NOT_YET_VALID",
+    "ERR_TLS_CERT_ALTNAME_INVALID",
+    "ERR_SSL_WRONG_VERSION_NUMBER",
+  ]) {
+    const [english, french] = [await said("en"), await said("fr")];
+    assert.ok(english.startsWith(`Slack (${code}) `), english);
+    assert.match(
+      english,
+      /date and the time of this computer.*network.*schools/,
+    );
+    assert.ok(french.startsWith(`Slack (${code}) `), french);
+    assert.match(french, /date et l'heure de cet ordinateur.*réseau.*écoles/);
+    assert.doesNotMatch(`${english}${french}`, /Internet/);
+  }
+  for (code of ["ENOTFOUND", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT"]) {
+    assert.match(await said("en"), /cannot be reached.*Internet connection/);
+    assert.match(await said("fr"), /injoignable.*connexion à Internet/);
+  }
 });
 
 test("a service cannot send the message elsewhere", async () => {

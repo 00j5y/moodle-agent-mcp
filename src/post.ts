@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { networkCode, USER_AGENT } from "./http.ts";
+import { isUnproven, networkCode, USER_AGENT } from "./http.ts";
 import { Problem, type ProblemCode } from "./problem.ts";
 import type { ServiceName } from "./reminder-settings.ts";
 
@@ -69,9 +69,12 @@ export async function post(
     return { isOk: ok, status, text, json, waitMs: waitAsked(response, json) };
   } catch (error) {
     if (error instanceof Problem) throw error;
-    if (signal.aborted) throw new Problem("sendTimeout");
+    if (signal.aborted) throw new Problem("sendTimeout", service);
     const code = networkCode(error);
-    throw new Problem("serviceUnreachable", `${service} ${code}`.trim());
+    throw new Problem(
+      isUnproven(code) ? "serviceNotProven" : "serviceUnreachable",
+      `${service} ${code}`.trim(),
+    );
   }
 }
 

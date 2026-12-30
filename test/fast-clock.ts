@@ -6,6 +6,14 @@ export function preloaded(code: string): string {
   return `--import=data:text/javascript,${encodeURIComponent(code)}`;
 }
 
+/** Loaded before the command: a service has half a second, not 30, to answer. */
+export const IMPATIENT = `
+import timers from "node:timers/promises";
+import { syncBuiltinESMExports } from "node:module";
+const sleep = timers.setTimeout;
+timers.setTimeout = (ms, ...rest) => sleep(ms === 30_000 ? 500 : ms, ...rest);
+syncBuiltinESMExports();`;
+
 /**
  * Loaded before the command: 5 minutes pass at each wait between two passes.
  * After so many waits, the user stops it.

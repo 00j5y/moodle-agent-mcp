@@ -93,6 +93,11 @@ function networkProblem(error: unknown): Problem {
     : new Problem("network", networkCode(error));
 }
 
+/** Whether the other end could not prove who it is, or did not encrypt. */
+export function isUnproven(code: string): boolean {
+  return /CERT|SIGNATURE|TLS|SSL|^EPROTO$/.test(code);
+}
+
 /** The error code only: messages from `fetch` can quote the address. */
 export function networkCode(error: unknown): string {
   const { cause } = (error ?? {}) as { cause?: { code?: unknown } };

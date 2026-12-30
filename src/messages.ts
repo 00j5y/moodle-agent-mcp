@@ -511,7 +511,8 @@ destination: one answer on each line, in the order of the questions.`,
     unknownDeadline: () =>
       "No known deadline has this id, so nothing was marked. Call upcoming_deadlines to get the right one.",
     sendFailed: () => "It could not be sent.",
-    sendTimeout: () => "It took too long to be sent.",
+    sendTimeout: (detail) =>
+      `${serviceIn(detail, "The mail server")} took too long to answer. Check the Internet connection. If it works, ${nameIn(detail) === "mail" ? `check the name and the port of the server, often 465 or 587: ${run("destination add mail")}` : "the service is slow for now: try again later."}`,
 
     unknownDestination: () =>
       `This destination does not exist. Those to add are: ${serviceNames}.`,
@@ -535,6 +536,8 @@ destination: one answer on each line, in the order of the questions.`,
       `${serviceIn(detail, "The mail server")} has a problem for now.${nameIn(detail) === "openbot" ? " The computer that runs it may be off, or the routine deleted." : ""}`,
     serviceUnreachable: (detail) =>
       `${serviceIn(detail, "The mail server")} cannot be reached. Check the Internet connection${nameIn(detail) === "mail" ? " and the name of the server" : ""}.`,
+    serviceNotProven: (detail) =>
+      `${serviceIn(detail, "The mail server")} could not prove who it is, so nothing was sent. Check the date and the time of this computer. If they are right, the network may inspect what goes through it, as in some schools and companies: try from another network.`,
     serviceRedirected: (detail) =>
       `${serviceIn(detail, "The mail server")} asked to send the message to another address, which was not done.`,
   } as Record<ProblemCode, (detail: string) => string>,
@@ -966,7 +969,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     unknownDeadline: () =>
       "Aucune échéance connue n'a cet identifiant : rien n'a été marqué. Appeler upcoming_deadlines pour avoir le bon.",
     sendFailed: () => "L'envoi n'a pas abouti.",
-    sendTimeout: () => "L'envoi a pris trop de temps.",
+    sendTimeout: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} a mis trop de temps à répondre. Vérifier la connexion à Internet. Si elle fonctionne, ${nameIn(detail) === "mail" ? `vérifier le nom et le port du serveur, souvent 465 ou 587 : ${run("destination add mail")}` : "le service est lent pour le moment : réessayer plus tard."}`,
 
     unknownDestination: () =>
       `Cette destination n'existe pas. Celles à ajouter sont : ${serviceNames}.`,
@@ -990,6 +994,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
       `${serviceIn(detail, "Le serveur de mail")} a un problème pour le moment.${nameIn(detail) === "openbot" ? " L'ordinateur qui le fait tourner est peut-être éteint, ou la routine supprimée." : ""}`,
     serviceUnreachable: (detail) =>
       `${serviceIn(detail, "Le serveur de mail")} est injoignable. Vérifier la connexion à Internet${nameIn(detail) === "mail" ? " et le nom du serveur" : ""}.`,
+    serviceNotProven: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} n'a pas pu prouver son identité : rien n'a été envoyé. Vérifier la date et l'heure de cet ordinateur. Si elles sont justes, le réseau inspecte peut-être ce qui passe, comme dans certaines écoles et entreprises : essayer depuis un autre réseau.`,
     serviceRedirected: (detail) =>
       `${serviceIn(detail, "Le serveur de mail")} a demandé d'envoyer le message à une autre adresse, ce qui n'a pas été fait.`,
   },

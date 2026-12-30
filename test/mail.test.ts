@@ -229,8 +229,14 @@ test("a mail server that is slow or cuts does not hold anything", async () => {
     server.troubles[step] = { hangs: true };
     const before = Date.now();
     const slow = await problemOf(address, { timeoutMs: 300 });
-    assert.equal(slow.code, "sendTimeout", `slow at ${step}`);
+    assert.deepEqual([slow.code, slow.detail], ["sendTimeout", "mail"], step);
     assert.ok(Date.now() - before < 2000, `slow at ${step}`);
+    for (const [language, text] of [
+      ["en", /^The mail server took .*Internet.* port .*destination add mail$/],
+      ["fr", /^Le serveur de mail a .*Internet.* port .*destination add mail$/],
+    ] as const) {
+      assert.match(explain(messagesFor(language, String), slow), text);
+    }
     delete server.troubles[step];
     // Nothing goes on behind the back of the user.
     for (let i = 0; server.open > 0 && i < 100; i++) {

@@ -80,6 +80,7 @@ export type ProblemCode =
   | "mailNotEncrypted"
   | "serviceFailed"
   | "serviceUnreachable"
+  | "serviceNotProven"
   | "serviceRedirected";
 
 /** The answer may be another one in a while: what was given can be kept. */
