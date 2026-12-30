@@ -2,7 +2,7 @@ import { Store } from "../src/store.ts";
 import { Turns } from "./writers.ts";
 
 /** Writes whole readings one after the other until it is killed. */
-const [, , file = "", name = ""] = process.argv;
+const [, , file = "", length = "", name = ""] = process.argv;
 
 const turns = new Turns();
 await Store.use(file, async (store) => {
@@ -21,7 +21,7 @@ await Store.use(file, async (store) => {
     const events = Array.from({ length: 300 }, (_, index) => ({
       uid: `${index}`,
       title: `${name}${turn}`,
-      description: "x".repeat(200),
+      description: "x".repeat(Number(length)),
       course: "",
       start: "2027-03-26",
       end: null,

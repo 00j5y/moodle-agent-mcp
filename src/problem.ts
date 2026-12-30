@@ -13,6 +13,7 @@ export type ProblemCode =
   | "notCalendar"
   | "truncated"
   | "unexpected"
+  | "cannotStart"
   | "storeUnreadable"
   | "storeTooNew"
   | "storeNotPrivate"
@@ -22,6 +23,7 @@ export type ProblemCode =
   | "keychainMissing"
   | "keychainRefused"
   | "keyPlace"
+  | "keyLeft"
   | "vaultKeyMissing"
   | "vaultDamaged"
   | "badSite"
@@ -48,7 +50,16 @@ export type ProblemCode =
   | "cancelled"
   | "badUsage"
   | "secretInArguments"
-  | "secretMissing";
+  | "secretMissing"
+  | "busy"
+  | "coursesNotSet"
+  | "signInAgain"
+  | "keyNotEnough"
+  | "notAllowed"
+  | "pageUnknown"
+  | "pageTooHeavy"
+  | "unknownSection"
+  | "unknownItem";
 
 /** The answer may be another one in a while: what was given can be kept. */
 export function isPassing({ code, detail }: Problem): boolean {

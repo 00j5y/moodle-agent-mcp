@@ -252,17 +252,22 @@ export function runProgram(
       killSignal: "SIGKILL",
       windowsHide: true,
     });
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") resolve(null);
+      else if (child.pid === undefined) {
+        reject(new Problem("cannotStart", error.code));
+      }
+      // Stopped for taking too long: "close" follows.
+      else if (error.code !== "ABORT_ERR") reject(error);
+    });
+    // Without a free file descriptor, it does not even have its streams.
+    if (child.pid === undefined) return;
     const result: Result = { code: null, stdout: "", stderr: "" };
     child.stdout.setEncoding("utf8").on("data", (text) => {
       result.stdout += text;
     });
     child.stderr.setEncoding("utf8").on("data", (text) => {
       result.stderr += text;
-    });
-    child.on("error", (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") resolve(null);
-      // Stopped for taking too long: "close" follows.
-      else if (error.code !== "ABORT_ERR") reject(error);
     });
     child.on("close", (code) => resolve({ ...result, code }));
     // A program that stops early does not read it: its exit code tells.

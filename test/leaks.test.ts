@@ -7,7 +7,14 @@ import {
   type Fault,
   startFakeMoodle,
 } from "./fake-moodle/server.ts";
+import { connect } from "./fake-moodle/signed-in.ts";
 import { leaked } from "./leaks.ts";
+
+/** Questions that go as far as a document, by each kind of page. */
+const questions = {
+  course_content: [{ course: 2 }],
+  read_course_item: [11, 13, 15, 16].map((item) => ({ course: 2, item })),
+} as Record<string, Record<string, number>[]>;
 
 /** Does all that can be done with the connector. Returns all it says. */
 async function everything(moodle: FakeMoodle, home: Home, env = {}) {
@@ -19,10 +26,18 @@ async function everything(moodle: FakeMoodle, home: Home, env = {}) {
   ] as const) {
     output += (await home.try([...args], { input, env })).output;
   }
-  const agent = await Agent.start({ ...home.env, ...env });
+  return output + (await askAll({ ...home.env, ...env }));
+}
+
+/** Calls every tool, like an agent that has just been opened. */
+async function askAll(env: NodeJS.ProcessEnv): Promise<string> {
+  const agent = await Agent.start(env);
+  let output = "";
   try {
     for (const { name } of await agent.tools()) {
-      output += (await agent.call(name)).text;
+      for (const question of questions[name] ?? [{}]) {
+        output += (await agent.call(name, question)).text;
+      }
     }
   } finally {
     await agent.close();
@@ -54,7 +69,7 @@ const faults: Record<string, (secrets: string) => Omit<Fault, "path">> = {
   "half an answer": () => ({ drop: "midway" }),
 };
 
-test("no secret gets out", { concurrency: 4 }, async (t) => {
+test("no secret gets out", { concurrency: 6 }, async (t) => {
   const trial = (
     name: string,
     run: (moodle: FakeMoodle, home: Home) => Promise<void>,
@@ -85,6 +100,22 @@ test("no secret gets out", { concurrency: 4 }, async (t) => {
     }),
   );
   trials.push(
+    ...Object.entries(faults).map(([name, fault]) =>
+      trial(
+        `of a session, when Moodle answers with ${name}`,
+        async (moodle, home) => {
+          const { vault } = await connect(home, moodle, "session");
+          const { session } = await vault.read();
+          const cookie = `MoodleSession=${session?.cookies[0]?.value}`;
+          moodle.addFault({ path: "/moodle/", ...fault(cookie) });
+          let output = await askAll(home.env);
+          moodle.clearFaults();
+          output += await askAll(home.env);
+          assert.match(output, /carte du ciel/);
+          assertNothingLeaked(moodle, home, output);
+        },
+      ),
+    ),
     trial("when the vault cannot be read any more", async (moodle, home) => {
       let output = await everything(moodle, home);
       const damages: [string, string][] = [

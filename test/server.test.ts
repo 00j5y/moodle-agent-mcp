@@ -20,7 +20,14 @@ for (const [mode, protocol] of [
       const tools = await agent.tools();
       assert.deepEqual(
         tools.map(({ name }) => name),
-        ["connection_status", "upcoming_deadlines", "recent_changes"],
+        [
+          "connection_status",
+          "upcoming_deadlines",
+          "recent_changes",
+          "my_courses",
+          "course_content",
+          "read_course_item",
+        ],
       );
       assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint === true));
 
@@ -36,6 +43,15 @@ for (const [mode, protocol] of [
           isError: true,
         });
       }
+      for (const [name, args] of [
+        ["my_courses", {}],
+        ["course_content", { course: 2 }],
+        ["read_course_item", { course: 2, item: 11 }],
+      ] as const) {
+        const { text, isError } = await agent.call(name, args);
+        assert.equal(isError, true);
+        assert.match(text, /^Courses: no access yet.* signin$/);
+      }
     } finally {
       await agent.close();
     }
@@ -47,7 +63,14 @@ test("answers in French when asked to", async () => {
   try {
     assert.deepEqual(
       (await agent.tools()).map(({ title }) => title),
-      ["État de la connexion", "Prochaines échéances", "Changements récents"],
+      [
+        "État de la connexion",
+        "Prochaines échéances",
+        "Changements récents",
+        "Cours",
+        "Contenu d'un cours",
+        "Lire un élément d'un cours",
+      ],
     );
     assert.match(
       (await agent.call("connection_status")).text,
@@ -58,11 +81,18 @@ test("answers in French when asked to", async () => {
   }
 });
 
-test("stdout carries only the protocol, logs go to stderr", async () => {
+test("stdout carries only the protocol, logs go to stderr", async (t) => {
+  // The settings of whoever runs the tests are not for our server.
+  const { MOODLE_AGENT_LANG: own } = process.env;
+  process.env.MOODLE_AGENT_LANG = "fr";
+  t.after(() => {
+    if (own === undefined) delete process.env.MOODLE_AGENT_LANG;
+    else process.env.MOODLE_AGENT_LANG = own;
+  });
   // Loaded first in the server, it logs carelessly once everything is running.
   const noisy = `data:text/javascript,setTimeout(() => console.log("stray"), 0)`;
   const server = spawn(process.execPath, ["--import", noisy, cli], {
-    env: { ...process.env, ...home.env },
+    env: home.env,
   });
   const output = Promise.all([text(server.stdout), text(server.stderr)]);
   const exit = once(server, "exit");

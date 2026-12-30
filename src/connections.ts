@@ -1,11 +1,14 @@
+import { isDeepStrictEqual } from "node:util";
 import { CalendarLink } from "./calendar-link.ts";
+import { withoutSecret } from "./cleaning.ts";
 import { checkKey } from "./moodle-key.ts";
 import { Problem } from "./problem.ts";
-import { checkSession } from "./session.ts";
+import { checkSession, Jar } from "./session.ts";
 import type { Settings } from "./settings.ts";
 import { MoodleSite } from "./site.ts";
 import { isDue } from "./spacing.ts";
 import {
+  type Cookie,
   type Health,
   type MoodleKey,
   type Secrets,
@@ -16,12 +19,19 @@ import {
 /** Moodle's last word: asking again would not change it. */
 const FINAL = ["sessionExpired", "keyRefused"];
 
+/** Shorter ones, such as a language, are no secret but could be a word. */
+const MIN_SECRET = 16;
+
 /** The calendar link, the session and the Moodle key of the user. */
 export class Connections {
   readonly vault: Vault;
   readonly #link: CalendarLink | null;
 
-  constructor({ link, vaultFile, keyFile }: Omit<Settings, "zone">) {
+  constructor({
+    link,
+    vaultFile,
+    keyFile,
+  }: Omit<Settings, "zone" | "paceFile">) {
     this.#link = link;
     this.vault = new Vault(vaultFile, keyFile);
   }
@@ -71,7 +81,7 @@ export class Connections {
         secrets.session?.signedInAt === session.signedInAt &&
         secrets.session.health.attemptedAt === session.health.attemptedAt
       ) {
-        secrets.session.cookies = checkedSession.cookies;
+        keepCookies(secrets, session, checkedSession.cookies);
         report(secrets.session.health, checkedSession.problem);
       }
       if (
@@ -84,6 +94,84 @@ export class Connections {
       }
     });
     return this.vault.read();
+  }
+
+  /**
+   * Lets `use` ask Moodle something with the session, and keeps the cookies
+   * that Moodle renewed, even when it fails.
+   */
+  async withSession<T>(
+    signedInAt: number,
+    use: (site: MoodleSite, jar: Jar) => Promise<T>,
+  ): Promise<T> {
+    const { session } = await this.vault.read();
+    // Signed out, or signed in again: the answers known so far are over.
+    if (session?.signedInAt !== signedInAt) throw new Problem("coursesNotSet");
+    if (session.health.problem?.code === "sessionExpired") {
+      throw new Problem("signInAgain");
+    }
+    const jar = new Jar(session.cookies);
+    try {
+      return await use(new MoodleSite(session.site), jar);
+    } finally {
+      if (!isDeepStrictEqual(jar.cookies, session.cookies)) {
+        await this.vault.update((secrets) =>
+          keepCookies(secrets, session, jar.cookies),
+        );
+      }
+    }
+  }
+
+  /** Asks Moodle if the session is really over, and remembers the answer. */
+  async confirmSession(signedInAt: number): Promise<void> {
+    const now = Date.now();
+    const problem = await this.withSession(signedInAt, async (site, jar) => {
+      const checked = await checkSession(site, jar.cookies);
+      jar.cookies = checked.cookies;
+      return checked.problem;
+    });
+    if (problem?.code !== "sessionExpired") {
+      if (problem) throw problem;
+      return;
+    }
+    await this.vault.update(({ session }) => {
+      if (session?.signedInAt !== signedInAt) return;
+      session.health.attemptedAt = now;
+      report(session.health, problem);
+    });
+    throw new Problem("signInAgain");
+  }
+
+  /** What takes our secrets out of a text, in case Moodle repeats them. */
+  async secretHider(): Promise<(text: string) => string> {
+    const { calendar, session, key } = await this.vault.read();
+    const link = this.#link ?? (calendar ? new CalendarLink(calendar) : null);
+    const cookies = (session?.cookies ?? []).map(({ value }) => value);
+    const secrets = [key?.token ?? "", ...cookies].filter(
+      ({ length }) => length >= MIN_SECRET,
+    );
+    return (text) => secrets.reduce(withoutSecret, link?.hideIn(text) ?? text);
+  }
+
+  /** Moodle has just refused this key: it will not be tried again. */
+  async forgetKey(token: string, problem: Problem): Promise<void> {
+    const now = Date.now();
+    await this.vault.update(({ key }) => {
+      if (key?.token !== token) return;
+      key.health.attemptedAt = now;
+      report(key.health, problem);
+    });
+  }
+}
+
+/** Unless another request, or another sign-in, put newer ones there. */
+function keepCookies(secrets: Secrets, before: Session, cookies: Cookie[]) {
+  const { session } = secrets;
+  if (
+    session?.signedInAt === before.signedInAt &&
+    isDeepStrictEqual(session.cookies, before.cookies)
+  ) {
+    session.cookies = cookies;
   }
 }
 

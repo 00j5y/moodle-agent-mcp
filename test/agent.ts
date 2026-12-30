@@ -94,22 +94,23 @@ export class Home {
 /** An AI agent that has started the connector and talks to it. */
 export class Agent {
   readonly #client: Client;
+  /** The number of the connector's program. */
+  readonly pid: number;
   /** Everything the connector wrote outside the protocol. */
   stderr = "";
 
-  private constructor(client: Client) {
+  private constructor(client: Client, pid: number) {
     this.#client = client;
+    this.pid = pid;
   }
 
   static async start(
     env: NodeJS.ProcessEnv,
     mode: "legacy" | "auto" = "legacy",
   ): Promise<Agent> {
-    const agent = new Agent(
-      new Client(
-        { name: "test", version: "1.0.0" },
-        { versionNegotiation: { mode } },
-      ),
+    const client = new Client(
+      { name: "test", version: "1.0.0" },
+      { versionNegotiation: { mode } },
     );
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -117,15 +118,29 @@ export class Agent {
       env: env as Record<string, string>,
       stderr: "pipe",
     });
-    transport.stderr?.on("data", (chunk) => {
+    let stderr = "";
+    let write = (chunk: unknown) => {
+      stderr += chunk;
+    };
+    transport.stderr?.on("data", (chunk) => write(chunk));
+    await client.connect(transport);
+    const agent = new Agent(client, transport.pid ?? 0);
+    agent.stderr = stderr;
+    write = (chunk) => {
       agent.stderr += chunk;
-    });
-    await agent.#client.connect(transport);
+    };
     return agent;
   }
 
   get protocol(): string | undefined {
     return this.#client.getNegotiatedProtocolVersion();
+  }
+
+  /** How long the connector takes to answer when it has nothing to do. */
+  async ping(): Promise<number> {
+    const started = performance.now();
+    await this.#client.ping();
+    return performance.now() - started;
   }
 
   async tools() {
@@ -137,9 +152,10 @@ export class Agent {
       name,
       arguments: args,
     });
-    const [first] = content;
-    const text = first?.type === "text" ? first.text : "";
-    return { text, isError: isError ?? false };
+    const texts = content.map((block) =>
+      block.type === "text" ? block.text : "",
+    );
+    return { text: texts.join("\n"), isError: isError ?? false };
   }
 
   close(): Promise<void> {

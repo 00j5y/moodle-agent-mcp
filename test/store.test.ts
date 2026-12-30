@@ -18,7 +18,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { Problem, type ProblemCode } from "../src/problem.ts";
 import { Store } from "../src/store.ts";
-import { tellLongest, type Writer, withWriters } from "./writers.ts";
+import { type Writer, Writers } from "./writers.ts";
 
 let folder: string;
 let file: string;
@@ -223,7 +223,7 @@ test("two processes writing, then killed, leave whole readings", {
   timeout: 60_000,
 }, async (t) => {
   const names = ["a", "b"];
-  const times: Writer["longest"][] = [];
+  const programs = new Writers(t, "store-writer.ts");
   const cut: string[] = [];
   let last = 0;
   // They never stop by themselves. Each in turn is stopped at some point of a
@@ -231,18 +231,12 @@ test("two processes writing, then killed, leave whole readings", {
   for (let round = 0; round < 6 || new Set(cut).size < 2; round++) {
     assert.ok(round < 20, "each must be stopped during a write");
     const target = round % 2;
-    const args = names.map((name) => [file, name]);
-    const longest = await withWriters(
-      t,
-      "store-writer.ts",
-      args,
-      async (writers) => {
-        await Promise.all(writers.map((writer) => writer.next("wrote")));
-        await writers[target]?.isWriting(((round >> 1) % 3) / 4 + 0.2);
-        for (const writer of writers) writer.stop();
-      },
-    );
-    times.push(...longest);
+    const args = names.map((name) => [file, "200", name]);
+    await programs.run(args, async (writers) => {
+      await Promise.all(writers.map((writer) => writer.next("wrote")));
+      await writers[target]?.isWriting(((round >> 1) % 3) / 4 + 0.2);
+      for (const writer of writers) writer.stop();
+    });
     // SQLite removes this file at the end of a write: this one was cut.
     if (existsSync(`${file}-journal`)) cut.push(`${names[target]}`);
 
@@ -261,6 +255,41 @@ test("two processes writing, then killed, leave whole readings", {
     assert.ok(Number(total) > last, "writing went on after the last crash");
     last = Number(total);
   }
-  tellLongest(t, times);
   t.diagnostic(`stopped during a write: ${cut}`);
+});
+
+test("a write stopped once it has changed the file is undone", {
+  timeout: 45_000,
+}, async (t) => {
+  const programs = new Writers(t, "store-writer.ts");
+  // More than SQLite keeps in memory: the file grows long before the end.
+  const run = (name: string, act: (writer: Writer) => Promise<void>) =>
+    programs.run([[file, "10000", name]], async ([writer]) => {
+      if (writer) await act(writer);
+      writer?.stop();
+    });
+  const read = () => Store.use(file, (store) => store.events("shared"));
+  await run("first", (writer) => writer.next("wrote"));
+  let before = await read();
+  let undone = 0;
+  for (let round = 0; undone < 3; round++) {
+    assert.ok(round < 20, "it must be stopped once the file has changed");
+    const { size } = statSync(file);
+    await run(`${round}-`, (writer) =>
+      writer.until(() => statSync(file).size > size),
+    );
+    const isCut = existsSync(`${file}-journal`);
+    const now = await read();
+    assert.equal(now.length, 300);
+    assert.ok(now.every(({ title }) => title === now[0]?.title));
+    // Stopped too late, its first write may be over.
+    const isUndone = now[0]?.title === before[0]?.title;
+    if (isUndone) assert.deepEqual(now, before);
+    if (isCut && isUndone) undone++;
+    before = now;
+  }
+  const db = new DatabaseSync(file);
+  const check = db.prepare("PRAGMA integrity_check").get();
+  db.close();
+  assert.equal(check?.integrity_check, "ok");
 });

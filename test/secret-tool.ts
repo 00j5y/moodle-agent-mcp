@@ -32,6 +32,10 @@ if (action === "store") {
   if (isLocked) stop(1, "Cannot create an item in a locked collection");
   const secret = readFileSync(0, "utf8");
   if (!existsSync(join(folder, "forgetful"))) entries[name] = secret;
+  if (existsSync(join(folder, "taken"))) entries[name] = "0".repeat(64);
+  if (existsSync(join(folder, "closing"))) {
+    writeFileSync(join(folder, "locked"), "");
+  }
 } else if (action === "clear") {
   if (isLocked || !(name in entries)) stop(1);
   if (existsSync(join(folder, "slow"))) {
@@ -44,7 +48,7 @@ if (action === "store") {
   process.stdout.write("[/1]\nlabel = moodle-agent-mcp\n");
   if (isLocked) stop(0, "Cannot get secret of a locked object");
 } else {
-  if (isLocked) stop(1);
+  if (isLocked || existsSync(join(folder, "unreadable"))) stop(1);
   process.stdout.write(entries[name]);
 }
 writeFileSync(file, JSON.stringify(entries));

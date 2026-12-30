@@ -10,6 +10,16 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const STATES = [
+  "locked",
+  "absent",
+  "forgetful",
+  "slow",
+  "unreadable",
+  "closing",
+  "taken",
+] as const;
+
 /** A keyring for one test, on Linux. The other systems cannot be fooled. */
 export class Keyring {
   readonly folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-keyring-"));
@@ -29,11 +39,13 @@ export class Keyring {
   }
 
   /**
-   * "locked" as by its user, "absent" as on a server, keeping nothing, or slow
-   * to erase.
+   * "locked" as by its user, "absent" as on a server, "forgetful" when it keeps
+   * nothing, "slow" to erase, "unreadable" when it only gives nothing back,
+   * "closing" when it locks after a write, or "taken" when somebody else writes
+   * there at the same time.
    */
-  set(state: "open" | "locked" | "absent" | "forgetful" | "slow"): void {
-    for (const other of ["locked", "absent", "forgetful", "slow"]) {
+  set(state: "open" | (typeof STATES)[number]): void {
+    for (const other of STATES) {
       rmSync(join(this.folder, other), { force: true });
     }
     if (state !== "open") writeFileSync(join(this.folder, state), "");

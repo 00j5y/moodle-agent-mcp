@@ -12,7 +12,7 @@ import {
 } from "../src/keychain.ts";
 import { Vault } from "../src/vault.ts";
 import { Agent, Home } from "./agent.ts";
-import { KEY_PLACE, terminal, trial } from "./desktop.ts";
+import { KEY_PLACE, LIMIT_MS, terminal, trial } from "./desktop.ts";
 import { leaked } from "./leaks.ts";
 import { onRealSystem, secondsSince, timesOfPowershell } from "./system.ts";
 
@@ -171,6 +171,8 @@ test(
   onRealSystem,
   (t) =>
     trial(t, async (moodle, home) => {
+      // The trial must not be stopped before it tells what it measured.
+      const over = Date.now() + LIMIT_MS - 10_000;
       const { env } = home;
       const { LOCALAPPDATA } = env;
       // Its real folders, except the one where our data goes.
@@ -196,6 +198,7 @@ test(
               few,
               "the functions of the keychain",
               script,
+              over - Date.now(),
             )
           : "";
         assert.fail(`${time}. ${detail}. It said: ${text}`);

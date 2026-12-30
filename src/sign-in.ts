@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { Browser, type BrowserCookie } from "./browser.ts";
+import { Browser, type BrowserCookie, type LeftBehind } from "./browser.ts";
 import { Problem } from "./problem.ts";
 import {
   checkSession,
@@ -16,10 +16,8 @@ const TIMEOUT_MS = 10 * 60_000;
 const SETTLE_MS = 2_000;
 
 /** What happens meanwhile, for the user. */
-export interface Progress {
+export interface Progress extends LeftBehind {
   opened(): void;
-  /** The temporary profile of the browser could not be erased. */
-  left(profile: string): void;
 }
 
 /**
@@ -31,7 +29,7 @@ export async function signIn(
   site: MoodleSite,
   folder: string,
   cancelled: AbortSignal,
-  { opened, left }: Progress,
+  progress: Progress,
   timeoutMs = TIMEOUT_MS,
 ): Promise<Cookie[]> {
   const over = AbortSignal.any([cancelled, AbortSignal.timeout(timeoutMs)]);
@@ -39,9 +37,9 @@ export async function signIn(
     throw new Problem(cancelled.aborted ? "cancelled" : "signInTimeout");
   };
   const start = site.page("/login/index.php");
-  const browser = await Browser.open(folder, start, left);
+  const browser = await Browser.open(folder, start, progress);
   try {
-    opened();
+    progress.opened();
     let tried = "";
     let refusals = 0;
     for (;;) {

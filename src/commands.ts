@@ -8,6 +8,7 @@ import { Connections, healthy } from "./connections.ts";
 import { parseCalendar } from "./ical.ts";
 import { type Messages, messagesFor } from "./messages.ts";
 import { checkKey } from "./moodle-key.ts";
+import { removeDatabase } from "./private-file.ts";
 import { isPassing, Problem } from "./problem.ts";
 import {
   type Paths,
@@ -138,6 +139,7 @@ async function signin(context: Context): Promise<void> {
       signIn(site, paths.folder, signal, {
         opened: () => say(messages.signInOpens(site.host)),
         left: (profile) => say(messages.browserLeft(profile)),
+        older: (profile) => say(messages.olderBrowserLeft(profile)),
       }),
     );
     const now = Date.now();
@@ -187,6 +189,7 @@ async function signout(context: Context): Promise<void> {
   const [dates, profiles] = await Promise.allSettled([
     Store.erase(paths.dataFile),
     removeProfiles(paths.folder),
+    (async () => removeDatabase(paths.paceFile))(),
   ]);
   for (const result of [keyProblem, dates, profiles]) {
     if (result.status === "rejected") throw result.reason;

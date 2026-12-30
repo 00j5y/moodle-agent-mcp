@@ -129,6 +129,10 @@ test("a Moodle key is checked, saved and followed", async () => {
   assert.match(status, /^Moodle calendar: not set/);
   assert.match(status, /Moodle key \(http.*\): active\. Last check: /);
   assert.match(status, /Moodle session: not set\. To sign in: .* signin/);
+  const french = await home.ask("connection_status", {
+    MOODLE_AGENT_LANG: "fr",
+  });
+  assert.match(french, /Clé Moodle \(http.*\) : active\. Dernier contrôle : /);
 
   // The site is known from now on.
   moodle.addFault({
@@ -145,12 +149,13 @@ test("a Moodle key is checked, saved and followed", async () => {
 });
 
 test("no tool asks for a secret, or can receive one", async () => {
+  const notSecret = ["days", "course", "section", "item", "file", "part"];
   const agent = await Agent.start(home.env);
   try {
     for (const { name, inputSchema } of await agent.tools()) {
       const asked = Object.keys(inputSchema.properties ?? {});
       assert.ok(
-        asked.every((property) => property === "days"),
+        asked.every((property) => notSecret.includes(property)),
         name,
       );
     }

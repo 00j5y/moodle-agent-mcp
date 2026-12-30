@@ -34,6 +34,12 @@ export interface BrowserCookie {
   domain: string;
 }
 
+/** Told the temporary profiles that could not be erased. */
+export interface LeftBehind {
+  left(profile: string): void;
+  older(profile: string): void;
+}
+
 /**
  * A window of a browser that is already installed. It is driven through a pipe
  * that only this process holds, never through a port, and it is private: what
@@ -63,7 +69,8 @@ export class Browser extends EventEmitter {
     // The exit is what matters, however it comes.
     child.on("error", () => this.#stopped());
     child.on("exit", () => this.#stopped());
-    const [, , , input, output] = child.stdio as unknown as [
+    // Without a free file descriptor, it does not even have its streams.
+    const [, , , input, output] = (child.stdio ?? []) as unknown as [
       null,
       null,
       null,
@@ -82,12 +89,12 @@ export class Browser extends EventEmitter {
 
   /**
    * `folder` receives the profile of the browser. `close` erases it, or tells
-   * `left` that it stays.
+   * `left` that it stays. `older` is told those of other sign-ins that stay.
    */
   static async open(
     folder: string,
     address: URL,
-    left: (profile: string) => void,
+    { left, older }: LeftBehind,
   ): Promise<Browser> {
     const program = findBrowser();
     if (
@@ -97,7 +104,7 @@ export class Browser extends EventEmitter {
     ) {
       throw new Problem("noScreen");
     }
-    await removeProfiles(folder);
+    for (const profile of await removeProfiles(folder)) older(profile);
     const profile = newProfile(folder);
     const child = spawn(program, [...FLAGS, `--user-data-dir=${profile}`], {
       env: {

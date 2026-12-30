@@ -7,6 +7,9 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { Home } from "../agent.ts";
+import { startFakeMoodle } from "../fake-moodle/server.ts";
+import { connect } from "../fake-moodle/signed-in.ts";
 
 // Needs the npm registry, for the dependencies. Publishes nothing.
 const npm = process.env.npm_execpath;
@@ -28,23 +31,44 @@ test("the packed package runs with npx from an empty folder", async () => {
     "LICENSE",
     "README.fr.md",
     "README.md",
+    "dist/apart.js",
     "dist/browser.js",
     "dist/calendar-link.js",
     "dist/changes.js",
+    "dist/cleaning.js",
     "dist/cli.js",
     "dist/commands.js",
     "dist/connections.js",
+    "dist/course-answers.js",
+    "dist/course-model.js",
+    "dist/course-page.js",
+    "dist/courses.js",
+    "dist/document-text.js",
+    "dist/documents.js",
+    "dist/extraction.js",
+    "dist/formats.js",
+    "dist/html.js",
     "dist/http.js",
     "dist/ical.js",
+    "dist/key-content.js",
+    "dist/key-way.js",
     "dist/keychain.js",
+    "dist/memory.js",
     "dist/messages.js",
+    "dist/moodle-file.js",
     "dist/moodle-key.js",
+    "dist/moodle-pages.js",
+    "dist/office.js",
+    "dist/pace.js",
+    "dist/page-reader.js",
+    "dist/plain-text.js",
     "dist/presentation.js",
     "dist/private-file.js",
     "dist/problem.js",
     "dist/programs.js",
     "dist/reading.js",
     "dist/server.js",
+    "dist/session-way.js",
     "dist/session.js",
     "dist/settings.js",
     "dist/sign-in.js",
@@ -54,9 +78,12 @@ test("the packed package runs with npx from an empty folder", async () => {
     "dist/store.js",
     "dist/timezone.js",
     "dist/vault.js",
+    "dist/zip.js",
     "package.json",
   ]);
 
+  const moodle = await startFakeMoodle();
+  const home = new Home();
   const empty = mkdtempSync(join(work, "empty-"));
   const client = new Client({ name: "test", version: "1.0.0" });
   await client.connect(
@@ -71,15 +98,24 @@ test("the packed package runs with npx from an empty folder", async () => {
         "moodle-agent-mcp",
       ],
       cwd: empty,
-      env: { npm_config_cache: join(work, "cache") },
+      env: { ...home.env, npm_config_cache: join(work, "cache") },
       stderr: "inherit",
     }),
   );
   try {
     const result = await client.callTool({ name: "connection_status" });
     assert.match(JSON.stringify(result.content), /Not configured/);
+    // A document is read by another program of the package.
+    await connect(home, moodle, "session");
+    const document = await client.callTool({
+      name: "read_course_item",
+      arguments: { course: 2, item: 12 },
+    });
+    assert.match(JSON.stringify(document.content), /Séance 2 : comètes/);
   } finally {
     await client.close();
+    await moodle.close();
+    home.remove();
   }
   assert.deepEqual(readdirSync(empty), [], "leaves nothing behind");
 });

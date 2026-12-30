@@ -149,9 +149,24 @@ export class Vault {
         const chosen = place ?? "keychain";
         const key = randomBytes(32);
         const keeper = this.#place(chosen);
-        await keeper.write(key.toString("hex"));
-        if ((await keeper.read()) !== key.toString("hex")) {
-          throw new Problem("keychainRefused");
+        const text = key.toString("hex");
+        await keeper.write(text);
+        let found: string | null = null;
+        try {
+          found = await keeper.read();
+          if (found !== text) throw new Problem("keychainRefused");
+        } catch (error) {
+          // Nothing will say later that this key is there. A whole one that is
+          // not this one belongs to somebody else.
+          if (!KEY.test(found ?? "")) {
+            await keeper.erase().catch(() => {
+              throw new Problem(
+                "keyLeft",
+                chosen === "file" ? this.#keyFile : "",
+              );
+            });
+          }
+          throw error;
         }
         this.#save(db, {}, key, chosen);
         this.#keys.set(idOf(key), key);
