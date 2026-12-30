@@ -205,6 +205,8 @@ A link or a key can also come from standard input, never from the command.`,
       "Moodle answered with something that is not a calendar. Check the export link.",
     truncated: () => "The calendar arrived incomplete.",
     unexpected: () => "Something unexpected went wrong in moodle-agent-mcp.",
+    cannotStart: (code) =>
+      `This computer could not start a program that moodle-agent-mcp needs${code && ` (${code})`}. Too many files or programs may be open. Try again in a moment.`,
     storeUnreadable: (path) =>
       `The local data file is damaged and cannot be read. Nothing was erased. To start again without it, move it elsewhere: ${path}`,
     storeTooNew: (path) =>
@@ -503,6 +505,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
       "Moodle a répondu autre chose qu'un calendrier. Vérifier le lien d'export.",
     truncated: () => "Le calendrier est arrivé incomplet.",
     unexpected: () => "Un problème imprévu est survenu dans moodle-agent-mcp.",
+    cannotStart: (code) =>
+      `Cet ordinateur n'a pas pu lancer un programme dont moodle-agent-mcp a besoin${code && ` (${code})`}. Trop de fichiers ou de programmes sont peut-être ouverts. Réessayer dans un moment.`,
     storeUnreadable: (path) =>
       `Le fichier de données local est abîmé et illisible. Rien n'a été effacé. Pour repartir sans lui, le déplacer ailleurs : ${path}`,
     storeTooNew: (path) =>
