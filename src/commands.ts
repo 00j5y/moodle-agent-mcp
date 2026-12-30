@@ -1,6 +1,4 @@
 import { existsSync } from "node:fs";
-import { createInterface } from "node:readline";
-import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { removeProfiles } from "./browser.ts";
@@ -14,6 +12,7 @@ import { checkKey } from "./moodle-key.ts";
 import { Presentation } from "./presentation.ts";
 import { removeDatabase } from "./private-file.ts";
 import { isPassing, Problem } from "./problem.ts";
+import { askSecret, untilCancelled } from "./prompt.ts";
 import {
   changeReminderSettings,
   readReminderSettings,
@@ -32,7 +31,6 @@ import { connectionStatus, explain, withCalendar } from "./status.ts";
 import { Store } from "./store.ts";
 import type { KeyPlaceName, Secrets, Vault } from "./vault.ts";
 
-const MAX_SECRET = 10_000;
 const PASS_EVERY_MIN = 5;
 
 interface Context {
@@ -390,67 +388,5 @@ async function sayWhereKeyIs(
 ): Promise<void> {
   if ((await vault.keyPlace()) === "file") {
     say(messages.keptInFile(paths.keyFile));
-  }
-}
-
-/** From the keyboard without showing it, or from standard input. */
-async function askSecret(question: string): Promise<string> {
-  const text = process.stdin.isTTY
-    ? await askHidden(question)
-    : await readInput();
-  const secret = text.trim();
-  if (!secret || text.length > MAX_SECRET) throw new Problem("secretMissing");
-  return secret;
-}
-
-async function readInput(): Promise<string> {
-  let text = "";
-  for await (const chunk of process.stdin.setEncoding("utf8")) {
-    text += chunk;
-    if (text.length > MAX_SECRET) break;
-  }
-  return text;
-}
-
-async function askHidden(question: string): Promise<string> {
-  const nowhere = new Writable({ write: (_chunk, _encoding, done) => done() });
-  const lines = createInterface({
-    input: process.stdin,
-    output: nowhere,
-    terminal: true,
-    historySize: 0,
-  });
-  // Only now: from here on, the terminal does not show what is typed.
-  process.stderr.write(question);
-  try {
-    return await untilCancelled(
-      (signal) =>
-        new Promise((resolve, reject) => {
-          const cancel = () => reject(new Problem("cancelled"));
-          lines.once("line", resolve);
-          lines.once("SIGINT", cancel);
-          lines.once("close", cancel);
-          signal.addEventListener("abort", cancel);
-        }),
-    );
-  } finally {
-    // Also gives the terminal its usual behaviour back.
-    lines.close();
-    process.stderr.write("\n");
-  }
-}
-
-/** Lets `run` clean up when the user or the system stops this program. */
-async function untilCancelled<T>(
-  run: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-  for (const signal of signals) process.on(signal, cancel);
-  try {
-    return await run(controller.signal);
-  } finally {
-    for (const signal of signals) process.off(signal, cancel);
   }
 }
