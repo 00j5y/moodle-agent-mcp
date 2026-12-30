@@ -99,7 +99,11 @@ const directly = (
     new MoodleSite(moodle.url),
     dataOf(home),
     cancelled,
-    { opened: () => {}, left: (profile) => assert.fail(profile) },
+    {
+      opened: () => {},
+      left: (profile) => assert.fail(profile),
+      older: (profile) => assert.fail(profile),
+    },
     timeoutMs,
   );
 
@@ -383,11 +387,15 @@ test("without a browser that works, says it and changes nothing", (t) =>
     const left = (pid: number) =>
       join(folder, `browser-${pid}-${randomUUID()}`);
     const ours = left(process.pid);
-    for (const profile of [left(99_999_999), ours]) {
+    const ended = left(99_999_999);
+    for (const profile of [ended, ours]) {
       mkdirSync(profile);
       writeFileSync(join(profile, "file"), "");
     }
-    await home.fail(["signin", moodle.url], "", failing);
+    const said = await home.fail(["signin", moodle.url], "", failing);
+    assert.match(said, /An earlier sign-in.* could not be erased/);
+    assert.ok(said.includes(ours), "names the one that stays");
+    assert.ok(!said.includes(ended), "and no other");
     assert.deepEqual(
       profiles(home),
       [join(ours, "file")],

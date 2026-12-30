@@ -139,6 +139,7 @@ async function signin(context: Context): Promise<void> {
       signIn(site, paths.folder, signal, {
         opened: () => say(messages.signInOpens(site.host)),
         left: (profile) => say(messages.browserLeft(profile)),
+        older: (profile) => say(messages.olderBrowserLeft(profile)),
       }),
     );
     const now = Date.now();
