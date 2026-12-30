@@ -9,6 +9,8 @@ const AREAS: Record<string, string[]> = {
   page: ["mod_page/content"],
   assign: ["mod_assign/introattachment", "mod_assign/intro"],
 };
+/** Moodle keeps at most 255 characters. */
+const MAX_NAME = 1000;
 const FILE = /^\/(?:webservice\/)?pluginfile\.php(\/.*)?$/;
 
 /**
@@ -34,12 +36,11 @@ export function fileAt(
     return null;
   }
   const [empty, context = "", component, area, ...rest] = parts;
-  const isPlain = rest.every((part) => part && !/^\.\.?$|[/\\\0]/.test(part));
   if (
     empty !== "" ||
     !/^\d+$/.test(context) ||
     !AREAS[type]?.includes(`${component}/${area}`) ||
-    !isPlain
+    !rest.every(isPlain)
   ) {
     return null;
   }
@@ -51,6 +52,31 @@ export function fileAt(
     path: parts.map(encodeURIComponent).join("/"),
     isInQuery: !inPath,
   };
+}
+
+/** Whether a part of a path stays one, for servers that decode it again too. */
+function isPlain(part: string): boolean {
+  return (
+    part !== "" &&
+    part.length <= MAX_NAME &&
+    !/^\.\.?$|[/\\\0]/.test(decodedToTheEnd(part))
+  );
+}
+
+/** Without any `%2e` left, however many times it was encoded. */
+function decodedToTheEnd(text: string): string {
+  if (!text.includes("%")) return text;
+  const decoded: string[] = [];
+  for (const char of text) {
+    decoded.push(char);
+    // What has just been decoded can end another code: `%25%32%65` is a dot.
+    while (decoded.at(-3) === "%") {
+      const code = decoded.slice(-2).join("");
+      if (!/^[0-9a-f]{2}$/i.test(code)) break;
+      decoded.splice(-3, 3, String.fromCharCode(Number.parseInt(code, 16)));
+    }
+  }
+  return decoded.join("");
 }
 
 /**
