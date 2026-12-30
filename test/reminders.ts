@@ -71,8 +71,9 @@ export function withDates<T>(
 
 /**
  * When to pass, from `start` on: at a regular pace, and around each time in
- * `dues`, a minute before, at that time, and a minute after. The pace can then
- * be slow, and nothing leaves early, late or twice unseen.
+ * `dues`, a minute before, at that time, and 3 minutes after, when the engine
+ * no longer waits for a program that is still sending. The pace can then be
+ * slow, and nothing leaves early, late or twice unseen.
  */
 export function passTimes(
   start: number,
@@ -80,7 +81,7 @@ export function passTimes(
   forMs: number,
   dues: number[] = [],
 ): number[] {
-  const times = dues.flatMap((due) => [due - MINUTE, due, due + MINUTE]);
+  const times = dues.flatMap((due) => [due - MINUTE, due, due + 3 * MINUTE]);
   for (let after = everyMs; after <= forMs; after += everyMs) {
     times.push(start + after);
   }

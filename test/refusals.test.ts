@@ -106,7 +106,7 @@ test("one title refused for 3 days holds nothing back", async () => {
   add("TP1", 3 * DAY + 2 * HOUR);
   const left: [number, string[]][] = [];
   const tried: number[] = [];
-  // Twice a day, and a minute around the times when something is due.
+  // Twice a day, and around the times when something is due.
   const dues = [25, 26, 70, 71].map((hour) => hour * HOUR);
   const times = [0, 10 * HOUR, ...passTimes(0, DAY / 2, 3 * DAY, dues)];
   for (const time of times.sort((a, b) => a - b)) {
