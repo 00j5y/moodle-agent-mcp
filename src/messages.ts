@@ -525,8 +525,7 @@ const french = (run: Command): Messages => ({
     "N'est plus marquée comme faite : ses rappels reviennent. Rien n'a été envoyé à Moodle.",
   remindBefore: (delays) => `Rappels avant chaque échéance : ${delays}.`,
   noDelays: "Rappels avant chaque échéance : aucun.",
-  changesTold:
-    "Dates qui apparaissent, bougent ou disparaissent : signalées.",
+  changesTold: "Dates qui apparaissent, bougent ou disparaissent : signalées.",
   changesNotTold:
     "Dates qui apparaissent, bougent ou disparaissent : pas signalées.",
   quietHours: (from, to) => `Heures calmes : de ${from} à ${to}.`,

@@ -73,7 +73,9 @@ export class Deliveries {
   }
 
   erase(): void {
-    this.#db.exec("DELETE FROM told; DELETE FROM done; DELETE FROM destination");
+    this.#db.exec(
+      "DELETE FROM told; DELETE FROM done; DELETE FROM destination",
+    );
   }
 
   state(name: string): DestinationState | null {
@@ -256,7 +258,7 @@ function isSending({ claimedAt }: DestinationState, now: number): boolean {
 }
 
 function isRetryDue(state: DestinationState, now: number): boolean {
-  const { failures, failedAt } = state;
+  const { failedAt } = state;
   if (failedAt === null || wasSetBack(failedAt, now)) return true;
   return now >= (nextTry(state) ?? Infinity);
 }

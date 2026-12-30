@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -7,7 +7,7 @@ import { removeProfiles } from "./browser.ts";
 import { CalendarLink } from "./calendar-link.ts";
 import { Connections, healthy } from "./connections.ts";
 import { destinationsFor } from "./destinations.ts";
-import { remind as remindAll } from "./engine.ts";
+import { type Report, remind as sendAll } from "./engine.ts";
 import { parseCalendar } from "./ical.ts";
 import { type Messages, messagesFor } from "./messages.ts";
 import { checkKey } from "./moodle-key.ts";
@@ -17,6 +17,7 @@ import { isPassing, Problem } from "./problem.ts";
 import {
   changeReminderSettings,
   readReminderSettings,
+  removeReminderSettings,
 } from "./reminder-settings.ts";
 import {
   type Paths,
@@ -227,19 +228,74 @@ function settingFrom(name: string, values: string[]): object {
   }
 }
 
-async function remind(context: Context): Promise<void> {
-  const { messages, given, say } = context;
+async function remind({ messages, given, say }: Context): Promise<void> {
   if (given.length > 0) throw new Problem("badUsage");
-  const { reports, hasDestinations } = await pass(context);
-  if (!hasDestinations) return say(messages.noSender);
+  const reports = await untilCancelled((signal) => pass(messages, signal));
+  if (reports.length === 0) return say(messages.noSender);
   for (const { name, sent } of reports) {
     if (sent > 0) say(messages.messagesSent(name, sent));
   }
-  const failed = reports.filter(({ problem }) => problem);
-  if (reports.every(({ sent }) => sent === 0) && failed.length === 0) {
+  const failures = failuresIn(reports, messages);
+  if (failures) {
+    console.error(failures);
+    process.exitCode = 1;
+  } else if (reports.every(({ sent }) => sent === 0)) {
     say(messages.nothingToSend);
   }
-  if (failed.length > 0) throw new Problem("sendFailed");
+}
+
+/** Goes on whatever happens: what is wrong now may be over at the next pass. */
+async function watch({ messages, given, say }: Context): Promise<void> {
+  if (given.length > 0) throw new Problem("badUsage");
+  say(messages.watching(PASS_EVERY_MIN));
+  await untilCancelled(async (signal) => {
+    let trouble = "";
+    while (!signal.aborted) {
+      const before = trouble;
+      try {
+        const reports = await pass(messages, signal);
+        trouble = failuresIn(reports, messages);
+        if (reports.length === 0) trouble = messages.noSender;
+      } catch (error) {
+        trouble = explain(messages, error);
+      }
+      // Said once, not at each pass.
+      if (trouble !== before) console.error(trouble || messages.watchBack);
+      const wait = PASS_EVERY_MIN * 60_000;
+      await sleep(wait, null, { signal }).catch(() => {});
+    }
+  });
+  say(messages.watchStopped);
+}
+
+/**
+ * Reads the calendar if it is time to, then sends what is due. One report for
+ * each destination. Settings and connections may have changed since the last
+ * time.
+ */
+async function pass(
+  messages: Messages,
+  signal: AbortSignal,
+): Promise<Report[]> {
+  const settings = readSettings(process.env);
+  const reminders = readReminderSettings(settings.settingsFile);
+  const destinations = destinationsFor(reminders.destinations);
+  if (destinations.length === 0) return [];
+  return withCalendar(
+    new Connections(settings),
+    settings,
+    messages,
+    (calendar) => sendAll(calendar, reminders, destinations, { signal }),
+  );
+}
+
+function failuresIn(reports: Report[], messages: Messages): string {
+  return reports
+    .filter(({ problem }) => problem)
+    .map(({ name, problem }) =>
+      messages.notSent(name, explain(messages, problem)),
+    )
+    .join("\n");
 }
 
 async function signout(context: Context): Promise<void> {
@@ -248,12 +304,13 @@ async function signout(context: Context): Promise<void> {
   // What cannot be erased must not protect the rest. The link goes first: a
   // reading that starts from now on finds none.
   const [keyProblem] = await Promise.allSettled([connections.vault.erase()]);
-  const [dates, profiles] = await Promise.allSettled([
+  const [dates, profiles, settings] = await Promise.allSettled([
     Store.erase(paths.dataFile),
     removeProfiles(paths.folder),
+    removeReminderSettings(paths.settingsFile),
     (async () => removeDatabase(paths.paceFile))(),
   ]);
-  for (const result of [keyProblem, dates, profiles]) {
+  for (const result of [keyProblem, dates, profiles, settings]) {
     if (result.status === "rejected") throw result.reason;
   }
   say(messages.signedOut);

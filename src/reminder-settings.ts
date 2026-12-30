@@ -114,10 +114,15 @@ export function changeReminderSettings(
   return settings;
 }
 
-function check(
-  given: Record<string, unknown>,
-  path: string,
-): ReminderSettings {
+export async function removeReminderSettings(path: string): Promise<void> {
+  try {
+    rmSync(path, { force: true });
+  } catch (error) {
+    throw fileProblem(error, path);
+  }
+}
+
+function check(given: Record<string, unknown>, path: string): ReminderSettings {
   // A misspelt name must not pass for a setting that is respected.
   if (Object.keys(given).some((name) => !Object.hasOwn(SHAPES, name))) {
     throw new Problem("unknownSetting", path);
