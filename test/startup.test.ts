@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { turnOff } from "../src/autostart.ts";
 import { writeAutostart } from "../src/autostart-files.ts";
 import type { Result } from "../src/keychain.ts";
@@ -231,6 +232,28 @@ test("a stop leaves the reminders of another installation", async () => {
     assert.match(said().join("\n"), removal, platform);
     assert.deepEqual(home.files(), [], platform);
   }
+});
+
+test("a slow system is not told as a stop when there is nothing to stop", async () => {
+  const paths = readPaths(home.env);
+  const messages = messagesFor("en", (name) => name);
+  // As PowerShell on a computer that is busy.
+  const startup: Startup = {
+    install: async () => {},
+    owner: () => sleep(1_500, "none" as const),
+    uninstall: () => sleep(1_500, true),
+    forget: () => {},
+  };
+  const told = async (takesPlace = false) => {
+    const said: string[] = [];
+    const say = (text: string) => void said.push(text);
+    await turnOff({ messages, paths, say }, startup, takesPlace);
+    return said;
+  };
+  assert.deepEqual(await told(), []);
+  assert.deepEqual(await told(true), [], "a first start");
+  writeAutostart(paths.autostartFile, { id: "1", ...STARTED, env: {} });
+  assert.deepEqual(await told(), [messages.autostartEnds]);
 });
 
 test("on macOS, an agent of this user holds the exact paths", async () => {

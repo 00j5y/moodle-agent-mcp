@@ -158,7 +158,11 @@ export async function turnOff(
     const { node = "", program = "" } = readAutostart(file) ?? {};
     writeAutostart(file, { id: "", node, program, env: {} });
   }
-  const slow = setTimeout(() => say(messages.autostartEnds), QUICK_STOP_MS);
+  // The system itself can take seconds to say that it has nothing of ours.
+  const isToStop = wasOn || isRunning(file);
+  const slow = setTimeout(() => {
+    if (isToStop) say(messages.autostartEnds);
+  }, QUICK_STOP_MS);
   try {
     // Our file proves nothing: it may have been deleted by hand, or another
     // installation may have taken our place since.
