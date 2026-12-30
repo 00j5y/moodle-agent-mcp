@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { atomically } from "./private-file.ts";
 import { isFinal, Problem, type ProblemCode } from "./problem.ts";
@@ -50,6 +51,18 @@ CREATE TABLE pause (
   until INTEGER NOT NULL
 ) STRICT;
 `;
+/** What a service refused, so that it does not hold the rest back. */
+export const REFUSED_TABLE = `
+CREATE TABLE refused (
+  destination TEXT NOT NULL,
+  calendar TEXT NOT NULL,
+  uid TEXT NOT NULL,
+  notice TEXT NOT NULL,
+  problem TEXT NOT NULL,
+  problem_detail TEXT NOT NULL,
+  PRIMARY KEY (destination, calendar, uid)
+) STRICT;
+`;
 
 export interface DestinationState {
   sinceChange: number;
@@ -97,7 +110,7 @@ export class Deliveries {
   erase(): void {
     this.#db.exec(
       `DELETE FROM told; DELETE FROM done; DELETE FROM destination;
-        DELETE FROM pause`,
+        DELETE FROM pause; DELETE FROM refused`,
     );
   }
 
@@ -145,7 +158,11 @@ export class Deliveries {
             problem = NULL, problem_detail = NULL WHERE name = ?`,
         )
         .run(name);
-      this.#db.prepare("DELETE FROM pause WHERE destination = ?").run(name);
+      for (const table of ["pause", "refused"]) {
+        this.#db
+          .prepare(`DELETE FROM ${table} WHERE destination = ?`)
+          .run(name);
+      }
     });
   }
 
@@ -156,6 +173,7 @@ export class Deliveries {
         ["destination", "name"],
         ["told", "destination"],
         ["pause", "destination"],
+        ["refused", "destination"],
       ]) {
         this.#db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(name);
       }
@@ -177,7 +195,7 @@ export class Deliveries {
       const now = clock();
       const state = this.#open(name, calendar, now, alerts);
       return state
-        ? search(now, state.sinceChange, this.#told(name, calendar))
+        ? search(now, state.sinceChange, this.told(name, calendar))
         : [];
     });
   }
@@ -198,11 +216,7 @@ export class Deliveries {
       const now = clock();
       const state = this.#open(name, calendar, now, alerts);
       if (!state || isSending(state, now)) return null;
-      const notices = search(
-        now,
-        state.sinceChange,
-        this.#told(name, calendar),
-      );
+      const notices = search(now, state.sinceChange, this.told(name, calendar));
       if (notices.length === 0) return null;
       const isNew = notices.some(({ since }) => since > (state.failedAt ?? 0));
       const left = this.pauseLeft(name, now);
@@ -239,9 +253,14 @@ export class Deliveries {
           (destination, calendar, uid, start, delay, change)
           VALUES (?, ?, ?, ?, ?, ?)`,
       );
+      const accept = this.#db.prepare(
+        `DELETE FROM refused
+          WHERE destination = ? AND calendar = ? AND uid = ?`,
+      );
       for (const { event, told } of notices) {
         const { start, delay, change } = told;
         save.run(name, calendar, event.uid, start, delay, change);
+        accept.run(name, calendar, event.uid);
       }
       this.#db
         .prepare(
@@ -267,6 +286,67 @@ export class Deliveries {
         this.pause(name, now, problem.waitMs);
       }
     });
+  }
+
+  /**
+   * The service answered, and does not want this message. Alone in it, a
+   * reminder is set aside. Among others, nobody knows yet which one it is.
+   */
+  refused(
+    name: string,
+    calendar: string,
+    { notices, claimedAt }: Booking,
+    problem: Problem,
+  ): void {
+    atomically(this.#db, () => {
+      const { changes } = this.#db
+        .prepare(
+          `UPDATE destination SET claimed_at = NULL, failures = 0,
+            failed_at = NULL, problem = NULL, problem_detail = NULL
+            WHERE name = ? AND claimed_at = ?`,
+        )
+        .run(name, claimedAt);
+      const [notice, ...others] = notices;
+      if (changes === 0 || !notice || others.length > 0) return;
+      this.#db
+        .prepare(
+          `INSERT OR REPLACE INTO refused
+            (destination, calendar, uid, notice, problem, problem_detail)
+            VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          name,
+          calendar,
+          notice.event.uid,
+          contentOf(notice),
+          problem.code,
+          problem.detail,
+        );
+    });
+  }
+
+  /**
+   * Tells why this very reminder was refused, null when it was not. Null when
+   * nothing was: most of the time, there is no need to look.
+   */
+  refusals(
+    name: string,
+    calendar: string,
+  ): ((notice: Notice) => Problem | null) | null {
+    const rows = this.#db
+      .prepare(
+        `SELECT uid, notice, problem, problem_detail AS detail FROM refused
+          WHERE destination = ? AND calendar = ?`,
+      )
+      .all(name, calendar);
+    if (rows.length === 0) return null;
+    const known = new Map(rows.map((row) => [`${row.uid}`, row]));
+    return (notice) => {
+      const row = known.get(notice.event.uid);
+      return row?.notice === contentOf(notice)
+        ? new Problem(row.problem as ProblemCode, `${row.detail}`)
+        : null;
+    };
   }
 
   /** The identifiers of the events the user is done with. */
@@ -326,7 +406,7 @@ export class Deliveries {
       : null;
   }
 
-  #told(name: string, calendar: string): Map<string, Told> {
+  told(name: string, calendar: string): Map<string, Told> {
     const rows = this.#db
       .prepare(
         `SELECT uid, start, delay, change FROM told
@@ -337,6 +417,13 @@ export class Deliveries {
       rows.map(({ uid, ...told }) => [`${uid}`, told as unknown as Told]),
     );
   }
+}
+
+/** Another content, or the next reminder, deserves another try. */
+function contentOf({ kind, event, told }: Notice): string {
+  const { title, course, start, end } = event;
+  const content = [kind, title, course, start, end, told.delay];
+  return createHash("sha256").update(JSON.stringify(content)).digest("hex");
 }
 
 function isSending({ claimedAt }: DestinationState, now: number): boolean {

@@ -126,9 +126,11 @@ test("the first reading is the reference, then each change is told once", async 
 });
 
 /** Gives the file the shape that an older version of the connector made. */
-function goBackTo(version: 1 | 2 | 3): DatabaseSync {
+function goBackTo(version: 1 | 2 | 3 | 4): DatabaseSync {
   const db = new DatabaseSync(file);
-  db.exec(`DROP TABLE pause; PRAGMA user_version = ${version}`);
+  db.exec(`DROP TABLE refused; PRAGMA user_version = ${version}`);
+  if (version === 4) return db;
+  db.exec("DROP TABLE pause");
   if (version === 3) return db;
   db.exec(`DROP TABLE destination; DROP TABLE told; DROP TABLE done;
     ALTER TABLE event ADD COLUMN seen_at INTEGER NOT NULL DEFAULT 0;
@@ -161,7 +163,7 @@ test("the history of older versions is kept whole", async () => {
       [true, true],
     ],
   );
-  for (const version of [2, 3] as const) {
+  for (const version of [2, 3, 4] as const) {
     goBackTo(version).close();
     assert.deepEqual(await everything(), before);
   }

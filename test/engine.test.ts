@@ -429,7 +429,6 @@ test("a refusal is not tried again before there is something new", async () => {
     "destinationRefused",
     "recipientRefused",
     "templateRefused",
-    "messageRefused",
   ] as const) {
     now += HOUR;
     add(code, 7 * DAY);
@@ -442,7 +441,7 @@ test("a refusal is not tried again before there is something new", async () => {
   now += HOUR;
   add("Quiz", 7 * DAY);
   inbox.act = () => {};
-  assert.equal((await pass()).flat().length, 6);
+  assert.equal((await pass()).flat().length, 5);
 
   // Set up again, it is tried at once.
   now += HOUR;
@@ -740,7 +739,14 @@ test("signing out while a message leaves brings nothing back", async () => {
   inbox.act = () => Store.erase(setting.file);
   assert.deepEqual(await pass(), [["TP1: In 7 days"]]);
   const db = new DatabaseSync(setting.file);
-  for (const table of ["calendar", "event", "told", "done", "destination"]) {
+  for (const table of [
+    "calendar",
+    "event",
+    "told",
+    "done",
+    "destination",
+    "refused",
+  ]) {
     const { count } =
       db.prepare(`SELECT count(*) count FROM ${table}`).get() ?? {};
     assert.equal(count, 0, table);

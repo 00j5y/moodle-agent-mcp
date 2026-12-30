@@ -95,7 +95,6 @@ export function isFinal({ code }: Problem): boolean {
     "destinationRefused",
     "recipientRefused",
     "templateRefused",
-    "messageRefused",
   ].includes(code);
 }
 

@@ -11,7 +11,7 @@ import type { Calendar } from "./status.ts";
 const SEND_TIMEOUT_MS = 30_000;
 /** Further deadlines go in another message, right after. */
 export const MAX_NOTICES = 20;
-/** Something is wrong when one pass needs more. */
+/** Refused or not. Something is wrong when one pass needs more. */
 const MAX_MESSAGES = 10;
 
 export interface Report {
@@ -22,6 +22,16 @@ export interface Report {
   problem: Problem | null;
   /** What is due there and has not left, now or earlier. */
   held: Held | null;
+  /** What the service does not want, now or earlier. */
+  refused: Refusal[];
+}
+
+/** A reminder that is due and set aside: the others do not wait for it. */
+export interface Refusal {
+  notice: Notice;
+  problem: Problem;
+  /** Refused just now. */
+  isNew: boolean;
 }
 
 export interface Options {
@@ -48,22 +58,49 @@ export async function remind(
 
   async function tell(destination: Destination): Promise<Report> {
     const { name, pauseMs = 0, fits = () => true } = destination;
-    const report: Report = { name, sent: 0, problem: null, held: null };
+    const report: Report = {
+      name,
+      sent: 0,
+      problem: null,
+      held: null,
+      refused: [],
+    };
+    const pause = () => sleep(pauseMs, null, { signal }).catch(() => {});
     const compose = (notices: Notice[]) =>
       present.message(calendar.state, notices);
+    /** By identifier of event: refused together, because of one at least. */
+    let suspects = new Set<string>();
+    const refusedNow = new Set<string>();
     let left = 0;
-    while (report.sent < MAX_MESSAGES && !signal?.aborted) {
+
+    function choose(due: Notice[]): Notice[] {
+      const group = due.filter(({ event }) => suspects.has(event.uid));
+      if (group.length === 0) suspects = new Set();
+      // Until something is accepted, the service may refuse everything.
+      const isInDoubt = refusedNow.size > 0 && report.sent === 0;
+      const chosen =
+        group.length > 0
+          ? group.slice(0, Math.ceil(group.length / 2))
+          : due.slice(0, isInDoubt ? 1 : MAX_NOTICES);
+      while (chosen.length > 1 && !fits(compose(chosen))) chosen.pop();
+      left = due.length - chosen.length;
+      return chosen;
+    }
+
+    // A few more tries to end a search: what was refused has to be told.
+    for (
+      let tries = 0;
+      (tries < MAX_MESSAGES || suspects.size > 0) && !signal?.aborted;
+      tries++
+    ) {
       const booking = deliveries.book(
         name,
         id,
         clock,
         settings.changes,
         (...known) => {
-          const due = search(...known);
-          const chosen = due.slice(0, MAX_NOTICES);
-          while (chosen.length > 1 && !fits(compose(chosen))) chosen.pop();
-          left = due.length - chosen.length;
-          return chosen;
+          const refusalOf = deliveries.refusals(name, id);
+          return choose(search(...known).filter((due) => !refusalOf?.(due)));
         },
       );
       if (!booking) break;
@@ -75,6 +112,17 @@ export async function remind(
         await sendInTime(destination, compose(booking.notices), sendTimeoutMs);
       } catch (error) {
         const problem = error as Problem;
+        if (problem.code === "messageRefused") {
+          await insist(
+            () => deliveries.refused(name, id, booking, problem),
+            signal,
+          );
+          const uids = booking.notices.map(({ event }) => event.uid);
+          suspects = new Set(uids.length > 1 ? uids : []);
+          if (uids.length === 1) refusedNow.add(uids[0] ?? "");
+          if (left > 0 || suspects.size > 0) await pause();
+          continue;
+        }
         await insist(
           () => deliveries.failed(name, booking.claimedAt, clock(), problem),
           signal,
@@ -88,8 +136,16 @@ export async function remind(
       // anything there as long as the file is held.
       await insist(() => deliveries.sent(name, id, booking, clock()), signal);
       report.sent++;
-      if (left > 0) await sleep(pauseMs, null, { signal }).catch(() => {});
+      if (left > 0) await pause();
     }
+    const refused = await insist(
+      () => setAside(calendar, settings, name, clock()),
+      signal,
+    );
+    report.refused = refused.map((refusal) => ({
+      ...refusal,
+      isNew: refusedNow.has(refusal.notice.event.uid),
+    }));
     return report;
   }
 
@@ -99,6 +155,27 @@ export async function remind(
     if (result.status === "rejected") throw result.reason;
     return result.value;
   });
+}
+
+/** What is due there, and that the service refused. */
+export function setAside(
+  calendar: Calendar,
+  settings: ReminderSettings,
+  name: string,
+  now: number,
+): Refusal[] {
+  const { id, store } = calendar;
+  const { deliveries } = store;
+  const refusalOf = deliveries.refusals(name, id);
+  const state = deliveries.state(name);
+  if (!refusalOf || !state) return [];
+  const search = searchIn(calendar, settings, null);
+  return search(now, state.sinceChange, deliveries.told(name, id)).flatMap(
+    (notice) => {
+      const problem = refusalOf(notice);
+      return problem ? [{ notice, problem, isNew: false }] : [];
+    },
+  );
 }
 
 /**
