@@ -1,0 +1,47 @@
+# Security
+
+[English](SECURITY.md) · [Français](SECURITY.fr.md)
+
+An unofficial project, not affiliated with Moodle. A flaw of Moodle itself goes to [Moodle](https://moodledev.io/general/development/process/security), not here.
+
+## Report a flaw
+
+Use the **Security** tab of this repository, then **Report a vulnerability**: only the maintainer sees it. Please do not open a public issue for it.
+
+Say what you did, what happened, and the version, system and Node.js you use. Never send a real calendar link, session, key, token or course document: an invented example is enough. Do not try anything on the Moodle of an institution or on the account of someone else.
+
+Only the latest version gets fixes.
+
+## What is kept, and where
+
+Everything is on your computer, in one folder of your account. [The list of files](README.md#what-stays-on-your-computer) says which are encrypted.
+
+- **Encrypted with AES-256-GCM:** the calendar link, the Moodle session, the Moodle key and what gives access to your destinations.
+- **The encryption key** is in the keychain of your system. With `--key-file`, it is in a file next to the rest: this protects less.
+- **Not encrypted:** what your calendar says, your settings, and the paths that the automatic start needs.
+- **Never kept:** your password, course documents, and the cookies of any site other than your Moodle.
+
+## What leaves your computer
+
+| To                            | What                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------ |
+| Your Moodle                   | Requests that only read, with your calendar link, your session or your key                       |
+| Your agent                    | What you ask for: dates, courses and documents. It can send them to the company behind its model |
+| The destinations that you add | The title, the course and the dates of a deadline                                                |
+| Anyone else                   | Nothing. No statistics, no crash report, no server of ours                                       |
+
+## What it protects you from
+
+- **A page, a document or a title written to trick an agent.** The text is marked as data, and no tool can write on Moodle. This lowers the risk without removing it: the agent has other tools than ours.
+- **A document made to block the connector.** It is read by a separate process, with limits of time, memory and size.
+- **A secret in the wrong place.** It is typed hidden, or read from standard input, never taken from a command. Answers and errors are cleaned of it.
+- **Another user of the same computer.** On Linux and macOS, the files are closed to them.
+
+## What it does not protect you from
+
+- **A program that runs under your account.** It can read your files and ask the keychain for the key, as this connector does.
+- **A computer that someone else controls**, or an administrator.
+- **What your agent and your destinations do** with what they receive.
+- **Your own mistake with the link:** whoever has it can read your calendar, and Moodle has no button to cancel it.
+
+The reader of documents is a separate process with limits. It is not a sandbox.

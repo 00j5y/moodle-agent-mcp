@@ -1,0 +1,47 @@
+# Sécurité
+
+[English](SECURITY.md) · [Français](SECURITY.fr.md)
+
+Projet non officiel, sans lien avec Moodle. Une faille de Moodle lui-même se signale à [Moodle](https://moodledev.io/general/development/process/security), pas ici.
+
+## Signaler une faille
+
+Passe par l'onglet **Security** de ce dépôt, puis **Report a vulnerability** : seul le responsable du projet la voit. N'ouvre pas de ticket public pour cela.
+
+Dis ce que tu as fait, ce qui s'est passé, et la version, le système et le Node.js utilisés. N'envoie jamais un vrai lien de calendrier, une session, une clé, un jeton ou un document de cours : un exemple inventé suffit. N'essaie rien sur le Moodle d'un établissement ni sur le compte de quelqu'un d'autre.
+
+Seule la dernière version est corrigée.
+
+## Ce qui est gardé, et où
+
+Tout est sur ton ordinateur, dans un dossier de ton compte. [La liste des fichiers](README.fr.md#ce-qui-reste-sur-ton-ordinateur) dit lesquels sont chiffrés.
+
+- **Chiffrés avec AES-256-GCM :** le lien du calendrier, la session Moodle, la clé Moodle et ce qui donne accès à tes destinations.
+- **La clé de chiffrement** est dans le trousseau de ton système. Avec `--key-file`, elle est dans un fichier à côté du reste : cela protège moins.
+- **Non chiffrés :** ce que dit ton calendrier, tes réglages, et les chemins dont le démarrage automatique a besoin.
+- **Jamais gardés :** ton mot de passe, les documents de cours, et les cookies de tout autre site que ton Moodle.
+
+## Ce qui sort de ton ordinateur
+
+| Vers                            | Quoi                                                                                                      |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Ton Moodle                      | Des requêtes qui ne font que lire, avec ton lien de calendrier, ta session ou ta clé                      |
+| Ton agent                       | Ce que tu demandes : dates, cours et documents. Il peut les envoyer à l'entreprise qui fournit son modèle |
+| Les destinations que tu ajoutes | Le titre, le cours et les dates d'une échéance                                                            |
+| Qui que ce soit d'autre         | Rien. Ni statistiques, ni rapport d'erreur, ni serveur à nous                                             |
+
+## De quoi il te protège
+
+- **D'une page, d'un document ou d'un titre écrit pour piéger un agent.** Le texte est marqué comme une donnée, et aucun outil n'écrit sur Moodle. Cela réduit le risque sans le supprimer : l'agent a d'autres outils que les nôtres.
+- **D'un document fait pour bloquer le connecteur.** Il est lu par un processus à part, avec des limites de temps, de mémoire et de taille.
+- **D'un secret au mauvais endroit.** Il est tapé masqué, ou lu sur l'entrée standard, jamais pris dans une commande. Les réponses et les erreurs en sont nettoyées.
+- **D'un autre utilisateur du même ordinateur.** Sous Linux et macOS, les fichiers lui sont fermés.
+
+## De quoi il ne te protège pas
+
+- **D'un programme lancé sous ton compte.** Il peut lire tes fichiers et demander la clé au trousseau, comme le fait ce connecteur.
+- **D'un ordinateur contrôlé par quelqu'un d'autre**, ou d'un administrateur.
+- **De ce que ton agent et tes destinations font** de ce qu'ils reçoivent.
+- **De ta propre erreur avec le lien :** qui l'a peut lire ton calendrier, et Moodle n'a pas de bouton pour l'annuler.
+
+Le lecteur de documents est un processus à part, avec des limites. Ce n'est pas un bac à sable.
