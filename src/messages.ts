@@ -225,6 +225,8 @@ A link or a key can also come from standard input, never from the command.`,
       "The keychain of this computer is locked, or it refused access. Nothing was erased. Unlock it or allow access, then try again.",
     keyPlace: () =>
       `Secrets are already saved here, with their encryption key in another place. To change that place, erase them first: ${run("signout")}`,
+    keyLeft: (path) =>
+      `The new encryption key was written, then could be neither read nor erased. Nothing was saved with it: alone, it opens nothing. ${path ? `To remove it by hand, erase this file: ${path}` : 'To remove it by hand, unlock the keychain and look for "moodle-agent-mcp" there.'}`,
     vaultKeyMissing: (path) =>
       `The encryption key of the saved secrets is no longer where it was, so they cannot be read. Nothing was erased. To start again, erase them, then set up your connections: ${run("signout")}. File: ${path}`,
     vaultDamaged: (path) =>
@@ -521,6 +523,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
       "Le trousseau de cet ordinateur est verrouillé, ou il a refusé l'accès. Rien n'a été effacé. Le déverrouiller ou autoriser l'accès, puis réessayer.",
     keyPlace: () =>
       `Des secrets sont déjà enregistrés ici, avec leur clé de chiffrement à un autre endroit. Pour changer d'endroit, les effacer d'abord : ${run("signout")}`,
+    keyLeft: (path) =>
+      `La nouvelle clé de chiffrement a été écrite, puis n'a pu être ni lue ni effacée. Rien n'a été enregistré avec : seule, elle n'ouvre rien. ${path ? `Pour l'enlever à la main, effacer ce fichier : ${path}` : "Pour l'enlever à la main, déverrouiller le trousseau et y chercher « moodle-agent-mcp »."}`,
     vaultKeyMissing: (path) =>
       `La clé de chiffrement des secrets enregistrés n'est plus à sa place : ils sont illisibles. Rien n'a été effacé. Pour repartir, les effacer, puis régler de nouveau les connexions : ${run("signout")}. Fichier : ${path}`,
     vaultDamaged: (path) =>

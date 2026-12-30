@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import {
+import fs, {
   chmodSync,
   copyFileSync,
   existsSync,
@@ -10,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
@@ -202,6 +203,28 @@ test("an unused vault leaves no key behind, a used one stays", async () => {
   await filled();
   await vault.discardIfEmpty();
   assert.deepEqual(await open().read(), { calendar: LINK });
+});
+
+test("a new key that cannot be read or erased is told, with its file", async (t) => {
+  const failure = (code: string) => () => {
+    throw Object.assign(new Error(code), { code });
+  };
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  t.mock.method(fs, "readFileSync", failure("EIO"));
+  t.mock.method(fs, "rmSync", failure("EPERM"));
+  syncBuiltinESMExports();
+  await assert.rejects(open().prepare("file"), {
+    code: "keyLeft",
+    detail: keyFile,
+  });
+  t.mock.restoreAll();
+  syncBuiltinESMExports();
+  assert.match(readFileSync(keyFile, "utf8"), /^[0-9a-f]{64}$/);
+  assert.equal(await open().keyPlace(), null, "nothing was saved with it");
+  assert.equal(await open().prepare("file"), true, "the next one replaces it");
 });
 
 test("once erased, nothing comes back from a program still running", async () => {

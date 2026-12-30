@@ -22,6 +22,7 @@ export type ProblemCode =
   | "keychainMissing"
   | "keychainRefused"
   | "keyPlace"
+  | "keyLeft"
   | "vaultKeyMissing"
   | "vaultDamaged"
   | "badSite"
