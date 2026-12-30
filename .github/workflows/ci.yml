@@ -79,7 +79,8 @@ jobs:
       - name: npm test, without the browser and the keychain
         if: steps.changes.outputs.docs_only == 'true'
         run: npm test
-      # These computers are thrown away: use their real browser and keychain.
+      # These computers are thrown away: use their real browser, keychain
+      # and automatic start.
       - name: npm test
         if: steps.changes.outputs.docs_only != 'true' && runner.os != 'Linux'
         env:
@@ -93,6 +94,14 @@ jobs:
               gnome-keyring libsecret-tools xvfb
           }
           install || { sudo apt-get update && install; }
+      # What a desktop has once someone logs in: the services of this account.
+      - name: Start the services of this user
+        if: steps.changes.outputs.docs_only != 'true' && runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$UID.service"
+          echo "XDG_RUNTIME_DIR=/run/user/$UID" >> "$GITHUB_ENV"
+          XDG_RUNTIME_DIR="/run/user/$UID" systemctl --user is-system-running --wait || true
       - name: npm test, with a keychain and a screen
         if: steps.changes.outputs.docs_only != 'true' && runner.os == 'Linux'
         env:
