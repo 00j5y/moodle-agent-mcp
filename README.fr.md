@@ -391,7 +391,7 @@ Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordi
 - Une session dure le temps décidé par ton établissement. Rien ici ne la prolonge.
 - `signout` n'envoie rien à Moodle : la session peut y rester valable jusqu'à son expiration. Il efface aussi tes destinations, mais un webhook ou un jeton fonctionne encore tant que tu ne l'as pas supprimé chez le service.
 - La clé Moodle part vers ton site dans l'adresse d'une requête, en `https`, y compris pour télécharger un document. Le site peut écrire cette adresse dans son propre journal.
-- Si la connexion est arrêtée de force, le profil temporaire du navigateur reste jusqu'au prochain `signin` ou `signout`. `signin` et `signout` le nomment s'ils n'ont pas pu l'effacer, par exemple tant que le navigateur est ouvert. Ce qui ne se termine pas tout seul après une connexion est arrêté de force après quelques secondes : seulement les programmes de cette fenêtre, pas ceux de ton navigateur habituel. Au moindre doute, rien n'est arrêté et le profil est nommé.
+- Si la connexion est arrêtée de force, le profil temporaire du navigateur reste jusqu'au prochain `signin` ou `signout`. `signin` et `signout` le nomment s'ils n'ont pas pu l'effacer, par exemple tant que le navigateur est ouvert. Ce qui ne se termine pas tout seul après une connexion est arrêté de force après quelques secondes : seulement les programmes de cette fenêtre, pas ceux de ton navigateur habituel. Au moindre doute, un programme n'est pas arrêté et le profil est nommé.
 
 Les cours sont lus une requête à la fois, à une seconde d'écart au moins, pour tous les agents de l'ordinateur ensemble. Une question reposée dans les 15 minutes ne relit pas Moodle.
 
