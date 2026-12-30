@@ -30,11 +30,10 @@ export class Keyring {
     symlinkSync(tool, join(this.folder, "secret-tool"));
   }
 
+  /** None of the folders of the system: the true one may be there. */
   get env(): Record<string, string> {
     return {
-      PATH: [this.folder, dirname(process.execPath), "/usr/bin"].join(
-        delimiter,
-      ),
+      PATH: [this.folder, dirname(process.execPath)].join(delimiter),
       FAKE_KEYRING: this.folder,
     };
   }

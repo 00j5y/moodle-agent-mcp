@@ -87,8 +87,9 @@ test("a trial with a browser only keeps the choice of the browser", (t) => {
       ...browser,
     });
     const { Path, DISPLAY } = system;
-    const unix = { Path, DISPLAY, ...home.env, ...browser };
-    const { LocalAppData, ...others } = given;
+    const PATH = "/usr/bin";
+    const unix = { Path, DISPLAY, ...home.env, PATH, ...browser };
+    const { LocalAppData, ...others } = { ...given, PATH };
     assert.deepEqual(desktop(home, "darwin", others), { ...unix, TMPDIR });
     assert.deepEqual(desktop(home, "linux", others), {
       ...unix,

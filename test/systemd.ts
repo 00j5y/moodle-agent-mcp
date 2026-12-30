@@ -33,9 +33,12 @@ export class Systemd {
     process.once("exit", this.#abandon);
   }
 
+  /** None of the folders of the system: the true one may be there. */
   get env(): Record<string, string> {
-    const path = [this.folder, dirname(process.execPath), "/usr/bin", "/bin"];
-    return { PATH: path.join(delimiter), FAKE_SYSTEMD: this.folder };
+    return {
+      PATH: [this.folder, dirname(process.execPath)].join(delimiter),
+      FAKE_SYSTEMD: this.folder,
+    };
   }
 
   /**

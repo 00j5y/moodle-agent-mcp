@@ -24,15 +24,16 @@ import { until } from "./system.ts";
 
 test("a locked keychain is not asked at each pass", onLinux, async () => {
   const keyring = new Keyring();
-  const { PATH = "", ...others } = keyring.env;
-  home.env.PATH = [PATH, home.env.PATH].join(delimiter);
-  Object.assign(home.env, others);
+  // Both imitations come before what this computer has under the same names.
+  const PATH = [keyring.folder, home.env.PATH].join(delimiter);
+  Object.assign(home.env, keyring.env, { PATH });
   try {
     await home.run(["calendar"], moodle.calendarUrl);
     const { discordWebhook } = ACCESS.discord;
     await home.run(["destination", "add", "discord"], discordWebhook);
     // The system starts it without what gives access to the keychain.
     assert.match(await on(), /Done: .*\n.*No keychain answers/);
+    assert.ok(systemd.isEnabled, "by our own systemd, not the true one");
 
     systemd.user("logout");
     keyring.set("locked");
@@ -121,7 +122,7 @@ test(
     const said = await home.fail(["autostart", "off"]);
     assert.match(said, /The system did not answer: it may still start this/);
     assert.doesNotMatch(said, /^Stopped/m);
-    assert.equal(isThere(pid), false);
+    await until(() => !isThere(pid), "its end");
     assert.deepEqual(files(), []);
   },
 );

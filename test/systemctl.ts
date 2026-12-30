@@ -69,7 +69,8 @@ function start(unit: string): void {
     cwd: "/",
     env: {
       HOME: "/nowhere",
-      PATH: "/usr/bin:/bin",
+      // The true one gives `/usr/bin`: the keyring of this computer may be there.
+      PATH: "/nowhere",
       LANG: "C.UTF-8",
       ...(existsSync(session) && JSON.parse(readFileSync(session, "utf8"))),
     },

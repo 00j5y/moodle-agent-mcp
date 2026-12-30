@@ -102,8 +102,8 @@ export function desktop(
   platform: NodeJS.Platform = process.platform,
   own: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const folders = Object.entries(home.env).filter(
-    ([name]) => platform !== "win32" || name === "LOCALAPPDATA",
+  const folders = Object.entries(home.env).filter(([name]) =>
+    platform === "win32" ? name === "LOCALAPPDATA" : name !== "PATH",
   );
   const { MOODLE_AGENT_BROWSER } = own;
   return replaceIn(own, {
