@@ -92,14 +92,18 @@ export function onDesktop(
  * temporary files of the browser are searched too: elsewhere, the path would be
  * too long.
  */
-function desktop(home: Home): NodeJS.ProcessEnv {
+export function desktop(
+  home: Home,
+  platform: NodeJS.Platform = process.platform,
+  own: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
   const folders = Object.entries(home.env).filter(
-    ([name]) => !isWindows || name === "LOCALAPPDATA",
+    ([name]) => platform !== "win32" || name === "LOCALAPPDATA",
   );
-  const { MOODLE_AGENT_BROWSER } = process.env;
-  return replaceIn(process.env, {
+  const { MOODLE_AGENT_BROWSER } = own;
+  return replaceIn(own, {
     ...Object.fromEntries(folders),
-    ...(process.platform === "linux" && { TMPDIR: home.folder }),
+    ...(platform === "linux" && { TMPDIR: home.folder }),
     ...(MOODLE_AGENT_BROWSER && { MOODLE_AGENT_BROWSER }),
   });
 }

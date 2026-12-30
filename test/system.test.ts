@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
 import { Home } from "./agent.ts";
-import { terminal } from "./desktop.ts";
+import { desktop, terminal } from "./desktop.ts";
 import { endAll, running, withCleanup } from "./system.ts";
 
 test("programs are found by their arguments, until they have ended", async () => {
@@ -47,6 +47,43 @@ test("on Windows, a trial leaves out the settings of whoever runs it", (t) => {
   });
   for (const platform of ["linux", "darwin"] as const) {
     assert.deepEqual(terminal(home, platform, own), home.env, platform);
+  }
+});
+
+test("a trial with a browser only keeps the choice of the browser", (t) => {
+  const home = new Home();
+  t.after(() => home.remove());
+  const { LOCALAPPDATA } = home.env;
+  const link = "https://moodle.example.org/export.php";
+  const system = { Path: "C:\\Windows", DISPLAY: ":1", USERPROFILE: "real" };
+  const own = {
+    ...system,
+    LocalAppData: "C:\\Users\\someone\\local",
+    TMPDIR: "/tmp/someone",
+    MOODLE_AGENT_CALENDAR_URL: link,
+    Moodle_Agent_Calendar_Url: link,
+    moodle_agent_timezone: "Asia/Tokyo",
+    MOODLE_AGENT_LANG: "fr",
+    MOODLE_AGENT_TEST_SYSTEM: "1",
+  };
+  const chosen = { MOODLE_AGENT_BROWSER: "/usr/bin/browser" };
+  for (const browser of [{}, chosen]) {
+    const given = { ...own, ...browser };
+    const { TMPDIR } = own;
+    assert.deepEqual(desktop(home, "win32", given), {
+      ...system,
+      TMPDIR,
+      LOCALAPPDATA,
+      ...browser,
+    });
+    const { Path, DISPLAY } = system;
+    const unix = { Path, DISPLAY, ...home.env, ...browser };
+    const { LocalAppData, ...others } = given;
+    assert.deepEqual(desktop(home, "darwin", others), { ...unix, TMPDIR });
+    assert.deepEqual(desktop(home, "linux", others), {
+      ...unix,
+      TMPDIR: home.folder,
+    });
   }
 });
 
