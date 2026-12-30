@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -13,13 +19,26 @@ import {
 import { Home } from "../agent.ts";
 import { startFakeMoodle } from "../fake-moodle/server.ts";
 import { connect } from "../fake-moodle/signed-in.ts";
+import { withCleanup } from "../system.ts";
 
 // Needs the npm registry, for the dependencies. Publishes nothing.
 const npm = process.env.npm_execpath;
 const work = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-"));
 after(() => rmSync(work, { recursive: true, force: true, maxRetries: 5 }));
 
-test("the packed package runs with npx from an empty folder", async () => {
+/**
+ * On Linux, only what npm needs to start a program: in the usual folders, ours
+ * would find the keyring and the systemd of whoever runs the tests.
+ */
+function programsForNpm(): NodeJS.ProcessEnv {
+  if (process.platform !== "linux") return {};
+  const PATH = mkdtempSync(join(work, "programs-"));
+  symlinkSync("/bin/sh", join(PATH, "sh"));
+  symlinkSync(process.execPath, join(PATH, "node"));
+  return { PATH };
+}
+
+test("the packed package runs with npx from an empty folder", async (t) => {
   assert.ok(npm, "run it with: npm run test:package");
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const packed = JSON.parse(
@@ -121,21 +140,25 @@ test("the packed package runs with npx from an empty folder", async () => {
     "--",
     "moodle-agent-mcp",
   ];
-  const cache = { npm_config_cache: join(work, "cache") };
-  const moodle = await startFakeMoodle();
   const home = new Home();
   const empty = mkdtempSync(join(work, "empty-"));
+  const env = {
+    ...home.env,
+    ...programsForNpm(),
+    npm_config_cache: join(work, "cache"),
+  };
+  const moodle = await startFakeMoodle();
   const client = new Client({ name: "test", version: "1.0.0" });
-  await client.connect(
-    new StdioClientTransport({
-      command: process.execPath,
-      args: npx,
-      cwd: empty,
-      env: { ...home.env, ...cache },
-      stderr: "inherit",
-    }),
-  );
-  try {
+  const trial = async () => {
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: npx,
+        cwd: empty,
+        env,
+        stderr: "inherit",
+      }),
+    );
     const result = await client.callTool({ name: "connection_status" });
     assert.match(JSON.stringify(result.content), /Not configured/);
     // A document is read by another program of the package.
@@ -148,7 +171,7 @@ test("the packed package runs with npx from an empty folder", async () => {
     // What an agent is given is this package, not a name to look up on npm.
     const options = {
       cwd: empty,
-      env: { ...getDefaultEnvironment(), ...home.env, ...cache },
+      env: { ...getDefaultEnvironment(), ...env },
       encoding: "utf8",
     } as const;
     const told = [...npx, "connect", "openbot"];
@@ -160,10 +183,11 @@ test("the packed package runs with npx from an empty folder", async () => {
     assert.doesNotMatch(said, /npx -y|-y\n/);
     const help = execFileSync(process.execPath, [program, "help"], options);
     assert.match(help, /connect/);
-  } finally {
-    await client.close();
-    await moodle.close();
-    home.remove();
-  }
+  };
+  await withCleanup(
+    trial,
+    [() => client.close(), () => moodle.close(), () => home.remove()],
+    (text) => t.diagnostic(text),
+  );
   assert.deepEqual(readdirSync(empty), [], "leaves nothing behind");
 });
