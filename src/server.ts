@@ -143,11 +143,12 @@ export function createServer(
     {
       title: messages.coursesTitle,
       description: messages.coursesDescription,
+      inputSchema: z.object({ part: part.describe(messages.partNumber) }),
       annotations,
     },
-    () =>
+    ({ part }) =>
       answerCourses(async (courses, answers) => [
-        answers.courses(await courses.list()),
+        answers.courses(await courses.list(), part),
       ]),
   );
 
@@ -174,7 +175,7 @@ export function createServer(
         const found = await courses.content(course, section);
         return [
           section === undefined
-            ? answers.course(found, course)
+            ? answers.course(found, course, part)
             : answers.section(found, course, section, part),
         ];
       }),

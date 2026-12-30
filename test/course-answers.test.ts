@@ -124,6 +124,107 @@ test("a very long course is shown in parts, and nothing is lost", () => {
   );
 });
 
+/** Every part of an answer, as an agent would ask for them. */
+function everyPart(ask: (part: number) => string[]) {
+  const answers = [];
+  let parts = 1;
+  for (let part = 1; part <= parts; part += 1) {
+    const texts = ask(part);
+    const length = texts.join("").length;
+    assert.ok(length <= 20_000, `part ${part}: ${length} characters`);
+    const answer = JSON.parse(texts[0] ?? "");
+    parts = answer.parts ?? 1;
+    assert.equal(answer.next === undefined, part === parts);
+    answers.push({ ...answer, document: texts[1] ?? "" });
+  }
+  const beyond = JSON.parse(ask(parts + 1)[0] ?? "");
+  assert.equal(beyond.message, messages.noSuchPart(parts));
+  return answers;
+}
+
+test("no answer is longer than an agent can read, and all of it can be asked", () => {
+  // Quotes count twice, once written as JSON.
+  const long = '"é'.repeat(400);
+  const numbers = Array.from({ length: 300 }, (_, index) => index);
+  const courses = numbers.map((id) => ({
+    id,
+    name: long,
+    shortName: long,
+    isHidden: true,
+    start: NOW,
+    end: NOW,
+  }));
+  const given = everyPart((part) => [
+    answers.courses({ site, answer: courses }, part),
+  ]).flatMap(({ courses }) => courses);
+  assert.deepEqual(
+    given.map(({ id }) => id),
+    numbers,
+  );
+
+  const texts = { name: long, summary: long, restriction: long };
+  const inside = numbers.map((number) =>
+    section(number + 2, [item({ id: number + 1 })], { ...texts, parent: 1 }),
+  );
+  const items = numbers.map((id) =>
+    item({ id, name: long, restriction: long, text: long }),
+  );
+  const answer = [section(1, items, texts), ...inside];
+  const sections = everyPart((part) => [
+    answers.course({ site, answer }, 2, part),
+  ]).flatMap(({ sections }) => sections);
+  assert.deepEqual(
+    sections.map(({ section }) => section),
+    answer.map(({ number }) => number),
+  );
+  for (const { items, next } of sections) assert.ok(items || next);
+
+  const parts = everyPart((part) => [
+    answers.section({ site, answer }, 2, 1, part),
+  ]);
+  assert.deepEqual(
+    parts.flatMap(({ items }) => items).map(({ id }) => id),
+    numbers,
+  );
+  assert.deepEqual(
+    parts
+      .flatMap(({ sectionsInside }) => sectionsInside)
+      .map(({ section }) => section),
+    inside.map(({ number }) => number),
+  );
+
+  const files = numbers.map((number) => ({
+    ...file,
+    name: `${number}${long}`,
+  }));
+  const opened = { text: "mot ".repeat(12_000), dates: [], files };
+  const folder = reading([], {
+    item: item({ name: long, restriction: long }),
+    opened,
+    file: null,
+    document: null,
+  });
+  const listed = everyPart((part) =>
+    answers.reading({ site, answer: folder }, 2, part),
+  );
+  // What reads only the first part must know that there are files.
+  assert.equal(listed[0]?.filesInOtherParts, 300);
+  assert.equal(listed[0]?.toReadOne, messages.askFile);
+  assert.equal(listed.flatMap(({ files }) => files ?? []).length, 300);
+  const words = listed.map(({ document }) => document).join("");
+  assert.equal(words.match(/mot/g)?.length, 12_000);
+
+  const pages = numbers.map((number) => `p${number} ${"a\n".repeat(50)}`);
+  const read = everyPart((part) =>
+    answers.reading({ site, answer: reading(pages) }, 2, part),
+  );
+  const all = read.map(({ document }) => document).join("");
+  assert.deepEqual(
+    [...all.matchAll(/^p(\d+) /gm)].map(([, number]) => Number(number)),
+    numbers,
+  );
+});
+
 test("a long document is given in parts, with the number of each page", () => {
   const pages = Array.from(
     { length: 30 },
