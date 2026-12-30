@@ -2,11 +2,19 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
 import { Home } from "./agent.ts";
 import { desktop, terminal } from "./desktop.ts";
-import { endAll, running, withCleanup } from "./system.ts";
+import {
+  endAll,
+  POWERSHELL,
+  running,
+  timesOfPowershell,
+  withCleanup,
+} from "./system.ts";
 
 test("programs are found by their arguments, until they have ended", async () => {
   const mark = randomUUID();
@@ -85,6 +93,27 @@ test("a trial with a browser only keeps the choice of the browser", (t) => {
       TMPDIR: home.folder,
     });
   }
+});
+
+test("a PowerShell that never answers still has its times told", async (t) => {
+  const home = new Home();
+  t.after(() => home.remove());
+  let program = POWERSHELL;
+  if (process.platform !== "win32") {
+    program = join(home.folder, "powershell");
+    writeFileSync(program, "#!/bin/sh\nexec /bin/sleep 60\n", { mode: 0o755 });
+  }
+  const started = Date.now();
+  const wait = "Start-Sleep -Seconds 60";
+  const times = await timesOfPowershell(
+    process.env,
+    "the wait",
+    wait,
+    6_001,
+    program,
+  );
+  assert.ok(Date.now() - started < 20_000);
+  assert.match(times, /^PowerShell alone: .*, with the wait: .* \(stopped\)$/);
 });
 
 test("a failure is not hidden by the cleaning up that fails after it", async () => {

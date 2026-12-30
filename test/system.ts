@@ -82,19 +82,25 @@ export const POWERSHELL = join(
 
 /**
  * How long PowerShell takes to start, then to start and do this, for a program
- * that has this environment: what is slow on a computer out of reach.
+ * that has this environment: what is slow on a computer out of reach. Tells it
+ * within `limitMs`, even when PowerShell never answers.
  */
 export async function timesOfPowershell(
   env: NodeJS.ProcessEnv,
   what = "the list",
   script = LIST,
+  limitMs = 100_000,
+  program = POWERSHELL,
 ) {
-  const time = async (script: string) => {
+  const over = Date.now() + limitMs;
+  const time = async (script: string, timeout: number) => {
     const started = Date.now();
     const args = ["-NoProfile", "-NonInteractive", "-Command", script];
-    const end = await execute(POWERSHELL, args, {
+    const end = await execute(program, args, {
       env,
-      timeout: 60_000,
+      // Zero would be no limit at all.
+      timeout: Math.max(Math.round(timeout), 1_000),
+      killSignal: "SIGKILL",
       maxBuffer: 64 * 1024 * 1024,
       windowsHide: true,
     }).then(
@@ -104,8 +110,9 @@ export async function timesOfPowershell(
     return `${secondsSince(started)}${end}`;
   };
   // One after the other: together, each would slow the other down.
-  const start = await time("exit 0");
-  return `PowerShell alone: ${start}, with ${what}: ${await time(script)}`;
+  const start = await time("exit 0", limitMs / 2);
+  const all = await time(script, over - Date.now());
+  return `PowerShell alone: ${start}, with ${what}: ${all}`;
 }
 
 export const secondsSince = (started: number) =>

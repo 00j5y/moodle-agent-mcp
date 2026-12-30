@@ -14,7 +14,7 @@ const isWindows = process.platform === "win32";
  * A trial that waits for ever must still fail with its name. Each use of the
  * keychain of Windows takes seconds.
  */
-const LIMIT_MS = isWindows ? 110_000 : 45_000;
+export const LIMIT_MS = isWindows ? 110_000 : 45_000;
 /** A browser that has asked for nothing by then is in trouble. */
 const SILENCE_MS = 20_000;
 
