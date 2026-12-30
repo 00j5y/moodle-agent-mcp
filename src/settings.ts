@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { CalendarLink } from "./calendar-link.ts";
 import { Problem } from "./problem.ts";
@@ -69,7 +69,9 @@ export function environmentForOthers(): NodeJS.ProcessEnv {
  * its own, and must never write in the one of whoever runs it.
  */
 function homeFolder({ HOME, USERPROFILE }: NodeJS.ProcessEnv): string {
-  return (process.platform === "win32" ? USERPROFILE : HOME) || homedir();
+  const home = (process.platform === "win32" ? USERPROFILE : HOME) ?? "";
+  // Anywhere else, the vault would land in the current folder, with its key.
+  return isAbsolute(home) ? home : userInfo().homedir;
 }
 
 /** Where each system keeps the data of the user's applications. */

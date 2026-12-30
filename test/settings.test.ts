@@ -44,6 +44,15 @@ test("the data goes where each system keeps it", (t) => {
   // The standard says to ignore a relative folder.
   pretend("linux");
   assert.equal(dataFile({ XDG_DATA_HOME: "chosen" }), dataFile({}));
+  // Nor can the home folder be the current one.
+  for (const home of ["", "chosen"]) {
+    for (const system of SYSTEMS) {
+      pretend(system);
+      const env = { HOME: home, USERPROFILE: home };
+      assert.deepEqual(readPaths(env), readPaths({}), `${system}: "${home}"`);
+      assert.ok(Object.values(readPaths(env)).every(isAbsolute), system);
+    }
+  }
 });
 
 test("nothing goes out of the home folder that the environment gives", (t) => {
