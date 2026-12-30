@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { hostname } from "node:os";
+import os from "node:os";
 import { afterEach, mock, test } from "node:test";
 import tls from "node:tls";
 import { type Destination, destinationsFor } from "../src/destinations.ts";
@@ -108,6 +108,8 @@ function read(written: string | undefined): {
 for (const isSafe of [false, true]) {
   const way = isSafe ? "encrypted from the start" : "encrypted by STARTTLS";
   test(`a reminder is sent by mail, ${way}`, async () => {
+    // Only a name with a dot would be sent.
+    mock.method(os, "hostname", () => "camille.example.org");
     await send(await start({ isSafe }));
     const { headers, text } = read(server.messages[0]);
     assert.equal(server.messages.length, 1);
@@ -134,7 +136,10 @@ for (const isSafe of [false, true]) {
       isSafe ? [] : ["EHLO [127.0.0.1]", "STARTTLS"],
     );
     const told = server.lines.map(({ line }) => line).join("\n");
-    assert.ok(!told.includes(hostname()), "the name of this computer left");
+    assert.ok(
+      !told.includes("camille.example.org"),
+      "the name of this computer left",
+    );
   });
 }
 
