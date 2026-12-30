@@ -164,6 +164,15 @@ test("a date that moves is told once, and takes its reminders with it", async ()
   ]);
 });
 
+test("an end that moves alone is told too", async () => {
+  const exam = add("Exam", 10 * DAY);
+  exam.minutes = 60;
+  await pass();
+  exam.minutes = 120;
+  assert.deepEqual(await pass(HOUR), [["Exam: Date moved, in 10 days"]]);
+  assert.deepEqual(await pass(HOUR), []);
+});
+
 test("a date that goes away is told once, then again if it comes back", async () => {
   const tp = add("TP1", 7 * DAY + HOUR);
   assert.deepEqual(await pass(), []);
@@ -284,10 +293,10 @@ test("one that fails, then hangs, does not hold the others back", async () => {
   const failing = new Inbox("failing");
   const hanging = new Inbox("hanging");
   failing.act = () => Promise.reject(new Error("secret of the service"));
-  let signalled = false;
+  let othersWaited: boolean | undefined;
   hanging.act = (signal) => {
     signal.addEventListener("abort", () => {
-      signalled = true;
+      othersWaited = inbox.messages.length === 0;
     });
     return new Promise(() => {});
   };
@@ -302,7 +311,7 @@ test("one that fails, then hangs, does not hold the others back", async () => {
       ["inbox", 1, undefined],
     ],
   );
-  assert.ok(signalled, "told to stop");
+  assert.equal(othersWaited, false, "told to stop, long after the others");
   assert.ok(!readFileSync(setting.file).includes("secret of the service"));
   // Repaired, both catch up. The third one has nothing more to say.
   failing.act = () => {};
@@ -411,12 +420,17 @@ test("quiet hours delay a message, but never past the deadline", async () => {
   add("At 9:00", 19 * HOUR);
   add("At 6:30", 16.5 * HOUR);
   add("At 23:00", 9 * HOUR);
+  add("At 1:00", 11 * HOUR);
   const gone = add("Gone", 20 * DAY);
+  // Too late to do anything about it when the quiet hours end.
+  const cancelled = add("Cancelled at 6:00", 16 * HOUR);
   await pass(0, settings);
-  now += 10 * HOUR;
+  now += 8 * HOUR;
   remove(gone);
+  remove(cancelled);
   add("New", 20 * DAY);
   assert.deepEqual(await watch(HOUR / 2, DAY, settings), [
+    ["05-10T20:30", ["At 23:00: In 30 minutes", "At 1:00: In 3 hours"]],
     ["05-11T01:30", ["At 6:30: In 3 hours"]],
     [
       "05-11T05:00",
@@ -458,6 +472,67 @@ test("stopped before noting what it sent, it sends it again once", async () => {
   // Twice is better than never.
   assert.deepEqual(await pass(MINUTE), [["TP1: In 7 days"]]);
   assert.deepEqual(await pass(MINUTE), []);
+});
+
+test("a process that is late does not free what the next one booked", async () => {
+  for (const hasFailed of [false, true]) {
+    rmSync(setting.file, { force: true });
+    moodle.events.length = 0;
+    add("TP1", 7 * DAY);
+    add("TP2", 7 * DAY + 3 * MINUTE);
+    const late = await held();
+    now += 2 * MINUTE;
+    const next = await held();
+    await late.end(hasFailed);
+    // Something new is due, but the next one is still sending.
+    assert.deepEqual(await pass(MINUTE), [], `${hasFailed}`);
+    assert.deepEqual(await next.end(), [
+      ["TP1: In 7 days"],
+      ["TP2: In 7 days"],
+    ]);
+  }
+});
+
+/** A pass whose first message is leaving, until the test ends it. */
+async function held() {
+  const slow = new Inbox();
+  let over: Promise<unknown> = Promise.resolve();
+  const leave = await new Promise<(hasFailed: boolean) => void>(
+    (begun, nothingLeaves) => {
+      slow.act = () =>
+        new Promise((resolve, reject) => {
+          slow.act = () => {};
+          begun((hasFailed) => (hasFailed ? reject(new Error()) : resolve()));
+        });
+      over = passOf(setting, [slow]);
+      over.then(nothingLeaves, nothingLeaves);
+    },
+  );
+  return {
+    async end(hasFailed = false) {
+      leave(hasFailed);
+      await over;
+      return slow.take();
+    },
+  };
+}
+
+test("a clock set back does not hold a reminder until it catches up", async () => {
+  add("TP1", 5 * DAY);
+  inbox.act = () => Promise.reject(new Error("broken"));
+  await pass();
+  inbox.act = () => {};
+  assert.deepEqual(await pass(-2 * HOUR), [["TP1: In 5 days"]], "a failure");
+
+  now += DAY;
+  add("TP2", 5 * DAY);
+  const slow = await held();
+  assert.deepEqual(
+    await pass(-2 * HOUR),
+    [["TP2: New in the calendar, in 5 days"]],
+    "a booking",
+  );
+  await slow.end();
 });
 
 test("a busy file delays a reminder, without losing or doubling it", async () => {

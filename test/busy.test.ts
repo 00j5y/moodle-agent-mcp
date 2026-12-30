@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10,7 +12,7 @@ import { updateCalendar } from "../src/reading.ts";
 import { createServer } from "../src/server.ts";
 import { Store } from "../src/store.ts";
 import { TimeZone } from "../src/timezone.ts";
-import { Agent, Home } from "./agent.ts";
+import { Agent, cli, Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { DAY, HOUR } from "./reminders.ts";
 
@@ -243,6 +245,32 @@ test("a reminder that did not reach the agent is given again", () =>
     await sleep(100);
     assert.doesNotMatch((await ask()).text, /TP1/);
   }));
+
+test("a reminder is not noted when the agent closed before reading it", async () => {
+  await home.run(["calendar", "--key-file"], moodle.calendarUrl);
+  const { env } = home;
+  const child = spawn(process.execPath, [cli], {
+    env,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  const say = (message: object) =>
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  child.stdin.on("error", () => {});
+  const closed = once(child, "close");
+  const clientInfo = { name: "test", version: "1.0.0" };
+  const protocolVersion = "2025-06-18";
+  const params = { protocolVersion, clientInfo, capabilities: {} };
+  say({ id: 1, method: "initialize", params });
+  await once(child.stdout, "data");
+  child.stdout.destroy();
+  say({ method: "notifications/initialized" });
+  const call = { name: "pending_reminders", arguments: {} };
+  say({ id: 2, method: "tools/call", params: call });
+  // It stops by itself, once it has tried to answer.
+  await closed;
+  assert.match(await home.ask("pending_reminders"), /TP1/);
+  assert.doesNotMatch(await home.ask("pending_reminders"), /TP1/);
+});
 
 function isBusy(error: unknown): boolean {
   return error instanceof Problem && error.code === "storeBusy";
