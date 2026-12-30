@@ -17,30 +17,150 @@ Il ne rend et n'écrit jamais rien à ta place.</p>
 
 <p><a href="README.md"><b>English</b></a> · <b>Français</b></p>
 
-<p><a href="#lecture-seule-par-construction">Lecture seule</a> · <a href="#brancher-ton-calendrier">Calendrier</a> · <a href="#se-connecter-à-moodle">Connexion</a> · <a href="#poser-une-question-sur-un-cours">Cours</a> · <a href="#recevoir-des-rappels">Rappels</a> · <a href="#ce-qui-reste-sur-ton-ordinateur">Tes données</a> · <a href="#compiler-soi-même">Compiler</a> · <a href="#état">État</a> · <a href="#licence">Licence</a></p>
+<p><a href="#ce-quil-fait">Ce qu'il fait</a> · <a href="#installer">Installer</a> · <a href="#relier-ton-agent">Relier</a> · <a href="#demander-tes-dates">Dates</a> · <a href="#poser-une-question-sur-un-cours">Cours</a> · <a href="#recevoir-des-rappels">Rappels</a> · <a href="#ce-qui-reste-sur-ton-ordinateur">Tes données</a> · <a href="#quand-quelque-chose-ne-va-pas">Aide</a> · <a href="#état">État</a> · <a href="#licence">Licence</a></p>
+
+<img alt="Un terminal où la commande remind montre trois rappels : un compte rendu à rendre dans 3 heures, une dissertation dans 2 jours et un test qui ferme dans 7 jours" src="docs/demo.fr.svg" width="760">
+
+<p><sub>Ce que la commande <code>remind</code> a vraiment écrit, dessiné en image. Elle a lu un faux Moodle : ces échéances sont inventées.</sub></p>
 
 </div>
 
 > [!IMPORTANT]
-> En développement, et pas sur npm : pour l'instant, il faut le compiler soi-même. Il a été essayé sur un faux Moodle, et sur un Moodle 4.5 de test avec des cours inventés, jamais sur le site d'un établissement.
+> En développement, et pas sur npm : il s'installe depuis GitHub, comme ci-dessous. Il a été essayé sur un faux Moodle, et sur un Moodle 4.5 de test avec des cours inventés, jamais sur le site d'un établissement.
 
-## Lecture seule par construction
+## Ce qu'il fait
 
-Aucun code ici ne rend un devoir, ne répond à un quiz, n'envoie de message ni n'inscrit à un cours. Les tests lancent le connecteur contre un faux Moodle, sur ta machine, qui note chaque requête et refuse tout ce qui sort d'une courte liste. Le seul formulaire envoyé est celui que tu remplis pour te connecter, par ton propre navigateur.
+|                              |                                                                            |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| **Te prévient à temps**      | 7 jours, 2 jours et 3 heures avant chaque échéance, ou quand tu le choisis |
+| **Remarque ce qui change**   | Une date qui apparaît, bouge ou disparaît                                  |
+| **Lit tes cours**            | Le document, la page ou la consigne que tu demandes, et rien d'autre       |
+| **Va où tu es**              | Claude, Codex, OpenBot, Discord, Slack, Telegram, mail ou WhatsApp         |
+| **Reste sur ton ordinateur** | Aucun compte à créer, aucun serveur à nous, et tes secrets chiffrés        |
+| **Te laisse ton travail**    | Il ne rend rien, ne répond à rien et n'écrit à personne sur Moodle         |
 
-## Brancher ton calendrier
+## Installer
 
-Ni compte ni mot de passe : le lien d'export du calendrier suffit.
+Il faut [Node.js](https://nodejs.org/fr) 22.18 ou plus récent, et [Git](https://git-scm.com). Dans un terminal :
 
-1. Sur Moodle, ouvre le calendrier, puis **Importer ou exporter des calendriers**, puis **Exporter le calendrier**.
-2. Choisis **Tous les événements** et **Les 60 prochains jours**, puis **URL du calendrier**, et copie l'adresse.
-3. [Compile le connecteur](#compiler-soi-même), puis donne-lui cette adresse. Elle est demandée, et reste cachée :
+1. Récupère le connecteur, dans un dossier que tu garderas :
 
 ```sh
-node dist/cli.js calendar --lang fr
+git clone https://github.com/00j5y/moodle-agent-mcp.git
+cd moodle-agent-mcp
+npm ci
+npm run build
 ```
 
-4. Déclare le connecteur à ton agent. Beaucoup acceptent cette forme :
+2. Lance l'installation guidée, et réponds à ses questions :
+
+```sh
+node dist/cli.js setup --lang fr
+```
+
+Elle demande, dans cet ordre :
+
+| Étape                     | Ce qu'elle demande                                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------------------- |
+| **Calendrier**            | L'adresse de ton Moodle, puis le lien d'export de ton calendrier                                  |
+| **Cours**, facultatif     | De te [connecter](#poser-une-question-sur-un-cours). Les dates et les rappels n'en ont pas besoin |
+| **Rappels**               | Quand te prévenir, et quand te laisser tranquille                                                 |
+| **Ailleurs**, facultatif  | Un service comme Discord ou ton mail, avec un rappel inventé pour l'essayer                       |
+| **Agent**, facultatif     | Claude Code, Codex ou OpenBot, pour [le relier](#relier-ton-agent)                                |
+| **Tout seul**, facultatif | D'[envoyer les rappels sans fenêtre](#les-envoyer-tout-seuls), si tu as ajouté un service         |
+
+3. Ouvre une nouvelle conversation avec ton agent, et demande tes prochaines échéances.
+
+`Ctrl+C` arrête le guide. Chaque étape finie reste enregistrée, et une étape commencée ne laisse rien derrière elle. Relance la même commande pour continuer, ou pour changer quelque chose.
+
+> [!WARNING]
+> Toute personne qui a le lien d'export peut lire ton calendrier. Traite-le comme un mot de passe : tape-le dans le terminal quand il est demandé, jamais dans une conversation avec ton agent.
+
+<details>
+<summary>Une commande à la fois</summary>
+
+| Commande          | Ce qu'elle fait                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- |
+| `setup`           | L'installation guidée                                                                                         |
+| `calendar`        | Enregistre le lien d'export. Demandé, et caché                                                                |
+| `signin`          | Te connecte à Moodle, dans une fenêtre de ton navigateur                                                      |
+| `key`             | Enregistre plutôt une clé Moodle, si ton établissement en donne une. Demandée, et cachée                      |
+| `connect`         | Relie un agent                                                                                                |
+| `settings`        | Montre et change comment tu es prévenu                                                                        |
+| `destination`     | Ajoute, essaie ou enlève un service qui reçoit tes rappels                                                    |
+| `remind`, `watch` | Envoient tes rappels une fois, ou tant que la fenêtre est ouverte                                             |
+| `autostart`       | Les envoie sans fenêtre, ou arrête de le faire                                                                |
+| `status`          | Montre l'état de tout, et quoi faire                                                                          |
+| `signout`         | Efface tout de cet ordinateur, arrête le démarrage automatique, et te dit comment enlever l'entrée d'un agent |
+
+Chacune s'écrit après `node dist/cli.js`, par exemple `node dist/cli.js status --lang fr`. `node dist/cli.js help --lang fr` donne la liste complète. Avec `MOODLE_AGENT_LANG=fr`, `--lang fr` devient inutile.
+
+Pour prendre toi-même le lien d'export : sur Moodle, ouvre le calendrier, puis **Importer ou exporter des calendriers**, puis **Exporter le calendrier**. Choisis **Tous les événements** et **Les 60 prochains jours**, puis **URL du calendrier**.
+
+</details>
+
+<details>
+<summary>Sur un serveur, ou sans trousseau</summary>
+
+La clé de chiffrement est dans le trousseau de macOS ou de Windows, ou dans celui d'un bureau Linux, par `secret-tool`. Quand aucun ne répond, rien n'est enregistré, et le guide le dit puis propose un fichier réservé à ton compte. Tu peux aussi le demander toi-même :
+
+```sh
+node dist/cli.js setup --key-file --lang fr
+```
+
+Cela protège moins : qui peut lire tes fichiers peut tout lire. Se connecter demande aussi un écran. Le calendrier et la clé, non.
+
+</details>
+
+<details>
+<summary>Mettre à jour, ou enlever</summary>
+
+Pour mettre à jour, dans son dossier :
+
+```sh
+git pull
+npm ci
+npm run build
+node dist/cli.js autostart on --lang fr
+```
+
+La dernière ligne ne concerne que le démarrage automatique : il continue avec la nouvelle version.
+
+Pour l'enlever, lance `node dist/cli.js signout --lang fr`, puis les commandes qu'il donne pour tes agents, puis supprime le dossier.
+
+</details>
+
+## Relier ton agent
+
+Le guide le propose. Pour le faire plus tard :
+
+### Claude Code
+
+```sh
+node dist/cli.js connect claude --lang fr
+```
+
+La commande à lancer s'affiche, et n'est lancée qu'après un oui clair, avec une copie de tes réglages faite avant. Tes autres réglages restent comme ils sont.
+
+### Codex
+
+```sh
+node dist/cli.js connect codex --lang fr
+```
+
+La même chose, pour Codex.
+
+### OpenBot
+
+```sh
+node dist/cli.js connect openbot --lang fr
+```
+
+Elle montre quoi recopier dans **Marketplace**, puis **Apps**, sur l'ordinateur qui fait tourner OpenBot. OpenBot peut alors lire tes échéances. Pour qu'il reçoive tes rappels, [ajoute-le comme destination](#les-envoyer-ailleurs).
+
+### Un autre agent
+
+Beaucoup acceptent cette forme :
 
 ```json
 {
@@ -54,17 +174,28 @@ node dist/cli.js calendar --lang fr
 }
 ```
 
-Claude Code et Codex ont une commande pour cela :
+<details>
+<summary>Les réglages d'un agent</summary>
 
-```sh
-claude mcp add --scope user moodle --env MOODLE_AGENT_LANG=fr -- node /chemin/vers/moodle-agent-mcp/dist/cli.js
-codex mcp add moodle --env MOODLE_AGENT_LANG=fr -- node /chemin/vers/moodle-agent-mcp/dist/cli.js
-```
+Ils vont dans la partie `env` de son entrée. Aucun n'est nécessaire après l'installation guidée.
 
-> [!WARNING]
-> Toute personne qui a ce lien peut lire ton calendrier. Traite-le comme un mot de passe : tape-le dans le terminal quand il est demandé, jamais dans une conversation avec ton agent.
+| Réglage                     | Usage                                                                            |
+| --------------------------- | -------------------------------------------------------------------------------- |
+| `MOODLE_AGENT_CALENDAR_URL` | Le lien d'export, si tu préfères les réglages de ton agent à la commande         |
+| `MOODLE_AGENT_TIMEZONE`     | Un nom comme `Europe/Paris`. Sans lui, le fuseau de ton ordinateur               |
+| `MOODLE_AGENT_LANG`         | `fr` pour le français, anglais sinon                                             |
+| `MOODLE_AGENT_BROWSER`      | Le chemin du navigateur qui sert à se connecter, s'il n'est pas trouvé tout seul |
 
-Ton agent a alors trois outils pour les dates :
+Quand `MOODLE_AGENT_CALENDAR_URL` est défini, il passe toujours avant le lien enregistré pour cet agent. Les réglages de ton agent contiennent alors le lien tel quel : ne les partage pas.
+
+</details>
+
+## Demander tes dates
+
+- _Qu'est-ce que je dois rendre cette semaine ?_
+- _Est-ce que quelque chose a changé sur Moodle depuis lundi ?_
+
+Trois outils répondent :
 
 | Outil                | Ce qu'il répond                                                                               |
 | -------------------- | --------------------------------------------------------------------------------------------- |
@@ -74,54 +205,21 @@ Ton agent a alors trois outils pour les dates :
 
 Une date qui quitte le calendrier n'est jamais dite annulée : Moodle n'explique pas pourquoi elle a disparu. Tant qu'un élément du calendrier est incompréhensible, les dates retirées ne peuvent pas être détectées : les réponses le disent, et une date absente de la dernière lecture est signalée comme non confirmée.
 
-Les dates au-delà de la période exportée sont inconnues du connecteur, et chaque jour en fait apparaître de nouvelles. Avec le lien sur 60 jours de l'étape 2, elles sont distinguées de celles qui viennent d'être ajoutées. Quand rien ne permet de trancher, par exemple avec une autre période, la réponse dit que la date est peut-être nouvelle, ou pas.
+Les dates au-delà de la période exportée sont inconnues du connecteur, et chaque jour en fait apparaître de nouvelles. Avec le lien sur 60 jours que le guide demande, elles sont distinguées de celles qui viennent d'être ajoutées. Quand rien ne permet de trancher, par exemple avec une autre période, la réponse dit que la date est peut-être nouvelle, ou pas.
 
-| Réglage                     | Usage                                                                            |
-| --------------------------- | -------------------------------------------------------------------------------- |
-| `MOODLE_AGENT_CALENDAR_URL` | Le lien d'export, si tu préfères les réglages de ton agent à la commande         |
-| `MOODLE_AGENT_TIMEZONE`     | Un nom comme `Europe/Paris`. Sans lui, le fuseau de ton ordinateur               |
-| `MOODLE_AGENT_LANG`         | `fr` pour le français, anglais sinon                                             |
-| `MOODLE_AGENT_BROWSER`      | Le chemin du navigateur qui sert à se connecter, s'il n'est pas trouvé tout seul |
+## Poser une question sur un cours
 
-Quand `MOODLE_AGENT_CALENDAR_URL` est défini, il passe toujours avant le lien enregistré. Les réglages de ton agent contiennent alors le lien tel quel : ne les partage pas.
-
-## Se connecter à Moodle
-
-Le calendrier n'en a pas besoin. [Les cours et les documents](#poser-une-question-sur-un-cours), si.
+Le connecteur doit se connecter pour cela. Le guide le propose, et cette commande le fait seule :
 
 ```sh
 node dist/cli.js signin https://moodle.example.org --lang fr
 ```
 
-Une fenêtre de ton propre navigateur s'ouvre sur la page de ton établissement. Connecte-toi comme d'habitude, et elle se ferme toute seule. Le connecteur ne lit jamais ton mot de passe. Quand la session est finie, `connection_status` le dit avec la commande à relancer, et le calendrier continue.
+Une fenêtre de ton propre navigateur s'ouvre sur la page de ton établissement. Connecte-toi comme d'habitude, et elle se ferme toute seule. Le connecteur ne lit jamais ton mot de passe. Il faut Chrome, Edge, Brave ou Chromium, mais pas en Snap. Quand la session est finie, `connection_status` le dit avec la commande à relancer, et le calendrier continue.
 
-| Commande  | Ce qu'elle fait                                                                                  |
-| --------- | ------------------------------------------------------------------------------------------------ |
-| `signin`  | Ouvre la fenêtre. Il faut Chrome, Edge, Brave ou Chromium, mais pas en Snap                      |
-| `key`     | Enregistre plutôt une clé Moodle, si ton établissement en donne une. Demandée, et cachée         |
-| `status`  | Montre l'état de chaque connexion                                                                |
-| `signout` | Efface de cet ordinateur le lien, la session, la clé, les dates, les rappels et les destinations |
+Si ton établissement donne des clés Moodle, `node dist/cli.js key https://moodle.example.org --lang fr` évite le navigateur.
 
-`node dist/cli.js help --lang fr` donne la liste complète. Avec `MOODLE_AGENT_LANG=fr`, `--lang fr` devient inutile.
-
-<details>
-<summary>Sur un serveur, ou sans trousseau</summary>
-
-La clé de chiffrement est dans le trousseau de macOS ou de Windows, ou dans celui d'un bureau Linux, par `secret-tool`. Quand aucun ne répond, rien n'est enregistré et la commande dit pourquoi.
-
-Tu peux alors choisir un fichier réservé à ton compte, avec `--key-file` :
-
-```sh
-node dist/cli.js calendar --key-file --lang fr
-```
-
-Cela protège moins : qui peut lire tes fichiers peut tout lire. Se connecter demande aussi un écran. Le calendrier et la clé, non.
-
-</details>
-
-## Poser une question sur un cours
-
-Une fois connecté, ou une fois la clé enregistrée, demande à ton agent comme à un camarade :
+Demande ensuite comme à un camarade :
 
 - _Qu'y a-t-il cette semaine dans le cours d'astronomie ?_
 - _Que demande la consigne du premier devoir, et pour quand ?_
@@ -193,7 +291,6 @@ node dist/cli.js settings destinations agents terminal --lang fr
 ```sh
 node dist/cli.js destination add discord --lang fr
 node dist/cli.js destination test discord --lang fr
-node dist/cli.js watch --lang fr
 ```
 
 | Commande                   | Ce qu'elle fait                                                                 |
@@ -201,12 +298,8 @@ node dist/cli.js watch --lang fr
 | `destination add <nom>`    | Demande ce qu'il faut au service. Les secrets restent masqués, et sont chiffrés |
 | `destination test <nom>`   | Y envoie un rappel inventé                                                      |
 | `destination remove <nom>` | N'y envoie plus rien, et efface ce qui y donnait accès                          |
-| `remind`                   | Envoie les rappels du moment, puis s'arrête                                     |
-| `watch`                    | Reste ouverte, et envoie chaque rappel à son heure                              |
 
 Les noms sont `discord`, `mail`, `slack`, `telegram`, `whatsapp` et `openbot`. `terminal` écrit dans la fenêtre où tourne la commande, pour essayer les rappels.
-
-`remind` et `watch` utilisent le lien enregistré : un lien présent seulement dans les réglages de ton agent leur est inconnu. Rien ne part tant qu'aucune des deux ne tourne.
 
 > [!IMPORTANT]
 > Ces six services n'ont été essayés que contre des imitations, écrites d'après leur documentation officielle. Aucun message n'a encore été envoyé à un vrai service. Commence par `destination test`.
@@ -238,6 +331,26 @@ Ce qui sort de ton ordinateur : le titre de chaque échéance, son cours et ses 
 
 Un titre vient de Moodle, donc de quelqu'un d'autre. Sur Discord, Slack et Telegram, il ne peut mentionner personne, cacher un lien ni changer le format. Une adresse écrite dans un titre reste telle quelle : Slack, WhatsApp et ton application de mail peuvent la rendre cliquable.
 
+### Les envoyer tout seuls
+
+Un service ne reçoit rien tant qu'aucun programme du connecteur ne tourne. Celui-ci démarre avec ta session, sans fenêtre :
+
+```sh
+node dist/cli.js autostart on --lang fr
+```
+
+| Commande        | Ce qu'elle fait                                                                                |
+| --------------- | ---------------------------------------------------------------------------------------------- |
+| `autostart on`  | Envoie les rappels du moment toutes les 5 minutes, de l'ouverture à la fermeture de ta session |
+| `autostart off` | L'arrête, et l'enlève de ce que ton ordinateur démarre                                         |
+| `status`        | Dit s'il tourne, quand il est passé pour la dernière fois, et quoi faire s'il est cassé        |
+| `watch`         | Fait de même dans une fenêtre, tant que tu la laisses ouverte                                  |
+| `remind`        | Envoie les rappels du moment, puis s'arrête                                                    |
+
+Il utilise ce que chaque système a pour cela, pour ton compte seul et sans droits d'administrateur : un service utilisateur de systemd sous Linux, un LaunchAgent sous macOS, le Planificateur de tâches sous Windows. Un Linux sans systemd reçoit une explication, et `watch` reste possible.
+
+Tous utilisent le lien enregistré : un lien présent seulement dans les réglages de ton agent leur est inconnu.
+
 À quoi s'attendre :
 
 - Après un arrêt de l'ordinateur, tu reçois un seul rappel par échéance encore à venir, et aucun pour celles qui sont passées. S'il y en a plusieurs, ils partent ensemble, dans un seul message.
@@ -251,18 +364,23 @@ Un titre vient de Moodle, donc de quelqu'un d'autre. Sur Discord, Slack et Teleg
 - Quand un service refuse un message, par exemple pour un titre qu'il prend pour du spam, l'échéance en cause est mise de côté et les autres partent. `remind` et `watch` disent laquelle n'est pas partie, et `status` donne sa date. Elle est réessayée à son prochain rappel, si elle change, ou après `destination test`.
 - Si l'ordinateur s'arrête juste après un envoi, avant que ce soit noté, le message part une seconde fois. Un rare doublon vaut mieux qu'une échéance manquée.
 
+## Lecture seule par construction
+
+Aucun code ici ne rend un devoir, ne répond à un quiz, n'envoie de message ni n'inscrit à un cours. Les tests lancent le connecteur contre un faux Moodle, sur ta machine, qui note chaque requête et refuse tout ce qui sort d'une courte liste. Le seul formulaire envoyé est celui que tu remplis pour te connecter, par ton propre navigateur.
+
 ## Ce qui reste sur ton ordinateur
 
-| Gardé                                          | Où                      | Protection                                                         |
-| ---------------------------------------------- | ----------------------- | ------------------------------------------------------------------ |
-| Lien du calendrier, session Moodle, clé Moodle | `vault.db`              | Chiffrés. Un fichier modifié est refusé                            |
-| Ce qui donne accès à tes destinations          | `vault.db`              | La même                                                            |
-| Clé de chiffrement                             | Le trousseau du système | Celle de ta session. Dans `vault.key` si tu as choisi `--key-file` |
-| Dates, changements, rappels déjà donnés        | `calendar.db`           | Non chiffrés                                                       |
-| Comment tu veux être prévenu                   | `settings.json`         | Non chiffré. Ne contient aucun secret. `settings` dit où il est    |
-| Le moment où Moodle peut être redemandé        | `requests.db`           | Non chiffré. Ne contient ni cours ni nom                           |
-| Cours et documents                             | Nulle part              | En mémoire, 15 minutes au plus                                     |
-| Mot de passe, cookies du service de connexion  | Nulle part              |                                                                    |
+| Gardé                                          | Où                                                      | Protection                                                         |
+| ---------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------ |
+| Lien du calendrier, session Moodle, clé Moodle | `vault.db`                                              | Chiffrés. Un fichier modifié est refusé                            |
+| Ce qui donne accès à tes destinations          | `vault.db`                                              | La même                                                            |
+| Clé de chiffrement                             | Le trousseau du système                                 | Celle de ta session. Dans `vault.key` si tu as choisi `--key-file` |
+| Dates, changements, rappels déjà donnés        | `calendar.db`                                           | Non chiffrés                                                       |
+| Comment tu veux être prévenu                   | `settings.json`                                         | Non chiffré. Ne contient aucun secret. `settings` dit où il est    |
+| Le moment où Moodle peut être redemandé        | `requests.db`                                           | Non chiffré. Ne contient ni cours ni nom                           |
+| Démarrage automatique, et son dernier passage  | `autostart.json`, `autostart-last.json`, `autostart.db` | Non chiffrés. Contiennent des chemins, aucun secret                |
+| Cours et documents                             | Nulle part                                              | En mémoire, 15 minutes au plus                                     |
+| Mot de passe, cookies du service de connexion  | Nulle part                                              |                                                                    |
 
 Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordinateur avant toute écriture. Sous Windows, ils sont dans ton dossier personnel. Tous tes agents les partagent.
 
@@ -279,54 +397,83 @@ Les cours sont lus une requête à la fois, à une seconde d'écart au moins, po
 
 Chaque connexion est vérifiée au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question, quand tu lances `status`, ou quand des rappels sont cherchés. `calendar`, `signin` et `key` vérifient une fois, tout de suite, ce que tu leur donnes.
 
-| Système | Dossier                                                     |
-| ------- | ----------------------------------------------------------- |
-| Linux   | `~/.local/share/moodle-agent-mcp`, ou sous `$XDG_DATA_HOME` |
-| macOS   | `~/Library/Application Support/moodle-agent-mcp`            |
-| Windows | `%LOCALAPPDATA%\moodle-agent-mcp`                           |
+| Système | Dossier                                                     | Ce que le démarrage automatique ajoute                             |
+| ------- | ----------------------------------------------------------- | ------------------------------------------------------------------ |
+| Linux   | `~/.local/share/moodle-agent-mcp`, ou sous `$XDG_DATA_HOME` | Le service utilisateur `moodle-agent-mcp.service`, dans ce dossier |
+| macOS   | `~/Library/Application Support/moodle-agent-mcp`            | `~/Library/LaunchAgents/io.github.00j5y.moodle-agent-mcp.plist`    |
+| Windows | `%LOCALAPPDATA%\moodle-agent-mcp`                           | La tâche `moodle-agent-mcp`, dans le Planificateur de tâches       |
 
-Pour tout oublier, lance `node dist/cli.js signout`. Si tu supprimes ce dossier à la main, la clé de chiffrement reste dans le trousseau. Seule, elle n'ouvre rien.
+Pour tout oublier, lance `node dist/cli.js signout` : il enlève aussi le démarrage automatique. Si tu supprimes ce dossier à la main, la clé de chiffrement reste dans le trousseau. Seule, elle n'ouvre rien.
+
+## Quand quelque chose ne va pas
+
+Commence par `node dist/cli.js status --lang fr` : il dit ce qui marche, ce qui ne marche pas, et quoi lancer.
+
+| Ce que tu vois                                            | Que faire                                                                                                              |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `node`, `npm` ou `git` est introuvable                    | Installe [Node.js](https://nodejs.org/fr) ou [Git](https://git-scm.com), puis ouvre un nouveau terminal                |
+| Ta version de Node.js est trop ancienne                   | La phrase donne celle qu'il faut. Rien n'a été écrit                                                                   |
+| Le lien du calendrier est refusé                          | Reprends-en un sur Moodle : il a pu être coupé en le copiant                                                           |
+| Une date manque                                           | Elle est peut-être au-delà de la période exportée, ou ton enseignant ne l'a pas mise dans le calendrier                |
+| Aucun navigateur n'est trouvé, ou sa fenêtre se ferme     | Installe Chrome, Edge, Brave ou Chromium, mais pas en Snap, ou donne son chemin dans `MOODLE_AGENT_BROWSER`            |
+| Aucun trousseau ne répond                                 | Déverrouille-le, ou utilise [`--key-file`](#installer)                                                                 |
+| Ton agent ne connaît pas ses outils Moodle                | Ouvre une nouvelle conversation. Si le dossier a été déplacé, relance `connect` : il dit quelle entrée enlever d'abord |
+| Un rappel n'est pas arrivé                                | `destination test` suivi du nom du service, puis `autostart on` si `status` dit que rien ne tourne                     |
+| Le démarrage automatique est cassé                        | Un nouveau Node.js ou un dossier déplacé peut suffire. `status` dit ce qui a disparu, et `autostart on` le répare      |
+| Sous macOS, le démarrage automatique ne se passe pas bien | Garde le dossier hors de Bureau, Documents et Téléchargements : macOS peut les refuser à un programme sans fenêtre     |
+
+Pour nous signaler un problème, [ouvre un ticket](https://github.com/00j5y/moodle-agent-mcp/issues) avec ce que la commande a écrit. Enlève d'abord ton nom et l'adresse de ton Moodle, et n'y mets jamais un lien, une clé ou un jeton. Pour une faille de sécurité, suis plutôt [SECURITY.fr.md](SECURITY.fr.md).
 
 ## Compiler soi-même
 
-Il faut Node.js 22.18 ou plus récent, et Git.
-
-```sh
-git clone https://github.com/00j5y/moodle-agent-mcp.git
-cd moodle-agent-mcp
-npm ci
-npm run build
-```
+`npm ci` puis `npm run build`, comme dans [Installer](#installer), suffisent.
 
 <details>
 <summary>Toutes les commandes de développement</summary>
 
-| Commande               | Ce qu'elle fait                                                       |
-| ---------------------- | --------------------------------------------------------------------- |
-| `npm run typecheck`    | Vérifie les types                                                     |
-| `npm run lint`         | Vérifie le style et les erreurs courantes                             |
-| `npm run format`       | Corrige le style                                                      |
-| `npm test`             | Lance les tests, hors ligne                                           |
-| `npm run test:package` | Empaquette le projet, puis le lance avec `npx` depuis un dossier vide |
-| `npm run build`        | Compile dans `dist/`                                                  |
-| `npm run fake-moodle`  | Démarre le faux Moodle, avec des cours inventés                       |
+| Commande               | Ce qu'elle fait                                                                    |
+| ---------------------- | ---------------------------------------------------------------------------------- |
+| `npm run typecheck`    | Vérifie les types                                                                  |
+| `npm run lint`         | Vérifie le style et les erreurs courantes                                          |
+| `npm run format`       | Corrige le style                                                                   |
+| `npm test`             | Lance les tests, hors ligne                                                        |
+| `npm run test:package` | Empaquette le projet, puis le lance avec `npx` depuis un dossier vide              |
+| `npm run build`        | Compile dans `dist/`                                                               |
+| `npm run fake-moodle`  | Démarre le faux Moodle, avec des cours inventés                                    |
+| `npm run demo`         | Redessine les images de cette page, à partir de ce que le programme écrit vraiment |
 
 Un titre de commit s'écrit `type: description`, en français, sans portée. `npm ci` installe le contrôle qui passe avant chaque commit.
 
-Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGENT_TEST_SYSTEM=1`, les tests utilisent aussi le vrai navigateur et le vrai trousseau de l'ordinateur, dans des entrées à eux.
+Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGENT_TEST_SYSTEM=1`, les tests utilisent aussi le vrai navigateur, le vrai trousseau et le vrai démarrage automatique de l'ordinateur, et enlèvent ce qu'ils y ont mis.
 
 </details>
 
 ## État
 
-**Fonctionne aujourd'hui :** prochaines échéances, changements et rappels, à partir d'un lien d'export de calendrier. Cours et documents, avec une session ou une clé. Essayé sous Linux, avec un faux Moodle et un Moodle 4.5 de test. D'autres thèmes et versions peuvent avoir des pages que le connecteur ne comprend pas : il le dit alors.
+**Fonctionne aujourd'hui, essayé sous Linux :** l'installation guidée, les prochaines échéances, les changements et les rappels, les cours et leurs documents avec une session ou une clé. Essayé avec un faux Moodle et un Moodle 4.5 de test. D'autres thèmes et versions peuvent avoir des pages que le connecteur ne comprend pas : il le dit alors.
 
-**Essayé seulement contre des imitations :** l'envoi vers Discord, mail, Slack, Telegram, WhatsApp et OpenBot. Aucun vrai message n'a été envoyé.
+**Vérifié sans compte :** les vrais Claude Code et Codex, reliés par le guide, voient ses huit outils.
 
-**Vérifié sans compte :** Claude Code et Codex s'y connectent et voient ses huit outils. Leurs modèles n'ont pas été essayés avec.
+**Essayé seulement contre des imitations :** l'envoi vers Discord, mail, Slack, Telegram, WhatsApp et OpenBot.
 
-**Pas encore là :** une installation guidée, et des rappels qui démarrent avec l'ordinateur.
+**Pas encore essayé :**
+
+- le site d'un établissement, avec sa propre page de connexion ;
+- un vrai message vers un des six services, et surtout WhatsApp, qui demande un compte professionnel ;
+- une conversation avec le modèle d'un agent ;
+- macOS et Windows entre les mains d'une personne : seuls les essais automatiques y tournent ;
+- le démarrage automatique après une vraie ouverture de session.
 
 ## Licence
 
 [MIT](LICENSE). Projet indépendant, ni affilié à Moodle ni approuvé par Moodle.
+
+## Documents du projet
+
+[Journal des versions](CHANGELOG.fr.md) · [Sécurité](SECURITY.fr.md)
+
+<div align="center">
+
+<sub><b>moodle-agent-mcp</b> · Tes échéances et tes cours, à portée de ton agent.</sub>
+
+</div>
