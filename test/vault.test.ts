@@ -13,7 +13,7 @@ import fs, {
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ProblemCode } from "../src/problem.ts";
 import { type Secrets, Vault } from "../src/vault.ts";
@@ -52,6 +52,38 @@ async function filled(content: Secrets = { calendar: LINK }): Promise<Vault> {
 const put = (content: Secrets) => (secrets: Secrets) => {
   Object.assign(secrets, content);
 };
+
+/**
+ * Prepares another vault, with its own key. Returns what puts both in the place
+ * of ours at once, as another program would.
+ */
+async function anotherVault(): Promise<() => void> {
+  const [ours, ourKey] = [file, keyFile];
+  file = join(home.folder, "other", "vault.db");
+  keyFile = join(home.folder, "other settings", "vault.key");
+  await filled({ calendar: `${LINK}&new` });
+  const [other, otherKey] = [file, keyFile];
+  [file, keyFile] = [ours, ourKey];
+  return () => {
+    const db = new DatabaseSync(ours);
+    db.prepare("ATTACH ? AS new").run(other);
+    db.exec("REPLACE INTO main.vault SELECT * FROM new.vault");
+    db.close();
+    copyFileSync(otherKey, ourKey);
+  };
+}
+
+/** From now on. */
+function countKeyReads(t: TestContext): () => number {
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const { mock } = t.mock.method(fs, "readFileSync");
+  syncBuiltinESMExports();
+  return () =>
+    mock.calls.filter(({ arguments: [path] }) => path === keyFile).length;
+}
 
 const fails = (promise: Promise<unknown>, code: ProblemCode) =>
   assert.rejects(promise, { code });
@@ -171,6 +203,70 @@ test("reading again also looks for the key again", async () => {
   await fails(vault.readAgain(), "vaultKeyMissing");
 });
 
+test("asked together, the key is read only once", async (t) => {
+  await filled();
+  const vault = open();
+  const reads = countKeyReads(t);
+  const read = { calendar: LINK };
+  assert.deepEqual(
+    await Promise.all([
+      vault.read(),
+      vault.read(),
+      vault.update(put({ key: KEY })),
+      vault.prepare("file"),
+    ]),
+    [read, read, true, false],
+  );
+  assert.equal(reads(), 1);
+});
+
+test("a key that could not be read is asked for again", async (t) => {
+  await filled();
+  const key = readFileSync(keyFile, "utf8");
+  const vault = open();
+  rmSync(keyFile);
+  await Promise.all([
+    fails(vault.read(), "vaultKeyMissing"),
+    fails(vault.read(), "vaultKeyMissing"),
+  ]);
+  writeFileSync(keyFile, key, { mode: 0o600 });
+  const reads = countKeyReads(t);
+  assert.deepEqual(await vault.read(), { calendar: LINK });
+  assert.equal(reads(), 1);
+});
+
+test("a key still being read is not kept once it is erased", async () => {
+  await filled();
+  const data = readFileSync(file);
+  const vault = open();
+  // Up to its first pause, `read` has only asked for the key.
+  const late = vault.read();
+  assert.equal(await vault.erase(), null);
+  await late;
+  writeFileSync(file, data);
+  await fails(vault.read(), "vaultKeyMissing");
+});
+
+test("reading again does not wait for a key asked for before", async () => {
+  await filled();
+  const vault = open();
+  const late = vault.read();
+  rmSync(keyFile);
+  await fails(vault.readAgain(), "vaultKeyMissing");
+  assert.deepEqual(await late, { calendar: LINK });
+  await fails(vault.read(), "vaultKeyMissing");
+});
+
+test("a new key is not taken for the one still being read", async () => {
+  await filled();
+  const replace = await anotherVault();
+  const vault = open();
+  const late = vault.read();
+  replace();
+  assert.deepEqual(await vault.read(), { calendar: `${LINK}&new` });
+  assert.deepEqual(await late, { calendar: LINK });
+});
+
 test("a file beyond use is kept, until the user erases everything", async () => {
   for (const [content, code] of [
     ["damaged ".repeat(1000), "vaultDamaged"],
@@ -250,20 +346,12 @@ test("once erased, nothing comes back from a program still running", async () =>
 
 test("a vault made again while its key was read is not taken for the old one", async () => {
   const vault = await filled();
-  const old = [file, keyFile] as const;
-  file = join(home.folder, "other", "vault.db");
-  keyFile = join(home.folder, "other settings", "vault.key");
-  await filled({ calendar: `${LINK}&new` });
-
+  const replace = await anotherVault();
   // Up to its first pause, `update` has only looked at the old vault.
   const late = vault.update(({ calendar }) => {
     assert.equal(calendar, `${LINK}&new`);
   });
-  const db = new DatabaseSync(old[0]);
-  db.prepare("ATTACH ? AS new").run(file);
-  db.exec("REPLACE INTO main.vault SELECT * FROM new.vault");
-  db.close();
-  copyFileSync(keyFile, old[1]);
+  replace();
   assert.equal(await late, true);
 });
 

@@ -91,8 +91,8 @@ export type Secrets = z.infer<typeof secrets>;
 export class Vault {
   readonly path: string;
   readonly #keyFile: string;
-  /** Keys already read, so that the keychain is asked only once. */
-  readonly #keys = new Map<string, Buffer>();
+  /** Keys read, or being read, so that the keychain is asked only once. */
+  readonly #keys = new Map<string, Promise<Buffer>>();
 
   constructor(path: string, keyFilePath: string) {
     this.path = path;
@@ -184,7 +184,7 @@ export class Vault {
           throw error;
         }
         this.#save(db, {}, key, chosen);
-        this.#keys.set(idOf(key), key);
+        this.#keys.set(idOf(key), Promise.resolve(key));
         return true;
       });
     });
@@ -296,13 +296,21 @@ export class Vault {
     }
   }
 
-  async #keyOf({ key_id, key_place }: VaultRow): Promise<Buffer> {
+  #keyOf(row: VaultRow): Promise<Buffer> {
+    const { key_id } = row;
     const known = this.#keys.get(key_id);
     if (known) return known;
+    const reading = this.#readKey(row);
+    this.#keys.set(key_id, reading);
+    // The next one asks again: the user may have unlocked the keychain.
+    reading.catch(() => this.#keys.delete(key_id));
+    return reading;
+  }
+
+  async #readKey({ key_id, key_place }: VaultRow): Promise<Buffer> {
     const text = await this.#place(key_place).read();
     const key = Buffer.from(text && KEY.test(text) ? text : "", "hex");
     if (idOf(key) !== key_id) throw new Problem("vaultKeyMissing", this.path);
-    this.#keys.set(key_id, key);
     return key;
   }
 
