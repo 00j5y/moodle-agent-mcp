@@ -274,6 +274,8 @@ It only reads Moodle. Without a command, it starts the MCP server for an agent.
 
 Usage: ${run("<command>")}
 
+  setup
+      Ask for what follows in order, and save it step by step. Start here.
   calendar
       Set the calendar export link. It is asked for, and stays hidden.
   signin [site]
@@ -308,15 +310,34 @@ Usage: ${run("<command>")}
 
 [site] is the address of Moodle, like https://moodle.example.org
 
-  --key-file   With calendar, signin, key or destination add, on a computer
-               without a keychain: keep the encryption key in a file of your
-               account. It protects less: whoever can read your files can read
-               everything.
+  --key-file   With setup, calendar, signin, key or destination add, on a
+               computer without a keychain: keep the encryption key in a file
+               of your account. It protects less: whoever can read your files
+               can read everything.
   --lang fr    Texts in French.
   --help       This text.
 
 A secret can also come from standard input, never from the command. For a
 destination: one answer on each line, in the order of the questions.`,
+  setupStarts:
+    "moodle-agent-mcp (unofficial) asks for what it needs, step by step. Each finished step is saved. To stop: Ctrl+C. To go on later, or to change something, run this again.",
+  setupDone: `Done. To change something, run this again: ${run("setup")}`,
+  askKeepCalendar: (site: string) =>
+    `Calendar: the link of ${site} is already saved. Keep it? [Y/n] `,
+  askSite: "Address of your Moodle, like https://moodle.example.org: ",
+  howToExport: (page: string) =>
+    `Open this page and sign in as usual: ${page}\nChoose "All events", then "Recent and next 60 days", then "Get calendar URL", and copy the address it gives.`,
+  askKeyFile: "Keep the encryption key in a file of your account? [y/N] ",
+  alreadySaved: (name: string) => `${name}: already saved.`,
+  askConnection:
+    "To read your courses and documents, the connector also has to sign in. Dates and reminders do not need it.\n  1  Sign in, in a window of your browser\n  2  Give a Moodle key, if your institution gives one\n  3  Nothing for now\nYour choice [3]: ",
+  askKeepReminders: "Keep these reminders? [Y/n] ",
+  askBefore: "How long before each deadline? Like 7d 2d 3h, or off: ",
+  askChanges: "Also tell you when a date appears, moves or goes away? [Y/n] ",
+  askQuiet: "When should nothing be sent? Like 22:00 07:00, or off: ",
+  askDestination: (names: string, known: string) =>
+    `Agents show reminders when you open them. To receive them elsewhere too, type a name: ${names}.\n${known && `Already set up: ${known}.\n`}Name, or nothing to go on: `,
+  askTest: "Send an invented reminder there now? [Y/n] ",
   askCalendar:
     "Paste the calendar export link, then press Enter. It stays hidden: ",
   askKey: "Paste the Moodle key, then press Enter. It stays hidden: ",
@@ -382,7 +403,7 @@ destination: one answer on each line, in the order of the questions.`,
 
   problems: {
     notConfigured: () =>
-      `Not configured: no Moodle site is set up yet. The user must run this in a terminal, and never give the link here: ${run("calendar")}`,
+      `Not configured: no Moodle site is set up yet. The user must run this in a terminal, and never give the link here: ${run("setup")}`,
     calendarNotSet: () =>
       `Moodle calendar: not set. The user must run this in a terminal, and never give the link here: ${run("calendar")}`,
     badLink: () =>
@@ -477,6 +498,9 @@ destination: one answer on each line, in the order of the questions.`,
     cancelled: () => "Cancelled. Nothing was saved.",
     signedOutMeanwhile: () =>
       `Not signed in: another command erased or replaced the session while the browser was closing. To sign in again: ${run("signin")}`,
+    setupStopped: () =>
+      `Stopped. The finished steps are saved, and nothing of the one that was cut. To go on: ${run("setup")}`,
+    badAnswer: () => "This answer was not understood.",
     badUsage: () => `This command was not understood. See: ${run("--help")}`,
     secretInArguments: () =>
       "Nothing was done. A link, a key or another secret must not be typed in the command: the terminal keeps it, and other programs can read it. Run the command without it, it will be asked for. If it was a real one, change it where it comes from.",
@@ -738,6 +762,9 @@ Il ne fait que lire Moodle. Sans commande, il démarre le serveur MCP d'un agent
 
 Utilisation : ${run("<commande>")}
 
+  setup
+      Demander dans l'ordre ce qui suit, et l'enregistrer étape par étape.
+      Commencer ici.
   calendar
       Régler le lien d'export du calendrier. Il est demandé, et reste masqué.
   signin [site]
@@ -772,15 +799,37 @@ Utilisation : ${run("<commande>")}
 
 [site] est l'adresse de Moodle, comme https://moodle.example.org
 
-  --key-file   Avec calendar, signin, key ou destination add, sur un ordinateur
-               sans trousseau : garder la clé de chiffrement dans un fichier du
-               compte. Cela protège moins : qui peut lire vos fichiers peut
-               tout lire.
+  --key-file   Avec setup, calendar, signin, key ou destination add, sur un
+               ordinateur sans trousseau : garder la clé de chiffrement dans un
+               fichier du compte. Cela protège moins : qui peut lire vos
+               fichiers peut tout lire.
   --lang fr    Textes en français.
   --help       Ce texte.
 
 Un secret peut aussi venir de l'entrée standard, jamais de la commande. Pour une
 destination : une réponse par ligne, dans l'ordre des questions.`,
+  setupStarts:
+    "moodle-agent-mcp (non officiel) demande ce qu'il lui faut, étape par étape. Chaque étape finie est enregistrée. Pour arrêter : Ctrl+C. Pour reprendre plus tard, ou changer quelque chose, relancer cette commande.",
+  setupDone: `Terminé. Pour changer quelque chose, relancer : ${run("setup")}`,
+  askKeepCalendar: (site) =>
+    `Calendrier : le lien de ${site} est déjà enregistré. Le garder ? [O/n] `,
+  askSite: "Adresse de votre Moodle, comme https://moodle.example.org : ",
+  howToExport: (page) =>
+    `Ouvrir cette page et s'y connecter comme d'habitude : ${page}\nChoisir « Tous les événements », puis « Les 60 prochains jours », puis « URL du calendrier », et copier l'adresse donnée.`,
+  askKeyFile:
+    "Garder la clé de chiffrement dans un fichier de votre compte ? [o/N] ",
+  alreadySaved: (name) => `${name} : déjà enregistrée.`,
+  askConnection:
+    "Pour lire vos cours et documents, le connecteur doit aussi se connecter. Les dates et les rappels n'en ont pas besoin.\n  1  Se connecter, dans une fenêtre de votre navigateur\n  2  Donner une clé Moodle, si l'établissement en donne\n  3  Rien pour l'instant\nVotre choix [3] : ",
+  askKeepReminders: "Garder ces rappels ? [O/n] ",
+  askBefore:
+    "Combien de temps avant chaque échéance ? Comme 7d 2d 3h, ou off : ",
+  askChanges:
+    "Prévenir aussi quand une date apparaît, bouge ou disparaît ? [O/n] ",
+  askQuiet: "Quand ne rien envoyer ? Comme 22:00 07:00, ou off : ",
+  askDestination: (names, known) =>
+    `Les agents affichent les rappels à leur ouverture. Pour les recevoir aussi ailleurs, taper un nom : ${names}.\n${known && `Déjà réglé : ${known}.\n`}Nom, ou rien pour continuer : `,
+  askTest: "Y envoyer un rappel inventé maintenant ? [O/n] ",
   askCalendar:
     "Coller le lien d'export du calendrier, puis Entrée. Il reste masqué : ",
   askKey: "Coller la clé Moodle, puis Entrée. Elle reste masquée : ",
@@ -845,7 +894,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
 
   problems: {
     notConfigured: () =>
-      `Non configuré : aucun site Moodle n'est encore réglé. L'utilisateur doit lancer ceci dans un terminal, sans jamais donner le lien ici : ${run("calendar")}`,
+      `Non configuré : aucun site Moodle n'est encore réglé. L'utilisateur doit lancer ceci dans un terminal, sans jamais donner le lien ici : ${run("setup")}`,
     calendarNotSet: () =>
       `Calendrier Moodle : non réglé. L'utilisateur doit lancer ceci dans un terminal, sans jamais donner le lien ici : ${run("calendar")}`,
     badLink: () =>
@@ -941,6 +990,9 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     cancelled: () => "Annulé. Rien n'a été enregistré.",
     signedOutMeanwhile: () =>
       `Pas de connexion : une autre commande a effacé ou remplacé la session pendant la fermeture du navigateur. Pour se connecter de nouveau : ${run("signin")}`,
+    setupStopped: () =>
+      `Arrêté. Les étapes finies sont enregistrées, et rien de celle qui a été coupée. Pour reprendre : ${run("setup")}`,
+    badAnswer: () => "Cette réponse n'a pas été comprise.",
     badUsage: () => `Commande non comprise. Voir : ${run("--help")}`,
     secretInArguments: () =>
       "Rien n'a été fait. Un lien, une clé ou un autre secret ne doit pas être écrit dans la commande : le terminal le garde, et d'autres programmes peuvent le lire. Lancer la commande sans lui, il sera demandé. S'il était vrai, le changer là d'où il vient.",

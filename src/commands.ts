@@ -5,20 +5,19 @@ import { type Context, commandLine } from "./context.ts";
 import { destination } from "./destination-commands.ts";
 import { messagesFor } from "./messages.ts";
 import { calendar, key, signin } from "./moodle-commands.ts";
-import { Presentation } from "./presentation.ts";
 import { removeDatabase } from "./private-file.ts";
 import { Problem } from "./problem.ts";
-import {
-  changeReminderSettings,
-  readReminderSettings,
-  removeReminderSettings,
-} from "./reminder-settings.ts";
-import { readLink, readPaths, readSettings, readTimeZone } from "./settings.ts";
+import { alone } from "./prompt.ts";
+import { removeReminderSettings } from "./reminder-settings.ts";
+import { readLink, readPaths, readSettings } from "./settings.ts";
+import { settings } from "./settings-command.ts";
+import { setup } from "./setup.ts";
 import { connectionStatus, explain } from "./status.ts";
 import { Store } from "./store.ts";
 import { remind, watch } from "./watch.ts";
 
 const COMMANDS: Record<string, (context: Context) => Promise<void>> = {
+  setup,
   calendar,
   signin,
   key,
@@ -53,6 +52,7 @@ export async function runCommand(args: string[]): Promise<number> {
       connections: new Connections({ link, ...paths }),
       place: values["key-file"] ? "file" : undefined,
       given,
+      ask: alone,
       say: (text) => console.info(text),
     });
     return 0;
@@ -83,41 +83,6 @@ async function status({ messages, given, say }: Context): Promise<void> {
   if (given.length > 0) throw new Problem("badUsage");
   const settings = readSettings(process.env);
   say(await connectionStatus(new Connections(settings), settings, messages));
-}
-
-/** Shows how the user is reminded, after changing it if they ask for it. */
-async function settings({ messages, paths, given, say }: Context) {
-  const { settingsFile } = paths;
-  const [name, ...values] = given;
-  const reminders =
-    name === undefined
-      ? readReminderSettings(settingsFile)
-      : changeReminderSettings(settingsFile, settingFrom(name, values));
-  const zone = readTimeZone(process.env);
-  say(new Presentation(messages, zone, Date.now()).reminders(reminders));
-  say(messages.settingsFile(settingsFile));
-}
-
-/** What was typed, in the shape of the file, where it will be checked. */
-function settingFrom(name: string, values: string[]): object {
-  const isOff = values.length === 1 && values[0] === "off";
-  if (values.length === 0) throw new Problem("badUsage");
-  switch (name) {
-    case "before":
-      // In French, days are "jours".
-      return { before: isOff ? [] : values.map((v) => v.replace(/j$/, "d")) };
-    case "changes":
-      return { changes: isOff ? false : values.join(" ") === "on" || values };
-    case "quiet": {
-      const [from, to] = values.map((time) => time.padStart(5, "0"));
-      if (!isOff && values.length !== 2) throw new Problem("badQuietHours");
-      return { quiet: isOff ? null : { from, to } };
-    }
-    case "destinations":
-      return { destinations: isOff ? [] : values };
-    default:
-      throw new Problem("badUsage");
-  }
 }
 
 async function signout(context: Context): Promise<void> {

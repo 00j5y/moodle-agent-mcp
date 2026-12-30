@@ -50,6 +50,8 @@ export type ProblemCode =
   | "cookieNotEnough"
   | "cancelled"
   | "signedOutMeanwhile"
+  | "setupStopped"
+  | "badAnswer"
   | "badUsage"
   | "secretInArguments"
   | "secretMissing"

@@ -108,7 +108,17 @@ export function readReminderSettings(path: string): ReminderSettings {
   return check(given.data, path);
 }
 
-/** Changes one setting. A wrong value is refused, and nothing is written. */
+/** Whether this change would be accepted. Writes nothing. */
+export function isAccepted(change: object): boolean {
+  try {
+    check({ ...change }, "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Changes settings. A wrong value is refused, and nothing is written. */
 export function changeReminderSettings(
   path: string,
   change: Partial<Record<keyof ReminderSettings, unknown>>,

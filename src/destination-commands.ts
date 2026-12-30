@@ -4,7 +4,6 @@ import { destinationsFor, serviceNamed } from "./destinations.ts";
 import { sendInTime } from "./engine.ts";
 import { Presentation } from "./presentation.ts";
 import { Problem } from "./problem.ts";
-import { askEach } from "./prompt.ts";
 import {
   changeReminderSettings,
   type DestinationName,
@@ -26,24 +25,26 @@ export async function destination(context: Context): Promise<void> {
   if (!["add", "test", "remove"].includes(action) || !name) {
     throw new Problem("badUsage");
   }
-  if (action === "test" && name === "terminal") return tryOut(context, name);
   const service = serviceNamed(name);
+  if (action === "test" && (service || name === "terminal")) {
+    process.exitCode = await tryOut(context, name as DestinationName);
+    return;
+  }
   if (!service) throw new Problem("unknownDestination");
   if (action === "add") return addDestination(context, service);
-  if (action === "remove") return removeDestination(context, service);
-  return tryOut(context, service.name);
+  return removeDestination(context, service);
 }
 
 export async function addDestination(
   context: Context,
   { name, fields }: Service,
 ): Promise<void> {
-  const { messages, connections, paths, say } = context;
+  const { messages, connections, paths, ask, say } = context;
   // It may be refused: before asking for anything.
   readReminderSettings(paths.settingsFile);
   say(messages.whatLeaves(name));
   await keep(context, async (save) => {
-    const answers = await askEach(
+    const answers = await ask.each(
       fields.map(({ name, isShown = false, accept }) => ({
         text: messages.askField(name, isShown),
         isShown,
@@ -107,11 +108,14 @@ async function removeDestination(
   );
 }
 
-/** Sends an invented reminder, even if this destination is turned off. */
+/**
+ * Sends an invented reminder, even if this destination is turned off. Returns
+ * the exit code.
+ */
 export async function tryOut(
   { messages, connections, paths, say }: Context,
   name: DestinationName,
-): Promise<void> {
+): Promise<number> {
   const { dataFile } = paths;
   const present = new Presentation(
     messages,
@@ -128,8 +132,7 @@ export async function tryOut(
   );
   if (left) {
     console.error(messages.leftAlone(name, present.date(Date.now() + left)));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
   try {
     await sendInTime(target, present.sample());
@@ -145,4 +148,5 @@ export async function tryOut(
   }
   await inStore(({ deliveries }) => deliveries.forgetFailures(name));
   if (name !== "terminal") say(messages.testSent(name));
+  return 0;
 }

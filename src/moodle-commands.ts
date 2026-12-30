@@ -6,7 +6,7 @@ import { parseCalendar } from "./ical.ts";
 import type { Messages } from "./messages.ts";
 import { checkKey } from "./moodle-key.ts";
 import { isPassing, Problem } from "./problem.ts";
-import { askSecret, untilCancelled } from "./prompt.ts";
+import { untilCancelled } from "./prompt.ts";
 import { readTimeZone } from "./settings.ts";
 import { signIn } from "./sign-in.ts";
 import { MoodleSite } from "./site.ts";
@@ -14,12 +14,12 @@ import { explain } from "./status.ts";
 import { Store } from "./store.ts";
 
 export async function calendar(context: Context): Promise<void> {
-  const { messages, connections, paths, given, say } = context;
+  const { messages, connections, paths, given, ask, say } = context;
   if (given.length > 0) throw new Problem("secretInArguments");
   let result = "";
   let id = "";
   await keep(context, async (save) => {
-    const secret = await askSecret(messages.askCalendar);
+    const secret = await ask.secret(messages.askCalendar);
     const link = new CalendarLink(secret);
     id = link.id;
     try {
@@ -74,11 +74,11 @@ export async function signin(context: Context): Promise<void> {
 }
 
 export async function key(context: Context): Promise<void> {
-  const { messages, connections, say } = context;
+  const { messages, connections, ask, say } = context;
   const site = await chooseSite(context, "key");
   let result = messages.keySaved;
   await keep(context, async (save) => {
-    const token = await askSecret(messages.askKey);
+    const token = await ask.secret(messages.askKey);
     if (!/^[A-Za-z0-9]{16,128}$/.test(token)) throw new Problem("badKey");
     const health = healthy(Date.now());
     const problem = await checkKey(site, token);

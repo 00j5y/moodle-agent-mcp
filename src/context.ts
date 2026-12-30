@@ -1,5 +1,6 @@
 import type { Connections } from "./connections.ts";
 import type { Messages } from "./messages.ts";
+import type { Asker } from "./prompt.ts";
 import type { Paths } from "./settings.ts";
 import type { KeyPlaceName, Secrets, Vault } from "./vault.ts";
 
@@ -11,7 +12,10 @@ export interface Context {
   place: KeyPlaceName | undefined;
   /** What follows the name of the command. */
   given: string[];
+  ask: Asker;
   say: (text: string) => void;
+  /** Once is enough, for a command that saves several secrets. */
+  isKeyPlaceTold?: boolean;
 }
 
 /** The command to copy: it depends on how this program was started. */
@@ -46,10 +50,13 @@ export async function keep(
 }
 
 export async function sayWhereKeyIs(
-  { messages, paths, say }: Context,
+  context: Context,
   vault: Vault,
 ): Promise<void> {
+  const { messages, paths, say } = context;
+  if (context.isKeyPlaceTold) return;
   if ((await vault.keyPlace()) === "file") {
     say(messages.keptInFile(paths.keyFile));
   }
+  context.isKeyPlaceTold = true;
 }
