@@ -62,12 +62,15 @@ export class Writer {
   readonly longest = { waited: 0, writing: 0, wrote: 0 };
   /** Fails when the program does, with what it wrote about it. */
   readonly ended: Promise<void>;
+  readonly #name: string;
   readonly #child;
   readonly #says = new EventEmitter();
   #isStopped = false;
+  #lastSaid: Said | null = null;
   #lastWriteMs = 0;
 
   constructor(script: string, args: string[]) {
+    this.#name = `${script} ${args.at(-1)}`;
     const path = join(import.meta.dirname, script);
     this.#child = spawn(process.execPath, [path, ...args], {
       stdio: ["ignore", "pipe", "pipe"],
@@ -75,6 +78,7 @@ export class Writer {
     createInterface({ input: this.#child.stdout }).on("line", (line) => {
       const [what, ms] = line.split(" ") as [Said, string];
       this.longest[what] = Math.max(this.longest[what], Number(ms));
+      this.#lastSaid = what;
       if (what === "wrote") this.#lastWriteMs = Number(ms);
       this.#says.emit(what);
     });
@@ -85,14 +89,14 @@ export class Writer {
     this.ended = once(this.#child, "close").then(([code, signal]) => {
       if (code === 0 || (this.#isStopped && signal === "SIGKILL")) return;
       const end = signal ?? `code ${code}`;
-      throw new Error(`${script} ${args.at(-1)} ended with ${end}: ${errors}`);
+      throw new Error(`${this.#name} ended with ${end}: ${errors}`);
     });
   }
 
   /** Waits for the next time it says this, or fails if it has ended. */
   async next(what: Said): Promise<void> {
     const ended = this.ended.then(() => {
-      throw new Error(`a program ended before saying "${what}"`);
+      throw new Error(`${this.#name} ended before saying "${what}"`);
     });
     await Promise.race([once(this.#says, what), ended]);
   }
@@ -103,6 +107,18 @@ export class Writer {
     await sleep(this.#lastWriteMs * part);
   }
 
+  /** Waits until this is true, or the program has ended. */
+  async until(isTime: () => boolean): Promise<void> {
+    while (this.unfinished && !isTime()) await sleep(1);
+  }
+
+  /** What it was doing, if it is still running. */
+  get unfinished(): string | null {
+    const { exitCode, signalCode } = this.#child;
+    if (exitCode !== null || signalCode !== null) return null;
+    return `${this.#name} (last said: ${this.#lastSaid ?? "nothing"})`;
+  }
+
   /** Stops it at once, whatever it is doing. */
   stop(): void {
     this.#isStopped = true;
@@ -111,37 +127,55 @@ export class Writer {
 }
 
 /**
- * Starts one program for each list of arguments, and waits for `run` and for
- * their end. As soon as anything fails, or takes too long, they are all
- * stopped. Gives back the longest times they have told.
+ * The programs of one test. Once it is over, even when it has failed or taken
+ * too long, tells the longest times: how slow a computer out of reach is.
  */
-export async function withWriters(
-  t: TestContext,
-  script: string,
-  args: string[][],
-  run: (writers: Writer[]) => Promise<void> = async () => {},
-): Promise<Writer["longest"][]> {
-  const writers = args.map((each) => new Writer(script, each));
-  const stop = () => {
-    for (const writer of writers) writer.stop();
-  };
-  t.signal.addEventListener("abort", stop);
-  const ends = writers.map(({ ended }) => ended);
-  try {
-    await Promise.all([run(writers), ...ends]);
-  } finally {
-    stop();
-    await Promise.allSettled(ends);
-    t.signal.removeEventListener("abort", stop);
-  }
-  return writers.map(({ longest }) => longest);
-}
+export class Writers {
+  readonly #t: TestContext;
+  readonly #script: string;
+  readonly #started: Writer[] = [];
 
-/** Tells the longest times: how slow a computer out of reach is. */
-export function tellLongest(t: TestContext, times: Writer["longest"][]): void {
-  const longest = (what: Said) =>
-    Math.round(Math.max(...times.map((each) => each[what])));
-  t.diagnostic(
-    `writing: ${longest("wrote")} ms at most, after waiting ${longest("waited")} ms at most for the file`,
-  );
+  constructor(t: TestContext, script: string) {
+    this.#t = t;
+    this.#script = script;
+    t.after(() => {
+      const longest = (what: Said) =>
+        Math.round(
+          Math.max(...this.#started.map((each) => each.longest[what])),
+        );
+      t.diagnostic(
+        `writing: ${longest("wrote")} ms at most, after waiting ${longest("waited")} ms at most for the file`,
+      );
+    });
+  }
+
+  /**
+   * Starts one program for each list of arguments, and waits for `act` and for
+   * their end. As soon as anything fails, or takes too long, they are all
+   * stopped.
+   */
+  async run(
+    args: string[][],
+    act: (writers: Writer[]) => Promise<void> = async () => {},
+  ): Promise<void> {
+    const writers = args.map((each) => new Writer(this.#script, each));
+    this.#started.push(...writers);
+    const stop = () => {
+      for (const writer of writers) writer.stop();
+    };
+    const tooLong = () => {
+      const running = writers.flatMap(({ unfinished }) => unfinished ?? []);
+      this.#t.diagnostic(`stopped after too long: ${running.join(", ")}`);
+      stop();
+    };
+    this.#t.signal.addEventListener("abort", tooLong);
+    const ends = writers.map(({ ended }) => ended);
+    try {
+      await Promise.all([act(writers), ...ends]);
+    } finally {
+      this.#t.signal.removeEventListener("abort", tooLong);
+      stop();
+      await Promise.allSettled(ends);
+    }
+  }
 }

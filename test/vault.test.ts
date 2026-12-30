@@ -16,7 +16,7 @@ import type { ProblemCode } from "../src/problem.ts";
 import { type Secrets, Vault } from "../src/vault.ts";
 import { Home } from "./agent.ts";
 import { leaked } from "./leaks.ts";
-import { tellLongest, withWriters } from "./writers.ts";
+import { Writers } from "./writers.ts";
 
 const LINK = "https://moodle.example.org/export.php?authtoken=0123456789abcdef";
 const KEY = {
@@ -283,10 +283,12 @@ test("a write starts from what another has just written, and holds it out", asyn
   assert.deepEqual(await open().read(), { calendar: LINK, key: KEY });
 });
 
-test("two programs that write together lose nothing", async (t) => {
+test("two programs that write together lose nothing", {
+  timeout: 120_000,
+}, async (t) => {
   const names = ["MoodleSessiona", "MoodleSessionb"];
   const args = names.map((name) => [file, keyFile, "40", name]);
-  tellLongest(t, await withWriters(t, "vault-writer.ts", args));
+  await new Writers(t, "vault-writer.ts").run(args);
   const cookies = (await open().read()).session?.cookies ?? [];
   for (const writer of names) {
     const values = cookies.filter(({ name }) => name === writer);
@@ -297,13 +299,16 @@ test("two programs that write together lose nothing", async (t) => {
   }
 });
 
-test("a write that is cut leaves the vault whole", async (t) => {
+test("a write that is cut leaves the vault whole", {
+  timeout: 45_000,
+}, async (t) => {
+  const programs = new Writers(t, "vault-writer.ts");
   const args = [[file, keyFile, "100000", "MoodleSession"]];
   let known = 0;
   let cut = 0;
   for (let round = 0; round < 6 || cut === 0; round += 1) {
     assert.ok(round < 20, "it must be stopped during a write");
-    await withWriters(t, "vault-writer.ts", args, async ([writer]) => {
+    await programs.run(args, async ([writer]) => {
       await writer?.next("wrote");
       await writer?.isWriting((round % 6) / 8);
       writer?.stop();
