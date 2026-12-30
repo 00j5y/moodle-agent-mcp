@@ -624,15 +624,17 @@ test("a number that now belongs to another program stops nothing", async (t) => 
   // It has ended: nothing to stop, and no failure.
   await stopPrograms([program], "darwin", async () => answer("it --a\n"));
 
-  if (isLinux) {
+  if (process.platform !== "darwin") {
     const child = await start();
     const list = (await listPrograms()) ?? "";
     const [own] = programsWith("it's this one", list).filter(
       ({ pid }) => pid === child.pid,
     );
     assert.ok(own);
-    assert.match(own.command, /\0it's this one$/, "each one ends");
-    await stopPrograms([{ ...own, command: "another" }]);
+    if (isLinux) assert.match(own.command, /\0it's this one$/, "each one ends");
+    // Windows tells when each one started: this one had not yet.
+    const startedAt = `${BigInt(own.startedAt || 0) - 20_000_000n}`;
+    await stopPrograms([{ ...own, startedAt, command: "another" }]);
     await sleep(50);
     assert.ok(isRunning(child));
     const closed = once(child, "close", { signal: soon() });
@@ -660,6 +662,12 @@ test("a number that now belongs to another program stops nothing", async (t) => 
   const unknown = { pid: 34, startedAt: "", command: "'; exit" };
   await stopPrograms([listed, unknown], "win32", run);
   assert.match(scripts[0] ?? "", /in '12:639000000000000000', '34:0'\)/);
+  assert.match(
+    scripts[0] ?? "",
+    /if \(\[Math\]::Abs\(\$program\.StartTime\.ToUniversalTime\(\)\.Ticks - \[long\]\$ticks\) -lt 10000000\) \{ \$program\.Kill\(\) \}/,
+    "stopped only if it started then",
+  );
+  assert.equal(scripts[0]?.match(/Kill/g)?.length, 1);
   assert.doesNotMatch(scripts[0] ?? "", /exit|b\.exe/, "only numbers");
 });
 
