@@ -45,6 +45,15 @@ test("reads folded lines, escaped characters and accents", () => {
   });
 });
 
+test("a title keeps other marks of a new line, which do not end it", () => {
+  for (const mark of ["\u2028", "\u2029", "\u0085", "\r", "\v"]) {
+    const title = `TP1${mark}Réseaux`;
+    const lines = [`UID:1`, `SUMMARY:${title}`, "DTSTART:20270326T225900Z"];
+    const { events } = parseCalendar(calendar(lines), paris);
+    assert.equal(events[0]?.title, title, JSON.stringify(mark));
+  }
+});
+
 test("shows titles and courses as a browser would, decoded once", () => {
   const read = (text: string) => {
     const lines = ["SUMMARY", "CATEGORIES", "DESCRIPTION"].map(

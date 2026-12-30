@@ -53,6 +53,13 @@ node dist/cli.js calendar
 }
 ```
 
+Claude Code and Codex have a command for it:
+
+```sh
+claude mcp add --scope user moodle -- node /path/to/moodle-agent-mcp/dist/cli.js
+codex mcp add moodle -- node /path/to/moodle-agent-mcp/dist/cli.js
+```
+
 > [!WARNING]
 > Anyone who has this link can read your calendar. Treat it like a password: type it in the terminal when asked, never in a chat with your agent.
 
@@ -87,12 +94,12 @@ node dist/cli.js signin https://moodle.example.org
 
 A window of your own browser opens on your institution's page. Sign in there as usual, and it closes by itself. The connector never reads your password. When the session is over, `connection_status` says so with the command to run again, and the calendar goes on.
 
-| Command   | What it does                                                                          |
-| --------- | ------------------------------------------------------------------------------------- |
-| `signin`  | Opens the window. Needs Chrome, Edge, Brave or Chromium, but not from a Snap          |
-| `key`     | Sets a Moodle key instead, if your institution gives one. Asked for, and hidden       |
-| `status`  | Shows the state of each connection                                                    |
-| `signout` | Erases the link, the session, the key, the dates and the reminders from this computer |
+| Command   | What it does                                                                                            |
+| --------- | ------------------------------------------------------------------------------------------------------- |
+| `signin`  | Opens the window. Needs Chrome, Edge, Brave or Chromium, but not from a Snap                            |
+| `key`     | Sets a Moodle key instead, if your institution gives one. Asked for, and hidden                         |
+| `status`  | Shows the state of each connection                                                                      |
+| `signout` | Erases the link, the session, the key, the dates, the reminders and the destinations from this computer |
 
 `node dist/cli.js help` lists everything, and `--lang fr` answers in French.
 
@@ -149,12 +156,25 @@ A document can also hold instructions meant to trick an agent. The connector mar
 
 By default, you are told 7 days, 2 days and 3 hours before each deadline, and when a date appears, moves or goes away.
 
-Claude, Codex and other agents cannot call you: they show your reminders when you open them. Two more tools do it:
+| Destination                     | How it reaches you                                          |
+| ------------------------------- | ----------------------------------------------------------- |
+| **Claude, Codex**, other agents | They show your reminders when you open them                 |
+| **Discord**, **Slack**          | A message in the channel you chose                          |
+| **Telegram**                    | A message from your own bot                                 |
+| **Mail**                        | From your own address, by the server you already use        |
+| **WhatsApp**                    | The official service of Meta, with a business account       |
+| **OpenBot**                     | Starts a routine of yours, and its agent decides what to do |
 
-| Tool                | What it does                                                                                          |
-| ------------------- | ----------------------------------------------------------------------------------------------------- |
-| `pending_reminders` | Gives what this agent has not shown yet, once. Each agent has its own reminders                       |
-| `mark_as_done`      | Stops the reminders of a deadline you are done with, or brings them back. Noted on this computer only |
+Only the first is on from the start. The others are [yours to add](#send-them-somewhere-else).
+
+### When you open your agent
+
+Claude, Codex and other agents cannot call you. When you talk to one, the connector tells it to ask for what you have not been told yet. If it forgets, ask it what is new on Moodle. Two tools do it:
+
+| Tool                | What it does                                                                                                                                                                 |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pending_reminders` | Gives what this agent has not shown yet, once. Each agent has its own reminders                                                                                              |
+| `mark_as_done`      | Stops the reminders of a deadline you are done with, or brings them back. A deadline marked as done gives no more alert, even if its date moves. Noted on this computer only |
 
 To choose how you are reminded:
 
@@ -167,12 +187,55 @@ node dist/cli.js settings destinations agents terminal
 
 `off` turns any of them off, and `settings` alone shows them all. During quiet hours, a reminder waits, unless its deadline would be over by then.
 
-| Command  | What it does                                       |
-| -------- | -------------------------------------------------- |
-| `remind` | Sends the reminders that are due, then stops       |
-| `watch`  | Stays open, and sends each reminder when it is due |
+### Send them somewhere else
 
-For now, they can only send to `terminal`, the window they run in, to try reminders out. They use the saved link: one that is only in the settings of your agent is unknown to them.
+```sh
+node dist/cli.js destination add discord
+node dist/cli.js destination test discord
+node dist/cli.js watch
+```
+
+| Command                     | What it does                                                           |
+| --------------------------- | ---------------------------------------------------------------------- |
+| `destination add <name>`    | Asks for what the service needs. Secrets stay hidden, and go encrypted |
+| `destination test <name>`   | Sends an invented reminder there                                       |
+| `destination remove <name>` | Sends nothing there any more, and erases what gave access to it        |
+| `remind`                    | Sends the reminders that are due, then stops                           |
+| `watch`                     | Stays open, and sends each reminder when it is due                     |
+
+The names are `discord`, `mail`, `slack`, `telegram`, `whatsapp` and `openbot`. `terminal` writes in the window the command runs in, to try reminders out.
+
+`remind` and `watch` use the saved link: one that is only in the settings of your agent is unknown to them. Nothing leaves while neither is running.
+
+> [!IMPORTANT]
+> These six services have only been tried against imitations of them, written from their official documentation. No message has been sent to a real one yet. Start with `destination test`.
+
+<details>
+<summary>What each service asks for</summary>
+
+**Discord.** In the settings of the channel: **Integrations**, **Webhooks**, **New Webhook**, then **Copy Webhook URL**.
+
+**Slack.** Create an app at [api.slack.com/apps](https://api.slack.com/apps), turn on **Incoming Webhooks**, add one to a channel, and copy its address.
+
+**Telegram.** Write to [@BotFather](https://t.me/BotFather) to create a bot: it gives you a token. Write anything to your new bot, or add it to a group. The number of the chat is then in the answer of `https://api.telegram.org/bot<token>/getUpdates`, after `"chat":{"id":`. If you open it in a browser, use a private window: the address holds the token.
+
+**Mail.** The name of the server that sends your mail, your address and its password. Many services want an app password, made for this use only. The connection is always encrypted: from the start on port 465, the one used if you give none, and before anything else is said on another port, such as 587.
+
+**WhatsApp.** A WhatsApp app at Meta, with a business account. Give its access token, the phone number ID of the sender, the number that receives, and a template that Meta has approved. Choose the **Utility** category, and one single variable, which is neither at the start nor at the end. For example:
+
+```text
+From your Moodle calendar: {{1}}. See your calendar for the rest.
+```
+
+Meta accepts a message before it is delivered, and can bill it. The connector knows that it was accepted, not that it arrived.
+
+**OpenBot.** In the editor of a routine, set **When to run** to **Webhook**, save, and copy the address and the secret, shown only once. The routine receives the event `moodle.reminders`. The computer that runs OpenBot must be on.
+
+</details>
+
+What leaves your computer is the title of each deadline, its course and its dates. Whoever can read the channel, the mailbox or the chat can read them, and so can the service. Never a document, your session or your calendar link.
+
+A title comes from Moodle, so from someone else. On Discord, Slack and Telegram, it cannot mention anyone, hide a link or change the format. An address written in a title stays as it is: Slack, WhatsApp and your mail app can make it clickable.
 
 What to expect:
 
@@ -181,7 +244,10 @@ What to expect:
 - A reminder gives the title, the course and the date, not the description. When a text is too long to be shown whole, the answer says that it is cut and where to read the rest.
 - The first time, the dates already there are not announced as new.
 - When Moodle does not answer, the known dates are used, and the message says how old they are.
-- When a message does not leave, it is tried again 5 times over about 5 hours, then with the next piece of news. `status` says so.
+- When a message does not leave, it is tried again 7 times over about a day, then with the next piece of news. `status` and `remind` say so. The other destinations do not wait for it.
+- When a service asks to be left alone for a while, it is.
+- When a service refuses the access you gave it, nothing more is tried until there is something new or you run `destination add` again.
+- When a service refuses one message, for instance because of a title it takes for spam, the deadline concerned is set aside and the others leave. `remind` and `watch` say which one did not leave, and `status` gives its date. It is tried again with its next reminder, if it changes, or after `destination test`.
 - If the computer stops right after a message left, before it was noted, the message leaves a second time. A rare double is better than a missed deadline.
 
 ## What stays on your computer
@@ -189,6 +255,7 @@ What to expect:
 | Kept                                      | Where                | Protection                                                     |
 | ----------------------------------------- | -------------------- | -------------------------------------------------------------- |
 | Calendar link, Moodle session, Moodle key | `vault.db`           | Encrypted. A changed file is refused                           |
+| What gives access to your destinations    | `vault.db`           | The same                                                       |
 | Encryption key                            | Your system keychain | That of your session. In `vault.key` if you chose `--key-file` |
 | Dates, changes, reminders already given   | `calendar.db`        | Not encrypted                                                  |
 | How you want to be reminded               | `settings.json`      | Not encrypted. Holds no secret. `settings` says where it is    |
@@ -203,7 +270,7 @@ What to know before you rely on it:
 - A program that runs under your account can ask the keychain for the key, as this connector does.
 - Of all the cookies in the sign-in window, only the session cookie of Moodle is kept, and it goes back to Moodle alone. A site that wants another one, for example behind several servers, cannot be used this way: `signin` says so.
 - A session lasts as long as your institution decides. Nothing here makes it last longer.
-- `signout` sends nothing to Moodle: the session can stay valid there until it expires.
+- `signout` sends nothing to Moodle: the session can stay valid there until it expires. It also erases your destinations, but a webhook or a token still works until you delete it at the service.
 - The Moodle key goes to your site in the address of a request, over `https`, also to download a document. The site can write that address in its own log.
 - If the sign-in is stopped by force, the temporary profile of the browser stays until the next `signin` or `signout`. `signin` and `signout` name it when they could not erase it, for example while the browser is still open.
 
@@ -253,7 +320,11 @@ After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST
 
 **Works today:** upcoming deadlines, changes and reminders, from a calendar export link. Courses and their documents, with a session or a key. Tried on Linux, with a fake Moodle and a test Moodle 4.5. Other themes and versions can have pages that the connector does not understand: it then says so.
 
-**Not there yet:** reminders by Discord, mail, Slack, Telegram, WhatsApp and OpenBot, and their start with the computer.
+**Tried only against imitations:** sending to Discord, mail, Slack, Telegram, WhatsApp and OpenBot. No real message has been sent.
+
+**Checked without an account:** Claude Code and Codex connect to it and see its eight tools. Their models have not been tried with it.
+
+**Not there yet:** a guided installation, and reminders that start with the computer.
 
 ## License
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressOf, fileAt } from "../src/moodle-file.ts";
+import { addressOf, fileAt, filesAt } from "../src/moodle-file.ts";
 import { MoodleSite } from "../src/site.ts";
 
 const site = new MoodleSite("https://moodle.example.org/moodle");
@@ -80,6 +80,49 @@ test("refuses any other address", () => {
   ]) {
     assert.equal(fileAt(site, "resource", address), null, address);
   }
+});
+
+test("tells a file with a refused name from what is not a file to read", () => {
+  const folder = "/7/mod_folder/content/0";
+  const found = (type: string, ...paths: string[]) => {
+    const all = paths.map((path) => files + path);
+    const { files: known, hasRefusedFile } = filesAt(site, type, all);
+    return [known.map(({ name }) => name).join(), hasRefusedFile];
+  };
+  assert.deepEqual(found("folder"), ["", false]);
+  const twice = [`${folder}/a.txt`, `${folder}/a.txt?forcedownload=1`];
+  assert.deepEqual(found("folder", ...twice), ["a.txt", false]);
+  for (const name of [
+    "a%252Fb.txt",
+    "a%255Cb.txt",
+    "%252e",
+    "%E0%A4%A",
+    "a".repeat(1001),
+  ]) {
+    const paths = [`${folder}/${name}`, ...twice];
+    assert.deepEqual(found("folder", ...paths), ["a.txt", true], name);
+  }
+  const inQuery = `?file=${encodeURIComponent(`${folder}/a%2Fb.txt`)}`;
+  assert.deepEqual(found("folder", inQuery), ["", true]);
+  for (const other of [
+    `${folder}/`,
+    "/7/mod_forum/attachment/1/a%252Fb.txt",
+    "/7/mod_page/content/0/a%252Fb.txt",
+    "/x/mod_folder/content/0/a%252Fb.txt",
+  ]) {
+    assert.deepEqual(found("folder", other), ["", false], other);
+  }
+  // A document is its first file: another one is never read in its place.
+  const document = "/7/mod_resource/content/3";
+  const second = `${document}/b.txt`;
+  assert.deepEqual(found("resource", `${document}/a%252F.txt`, second), [
+    "",
+    true,
+  ]);
+  assert.deepEqual(found("resource", `${document}/a.txt`, second), [
+    "a.txt",
+    false,
+  ]);
 });
 
 const FORGED = [

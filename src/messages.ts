@@ -1,9 +1,89 @@
 import type { ChangeKind } from "./changes.ts";
 import type { Unread } from "./courses.ts";
 import type { ProblemCode } from "./problem.ts";
+import {
+  DESTINATION_NAMES,
+  SERVICE_NAMES,
+  type ServiceName,
+} from "./reminder-settings.ts";
+import type { FieldName } from "./service.ts";
 
 /** How to start one of our commands, on this computer. */
 type Command = (name: string) => string;
+
+const SERVICES: Record<string, string> = {
+  discord: "Discord",
+  slack: "Slack",
+  telegram: "Telegram",
+  whatsapp: "WhatsApp",
+  openbot: "OpenBot",
+} satisfies Record<Exclude<ServiceName, "mail">, string>;
+
+/** From "discord 404" to "Discord (404)". */
+function serviceIn(detail: string, mail: string): string {
+  const [name = "", code] = detail.split(" ");
+  const service = SERVICES[name] ?? mail;
+  return code ? `${service} (${code})` : service;
+}
+
+const nameIn = (detail: string) => detail.split(" ", 1)[0];
+const serviceNames = SERVICE_NAMES.join(", ");
+const destinationNames = DESTINATION_NAMES.join(", ");
+
+/** What to give to set up a service, to ask for it or to explain a refusal. */
+const englishFields: Record<FieldName, string> = {
+  discordWebhook:
+    "the webhook of the Discord channel, like https://discord.com/api/webhooks/1234/AbCd…",
+  mailServer:
+    "the name of the server that sends your mail (SMTP), like smtp.example.org or smtp.example.org:587",
+  mailFrom: "the mail address that sends, like name@example.org",
+  mailUser: "the user name for this server, or nothing if it is this address",
+  mailPassword:
+    "the password for this server. Many services want an app password, made for this use only",
+  mailTo: "the mail address that receives, or nothing if it is the same one",
+  slackWebhook:
+    "the incoming webhook of Slack, like https://hooks.slack.com/services/T…/B…/…",
+  telegramToken: "the token of your bot, given by BotFather, like 1234:AbCd…",
+  telegramChat:
+    "the number of the chat, like 123456789, or -100123456789 for a group",
+  whatsappToken: "the access token of your WhatsApp app at Meta",
+  whatsappSender:
+    "the phone number ID that Meta shows for the sender: only digits, and not the phone number itself",
+  whatsappRecipient:
+    "the phone number that receives, with its country code, like +33 6 39 98 00 00",
+  whatsappTemplate: "the name of the approved template, like moodle_reminder",
+  whatsappLanguage: "the language of this template, like en or en_GB",
+  openbotWebhook:
+    "the URL of the webhook routine, like https://hooks.openbot.run/v1/webhooks/…",
+  openbotSecret: "the secret of this routine, which starts with whsec_",
+};
+
+const frenchFields: Record<FieldName, string> = {
+  discordWebhook:
+    "le webhook du salon Discord, comme https://discord.com/api/webhooks/1234/AbCd…",
+  mailServer:
+    "le nom du serveur qui envoie vos mails (SMTP), comme smtp.example.org ou smtp.example.org:587",
+  mailFrom: "l'adresse mail qui envoie, comme nom@example.org",
+  mailUser: "l'identifiant pour ce serveur, ou rien si c'est cette adresse",
+  mailPassword:
+    "le mot de passe pour ce serveur. Beaucoup de services veulent un mot de passe d'application, créé pour ce seul usage",
+  mailTo: "l'adresse mail qui reçoit, ou rien si c'est la même",
+  slackWebhook:
+    "le webhook entrant de Slack, comme https://hooks.slack.com/services/T…/B…/…",
+  telegramToken: "le jeton de votre bot, donné par BotFather, comme 1234:AbCd…",
+  telegramChat:
+    "le numéro de la discussion, comme 123456789, ou -100123456789 pour un groupe",
+  whatsappToken: "le jeton d'accès de votre application WhatsApp chez Meta",
+  whatsappSender:
+    "l'identifiant que Meta affiche pour le numéro qui envoie : que des chiffres, et pas le numéro de téléphone lui-même",
+  whatsappRecipient:
+    "le numéro de téléphone qui reçoit, avec l'indicatif du pays, comme +33 6 39 98 00 00",
+  whatsappTemplate: "le nom du modèle approuvé, comme moodle_reminder",
+  whatsappLanguage: "la langue de ce modèle, comme fr ou en_GB",
+  openbotWebhook:
+    "l'adresse de la routine par webhook, comme https://hooks.openbot.run/v1/webhooks/…",
+  openbotSecret: "le secret de cette routine, qui commence par whsec_",
+};
 
 /** Every text a user can see. English is the reference; others must match it. */
 const english = (run: Command) => ({
@@ -70,6 +150,8 @@ const english = (run: Command) => ({
   noSuchPart: (parts: number) =>
     `There is no such part. The last one is ${parts}.`,
   askFile: "Call this tool again with `file` to read one of these files.",
+  fileRefused:
+    "At least one file is not shown: this tool refuses its name, for example because it contains %2F. The user can open it on Moodle.",
   noInstructions:
     "There is nothing to read here for now: Moodle shows no text and no file.",
   documentCut:
@@ -207,27 +289,54 @@ Usage: ${run("<command>")}
         settings quiet 22:00 07:00      or: settings quiet off
         settings destinations agents    or: settings destinations off
       Destinations: agents (Claude, Codex... show reminders when you open
-      them) and terminal (where the command runs, to try reminders out).
+      them), terminal (where the command runs, to try reminders out), and
+      those you add.
+  destination add <name>
+      Send reminders to discord, mail, slack, telegram, whatsapp or openbot.
+      What it takes is asked for. Secrets stay hidden.
+  destination test <name>
+      Send an invented reminder there.
+  destination remove <name>
+      Send nothing there any more, and erase what gave access to it.
   remind
       Send the reminders that are due, then stop.
   watch
       Stay open, and send each reminder when it is due.
   signout
-      Erase the link, the session, the key, the dates, the reminders and
-      their settings from this computer.
+      Erase the link, the session, the key, the dates, the reminders, their
+      settings and their destinations from this computer.
 
 [site] is the address of Moodle, like https://moodle.example.org
 
-  --key-file   With calendar, signin or key, on a computer without a keychain:
-               keep the encryption key in a file of your account. It protects
-               less: whoever can read your files can read everything.
+  --key-file   With calendar, signin, key or destination add, on a computer
+               without a keychain: keep the encryption key in a file of your
+               account. It protects less: whoever can read your files can read
+               everything.
   --lang fr    Texts in French.
   --help       This text.
 
-A link or a key can also come from standard input, never from the command.`,
+A secret can also come from standard input, never from the command. For a
+destination: one answer on each line, in the order of the questions.`,
   askCalendar:
     "Paste the calendar export link, then press Enter. It stays hidden: ",
   askKey: "Paste the Moodle key, then press Enter. It stays hidden: ",
+  askField: (name: FieldName, isShown: boolean) =>
+    `Give ${englishFields[name]}.\n${isShown ? "Then press Enter: " : "Then press Enter. It stays hidden: "}`,
+  whatLeaves: (name: string) =>
+    `Each reminder sent to ${serviceIn(name, "the mail server")} holds the title of a deadline, its course and its dates: whoever can read there can read them. Never a document, your Moodle session or your calendar link.`,
+  destinationSaved: (name: string) =>
+    `Saved, encrypted. Nothing was sent. To try it: ${run(`destination test ${name}`)}\nReminders leave as long as this stays open: ${run("watch")}`,
+  destinationRemoved: (name: string) =>
+    `Nothing is sent to ${serviceIn(name, "the mail server")} any more, and what gave access to it is erased from this computer. It can still work elsewhere: if it has no other use, delete it there too.`,
+  destinationAbsent: (name: string) =>
+    `${serviceIn(name, "Mail")}: nothing was set up, so there was nothing to erase.`,
+  testSent: (name: string) =>
+    `${serviceIn(name, "The mail server")} accepted an invented reminder. Look there to see whether it arrived.`,
+  leftAlone: (name: string, date: string) =>
+    `${serviceIn(name, "The mail server")} asked to be left alone until ${date}. Nothing was sent.`,
+  sampleTitle: "Invented example",
+  sampleCourse: "Example course",
+  sampleNote: "This is only a test: this deadline does not exist.",
   calendarSaved: (count: number) =>
     `The calendar answers: ${count} dates read. Its link is saved, encrypted.`,
   savedUnchecked: (problem: string) =>
@@ -245,18 +354,27 @@ A link or a key can also come from standard input, never from the command.`,
   keptInFile: (path: string) =>
     `The encryption key is in a file of your account: ${path}. Whoever can read your files can read everything saved here.`,
   settingsFile: (path: string) => `Settings file: ${path}`,
-  noSender: `No destination to send to: agents show reminders by themselves. To choose others: ${run("settings destinations")}`,
-  nothingToSend: "Nothing new to send.",
+  noSender: `No destination to send to: agents show reminders by themselves. To add another one: ${run("destination add discord")}, for instance.`,
+  nothingToSend: "Nothing to send for now.",
   messagesSent: (name: string, count: number) =>
     `${name}: messages sent: ${count}.`,
-  notSent: (name: string, problem: string) =>
-    `${name}: a message did not leave. ${problem}`,
+  notSent: (name: string) => `${name}: a message did not leave.`,
   watching: (minutes: number) =>
     `Reminders are looked for every ${minutes} minutes, as long as this stays open. To stop: Ctrl+C.`,
   watchBack: "Reminders work again.",
+  watchResumed:
+    "That problem is over. The next reminder leaves when it is due.",
+  refused: (name: string, which: string) =>
+    `${name}: refused by the service, so not sent: ${which}.`,
+  andMore: (count: number) => `and ${count} more`,
+  refusedNext: (name: string) =>
+    `Each is tried again with its next reminder, or if it changes. To try again before: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
+  worksAgain: (name: string) => `${name}: reminders work again.`,
+  tryAgain: (name: string) =>
+    `Once it is repaired, to try again: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
   watchStopped: "Stopped. No reminder is sent any more.",
   signedOut:
-    "Erased from this computer: the calendar link, the session, the Moodle key, the known dates, the reminders and their settings. Nothing was sent to Moodle: the session can stay valid there until it expires. If an agent's settings hold MOODLE_AGENT_CALENDAR_URL, remove it there too.",
+    "Erased from this computer: the calendar link, the session, the Moodle key, the known dates, the reminders, their settings and their destinations. Nothing was sent to Moodle: the session can stay valid there until it expires. What gave access to a destination can still work too: delete it there. If an agent's settings hold MOODLE_AGENT_CALENDAR_URL, remove it there too.",
   keyLeft:
     'The encryption key could not be erased from the keychain, which is locked, refused access or does not answer. Alone, it opens nothing. To remove it by hand, unlock the keychain and look for "moodle-agent-mcp" there.',
 
@@ -355,7 +473,7 @@ A link or a key can also come from standard input, never from the command.`,
     cancelled: () => "Cancelled. Nothing was saved.",
     badUsage: () => `This command was not understood. See: ${run("--help")}`,
     secretInArguments: () =>
-      "Nothing was done. A link or a key must not be typed in the command: the terminal keeps it, and other programs can read it. Run the command without it, it will be asked for. If it was a real one, change it on Moodle.",
+      "Nothing was done. A link, a key or another secret must not be typed in the command: the terminal keeps it, and other programs can read it. Run the command without it, it will be asked for. If it was a real one, change it where it comes from.",
     secretMissing: () =>
       "Nothing was given, or far too much. Nothing was saved.",
 
@@ -389,11 +507,39 @@ A link or a key can also come from standard input, never from the command.`,
     badQuietHours: () =>
       "The quiet hours were refused. They are two different times of the day, like 22:00 07:00.",
     badDestinations: () =>
-      "The destinations were refused. The only ones are agents and terminal.",
+      `The destinations were refused. The only ones are: ${destinationNames}.`,
     unknownDeadline: () =>
       "No known deadline has this id, so nothing was marked. Call upcoming_deadlines to get the right one.",
     sendFailed: () => "It could not be sent.",
-    sendTimeout: () => "It took too long to be sent.",
+    sendTimeout: (detail) =>
+      `${serviceIn(detail, "The mail server")} took too long to answer. Check the Internet connection. If it works, ${nameIn(detail) === "mail" ? `check the name and the port of the server, often 465 or 587: ${run("destination add mail")}` : "the service is slow for now: try again later."}`,
+
+    unknownDestination: () =>
+      `This destination does not exist. Those to add are: ${serviceNames}.`,
+    badField: (name) =>
+      `Refused, and nothing was saved. Expected: ${englishFields[name as FieldName]}`,
+    destinationNotSet: (name) =>
+      `${serviceIn(name, "Mail")}: not set up on this computer. The user must run this in a terminal, without ever giving a webhook, a token or a password here: ${run(`destination add ${name}`)}`,
+    destinationRefused: (detail) =>
+      `${serviceIn(detail, "The mail server")} does not accept what gives access to it: it is wrong, was replaced, or lacks a right.${nameIn(detail) === "openbot" ? " It also refuses a computer whose clock is wrong by 5 minutes." : ""} To give it again: ${run(`destination add ${nameIn(detail)}`)}`,
+    destinationBusy: (detail) =>
+      `${serviceIn(detail, "The mail server")} received too many messages and asks to wait.`,
+    recipientRefused: (detail) =>
+      `${serviceIn(detail, "The mail server")} cannot deliver to the one chosen to receive.${nameIn(detail) === "telegram" ? " Write to the bot first, or add it to the group." : ""} To correct it: ${run(`destination add ${nameIn(detail)}`)}`,
+    templateRefused: (detail) =>
+      `${serviceIn(detail, "Mail")} refuses the template: it must be approved by Meta, with this name, this language and one single variable in its body. To correct it: ${run(`destination add ${nameIn(detail)}`)}`,
+    messageRefused: (detail) =>
+      `${serviceIn(detail, "The mail server")} refuses this message. If it refuses them all, set it up again: ${run(`destination add ${nameIn(detail)}`)}. If that changes nothing, report this number to the project, without any address or token.`,
+    mailNotEncrypted: (detail) =>
+      `${serviceIn(detail, "The mail server")} did not offer a safe connection, so nothing was sent, not even the password. Check its name and its port, often 465 or 587: ${run("destination add mail")}`,
+    serviceFailed: (detail) =>
+      `${serviceIn(detail, "The mail server")} has a problem for now.${nameIn(detail) === "openbot" ? " The computer that runs it may be off, or the routine deleted." : ""}`,
+    serviceUnreachable: (detail) =>
+      `${serviceIn(detail, "The mail server")} cannot be reached. Check the Internet connection${nameIn(detail) === "mail" ? " and the name of the server" : ""}.`,
+    serviceNotProven: (detail) =>
+      `${serviceIn(detail, "The mail server")} could not prove who it is, so nothing was sent. Check the date and the time of this computer. If they are right, the network may inspect what goes through it, as in some schools and companies: try from another network.`,
+    serviceRedirected: (detail) =>
+      `${serviceIn(detail, "The mail server")} asked to send the message to another address, which was not done.`,
   } as Record<ProblemCode, (detail: string) => string>,
 });
 
@@ -464,6 +610,8 @@ const french = (run: Command): Messages => ({
     `Cette partie n'existe pas. La dernière est la ${parts}.`,
   askFile:
     "Appeler de nouveau cet outil avec `file` pour lire l'un de ces fichiers.",
+  fileRefused:
+    "Au moins un fichier n'est pas montré : cet outil refuse son nom, par exemple parce qu'il contient %2F. L'utilisateur peut l'ouvrir sur Moodle.",
   noInstructions:
     "Rien à lire ici pour l'instant : Moodle ne montre ni texte ni fichier.",
   documentCut:
@@ -599,27 +747,54 @@ Utilisation : ${run("<commande>")}
         settings quiet 22:00 07:00      ou : settings quiet off
         settings destinations agents    ou : settings destinations off
       Destinations : agents (Claude, Codex... affichent les rappels à leur
-      ouverture) et terminal (là où tourne la commande, pour essayer).
+      ouverture), terminal (là où tourne la commande, pour essayer), et
+      celles que vous ajoutez.
+  destination add <nom>
+      Envoyer les rappels vers discord, mail, slack, telegram, whatsapp ou
+      openbot. Ce qu'il faut est demandé. Les secrets restent masqués.
+  destination test <nom>
+      Y envoyer un rappel inventé.
+  destination remove <nom>
+      Ne plus rien y envoyer, et effacer ce qui y donnait accès.
   remind
       Envoyer les rappels du moment, puis s'arrêter.
   watch
       Rester ouvert, et envoyer chaque rappel à son heure.
   signout
       Effacer de cet ordinateur le lien, la session, la clé, les dates, les
-      rappels et leurs réglages.
+      rappels, leurs réglages et leurs destinations.
 
 [site] est l'adresse de Moodle, comme https://moodle.example.org
 
-  --key-file   Avec calendar, signin ou key, sur un ordinateur sans trousseau :
-               garder la clé de chiffrement dans un fichier du compte. Cela
-               protège moins : qui peut lire vos fichiers peut tout lire.
+  --key-file   Avec calendar, signin, key ou destination add, sur un ordinateur
+               sans trousseau : garder la clé de chiffrement dans un fichier du
+               compte. Cela protège moins : qui peut lire vos fichiers peut
+               tout lire.
   --lang fr    Textes en français.
   --help       Ce texte.
 
-Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la commande.`,
+Un secret peut aussi venir de l'entrée standard, jamais de la commande. Pour une
+destination : une réponse par ligne, dans l'ordre des questions.`,
   askCalendar:
     "Coller le lien d'export du calendrier, puis Entrée. Il reste masqué : ",
   askKey: "Coller la clé Moodle, puis Entrée. Elle reste masquée : ",
+  askField: (name, isShown) =>
+    `Donner ${frenchFields[name]}.\n${isShown ? "Puis Entrée : " : "Puis Entrée. La réponse reste masquée : "}`,
+  whatLeaves: (name) =>
+    `Chaque rappel envoyé par ${serviceIn(name, "mail")} contient le titre d'une échéance, son cours et ses dates : qui peut lire là-bas peut les lire. Jamais un document, votre session Moodle ou le lien de votre calendrier.`,
+  destinationSaved: (name) =>
+    `Enregistré, chiffré. Rien n'a été envoyé. Pour essayer : ${run(`destination test ${name}`)}\nLes rappels partent tant que ceci reste ouvert : ${run("watch")}`,
+  destinationRemoved: (name) =>
+    `Plus rien n'est envoyé par ${serviceIn(name, "mail")}, et ce qui y donnait accès est effacé de cet ordinateur. Cela peut encore fonctionner ailleurs : si rien d'autre ne s'en sert, le supprimer là-bas aussi.`,
+  destinationAbsent: (name) =>
+    `${serviceIn(name, "Mail")} : rien n'était réglé, il n'y avait donc rien à effacer.`,
+  testSent: (name) =>
+    `${serviceIn(name, "Le serveur de mail")} a accepté un rappel inventé. Regarder là-bas s'il est arrivé.`,
+  leftAlone: (name, date) =>
+    `${serviceIn(name, "Le serveur de mail")} a demandé une pause jusqu'au ${date}. Rien n'a été envoyé.`,
+  sampleTitle: "Exemple inventé",
+  sampleCourse: "Cours d'exemple",
+  sampleNote: "Ceci est seulement un essai : cette échéance n'existe pas.",
   calendarSaved: (count) =>
     `Le calendrier répond : ${count} dates lues. Son lien est enregistré, chiffré.`,
   savedUnchecked: (problem) =>
@@ -637,17 +812,26 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
   keptInFile: (path) =>
     `La clé de chiffrement est dans un fichier du compte : ${path}. Qui peut lire vos fichiers peut lire tout ce qui est enregistré ici.`,
   settingsFile: (path) => `Fichier de réglages : ${path}`,
-  noSender: `Aucune destination où envoyer : les agents affichent les rappels eux-mêmes. Pour en choisir d'autres : ${run("settings destinations")}`,
-  nothingToSend: "Rien de nouveau à envoyer.",
+  noSender: `Aucune destination où envoyer : les agents affichent les rappels eux-mêmes. Pour en ajouter une autre : ${run("destination add discord")}, par exemple.`,
+  nothingToSend: "Rien à envoyer pour l'instant.",
   messagesSent: (name, count) => `${name} : messages envoyés : ${count}.`,
-  notSent: (name, problem) =>
-    `${name} : un message n'est pas parti. ${problem}`,
+  notSent: (name) => `${name} : un message n'est pas parti.`,
   watching: (minutes) =>
     `Les rappels sont cherchés toutes les ${minutes} minutes, tant que ceci reste ouvert. Pour arrêter : Ctrl+C.`,
   watchBack: "Les rappels fonctionnent de nouveau.",
+  watchResumed:
+    "Ce problème est terminé. Le prochain rappel partira le moment venu.",
+  refused: (name, which) =>
+    `${name} : refusé par le service, donc pas envoyé : ${which}.`,
+  andMore: (count) => `et ${count} de plus`,
+  refusedNext: (name) =>
+    `Chaque échéance est réessayée à son prochain rappel, ou si elle change. Pour réessayer avant : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,
+  worksAgain: (name) => `${name} : les rappels fonctionnent de nouveau.`,
+  tryAgain: (name) =>
+    `Une fois la panne réparée, pour réessayer : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,
   watchStopped: "Arrêté. Plus aucun rappel n'est envoyé.",
   signedOut:
-    "Effacés de cet ordinateur : le lien du calendrier, la session, la clé Moodle, les dates connues, les rappels et leurs réglages. Rien n'a été envoyé à Moodle : la session peut y rester valable jusqu'à son expiration. Si les réglages d'un agent contiennent MOODLE_AGENT_CALENDAR_URL, l'enlever là aussi.",
+    "Effacés de cet ordinateur : le lien du calendrier, la session, la clé Moodle, les dates connues, les rappels, leurs réglages et leurs destinations. Rien n'a été envoyé à Moodle : la session peut y rester valable jusqu'à son expiration. Ce qui donnait accès à une destination peut fonctionner encore : le supprimer là-bas. Si les réglages d'un agent contiennent MOODLE_AGENT_CALENDAR_URL, l'enlever là aussi.",
   keyLeft:
     "La clé de chiffrement n'a pas pu être effacée du trousseau, qui est verrouillé, a refusé l'accès ou ne répond pas. Seule, elle n'ouvre rien. Pour l'enlever à la main, déverrouiller le trousseau et y chercher « moodle-agent-mcp ».",
 
@@ -747,7 +931,7 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
     cancelled: () => "Annulé. Rien n'a été enregistré.",
     badUsage: () => `Commande non comprise. Voir : ${run("--help")}`,
     secretInArguments: () =>
-      "Rien n'a été fait. Un lien ou une clé ne doit pas être écrit dans la commande : le terminal le garde, et d'autres programmes peuvent le lire. Lancer la commande sans lui, il sera demandé. S'il était vrai, le changer sur Moodle.",
+      "Rien n'a été fait. Un lien, une clé ou un autre secret ne doit pas être écrit dans la commande : le terminal le garde, et d'autres programmes peuvent le lire. Lancer la commande sans lui, il sera demandé. S'il était vrai, le changer là d'où il vient.",
     secretMissing: () =>
       "Rien n'a été donné, ou beaucoup trop. Rien n'a été enregistré.",
 
@@ -781,11 +965,39 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
     badQuietHours: () =>
       "Les heures calmes ont été refusées. Ce sont deux heures différentes de la journée, comme 22:00 07:00.",
     badDestinations: () =>
-      "Les destinations ont été refusées. Les seules sont agents et terminal.",
+      `Les destinations ont été refusées. Les seules sont : ${destinationNames}.`,
     unknownDeadline: () =>
       "Aucune échéance connue n'a cet identifiant : rien n'a été marqué. Appeler upcoming_deadlines pour avoir le bon.",
     sendFailed: () => "L'envoi n'a pas abouti.",
-    sendTimeout: () => "L'envoi a pris trop de temps.",
+    sendTimeout: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} a mis trop de temps à répondre. Vérifier la connexion à Internet. Si elle fonctionne, ${nameIn(detail) === "mail" ? `vérifier le nom et le port du serveur, souvent 465 ou 587 : ${run("destination add mail")}` : "le service est lent pour le moment : réessayer plus tard."}`,
+
+    unknownDestination: () =>
+      `Cette destination n'existe pas. Celles à ajouter sont : ${serviceNames}.`,
+    badField: (name) =>
+      `Refusé, et rien n'a été enregistré. Attendu : ${frenchFields[name as FieldName]}`,
+    destinationNotSet: (name) =>
+      `${serviceIn(name, "Mail")} : non réglé sur cet ordinateur. L'utilisateur doit lancer ceci dans un terminal, sans jamais donner un webhook, un jeton ou un mot de passe ici : ${run(`destination add ${name}`)}`,
+    destinationRefused: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} n'accepte pas ce qui y donne accès : c'est faux, remplacé, ou il manque un droit.${nameIn(detail) === "openbot" ? " Il refuse aussi un ordinateur dont l'horloge se trompe de 5 minutes." : ""} Pour le redonner : ${run(`destination add ${nameIn(detail)}`)}`,
+    destinationBusy: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} a reçu trop de messages et demande d'attendre.`,
+    recipientRefused: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} ne peut pas remettre de message au destinataire choisi.${nameIn(detail) === "telegram" ? " Écrire d'abord au bot, ou l'ajouter au groupe." : ""} Pour corriger : ${run(`destination add ${nameIn(detail)}`)}`,
+    templateRefused: (detail) =>
+      `${serviceIn(detail, "Mail")} refuse le modèle : il doit être approuvé par Meta, avec ce nom, cette langue et une seule variable dans son texte. Pour corriger : ${run(`destination add ${nameIn(detail)}`)}`,
+    messageRefused: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} refuse ce message. S'il les refuse tous, refaire son réglage : ${run(`destination add ${nameIn(detail)}`)}. Si rien ne change, signaler ce numéro au projet, sans aucune adresse ni jeton.`,
+    mailNotEncrypted: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} n'a pas proposé de connexion sûre : rien n'a été envoyé, pas même le mot de passe. Vérifier son nom et son port, souvent 465 ou 587 : ${run("destination add mail")}`,
+    serviceFailed: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} a un problème pour le moment.${nameIn(detail) === "openbot" ? " L'ordinateur qui le fait tourner est peut-être éteint, ou la routine supprimée." : ""}`,
+    serviceUnreachable: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} est injoignable. Vérifier la connexion à Internet${nameIn(detail) === "mail" ? " et le nom du serveur" : ""}.`,
+    serviceNotProven: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} n'a pas pu prouver son identité : rien n'a été envoyé. Vérifier la date et l'heure de cet ordinateur. Si elles sont justes, le réseau inspecte peut-être ce qui passe, comme dans certaines écoles et entreprises : essayer depuis un autre réseau.`,
+    serviceRedirected: (detail) =>
+      `${serviceIn(detail, "Le serveur de mail")} a demandé d'envoyer le message à une autre adresse, ce qui n'a pas été fait.`,
   },
 });
 

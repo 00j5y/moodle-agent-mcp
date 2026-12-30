@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Item } from "../src/course-model.ts";
+import { readCourse } from "../src/course-page.ts";
+import { parseHtml } from "../src/html.ts";
+import { MoodleSite } from "../src/site.ts";
 import type { Home } from "./agent.ts";
 import {
   agent,
@@ -73,6 +76,24 @@ test("a course made of one item leads to it", async () => {
   );
   const page = await courses.read(2, 15);
   assert.match(page.answer.opened?.text ?? "", /400 jours/);
+});
+
+test("a folder shown on the page of its course is open, even when no name of a file can be shown", () => {
+  const site = new MoodleSite("https://moodle.example.org");
+  const area = `${site.url}/pluginfile.php/7/mod_folder/content/0`;
+  const folder = (...names: string[]) => {
+    const links = names.map((name) => `<a href="${area}/${name}">?</a>`);
+    const page = `<ul data-for="course_sectionlist"><li id="section-0">
+<ul><li id="module-7" class="modtype_folder">${links.join("")}</li></ul></li></ul>`;
+    const item = readCourse(parseHtml(page), site)?.[0]?.items[0];
+    assert.ok(item);
+    const files = item.files?.map(({ name }) => name) ?? null;
+    return [item.isOpen, files, item.hasRefusedFile];
+  };
+  assert.deepEqual(folder(), [false, null, false]);
+  assert.deepEqual(folder("a.txt"), [true, ["a.txt"], false]);
+  assert.deepEqual(folder("a%252F.txt"), [true, [], true]);
+  assert.deepEqual(folder("a%252F.txt", "b.txt"), [true, ["b.txt"], true]);
 });
 
 test("the key comes first, and the session when the key is not enough", async () => {

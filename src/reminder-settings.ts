@@ -5,8 +5,22 @@ import { Problem, type ProblemCode } from "./problem.ts";
 
 /** Shown by an agent when the user opens it, instead of being sent. */
 export const AGENTS = "agents";
+/** Reached through the Internet, once the user has set them up. */
+export const SERVICE_NAMES = [
+  "discord",
+  "mail",
+  "slack",
+  "telegram",
+  "whatsapp",
+  "openbot",
+] as const;
+export type ServiceName = (typeof SERVICE_NAMES)[number];
 /** Everything the user can choose to be reminded by. */
-export const DESTINATION_NAMES = [AGENTS, "terminal"] as const;
+export const DESTINATION_NAMES = [
+  AGENTS,
+  "terminal",
+  ...SERVICE_NAMES,
+] as const;
 export type DestinationName = (typeof DESTINATION_NAMES)[number];
 
 /** Local times, like 22:00. */

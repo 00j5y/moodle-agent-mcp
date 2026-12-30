@@ -54,6 +54,13 @@ node dist/cli.js calendar --lang fr
 }
 ```
 
+Claude Code et Codex ont une commande pour cela :
+
+```sh
+claude mcp add --scope user moodle --env MOODLE_AGENT_LANG=fr -- node /chemin/vers/moodle-agent-mcp/dist/cli.js
+codex mcp add moodle --env MOODLE_AGENT_LANG=fr -- node /chemin/vers/moodle-agent-mcp/dist/cli.js
+```
+
 > [!WARNING]
 > Toute personne qui a ce lien peut lire ton calendrier. Traite-le comme un mot de passe : tape-le dans le terminal quand il est demandé, jamais dans une conversation avec ton agent.
 
@@ -88,12 +95,12 @@ node dist/cli.js signin https://moodle.example.org --lang fr
 
 Une fenêtre de ton propre navigateur s'ouvre sur la page de ton établissement. Connecte-toi comme d'habitude, et elle se ferme toute seule. Le connecteur ne lit jamais ton mot de passe. Quand la session est finie, `connection_status` le dit avec la commande à relancer, et le calendrier continue.
 
-| Commande  | Ce qu'elle fait                                                                          |
-| --------- | ---------------------------------------------------------------------------------------- |
-| `signin`  | Ouvre la fenêtre. Il faut Chrome, Edge, Brave ou Chromium, mais pas en Snap              |
-| `key`     | Enregistre plutôt une clé Moodle, si ton établissement en donne une. Demandée, et cachée |
-| `status`  | Montre l'état de chaque connexion                                                        |
-| `signout` | Efface de cet ordinateur le lien, la session, la clé, les dates et les rappels           |
+| Commande  | Ce qu'elle fait                                                                                  |
+| --------- | ------------------------------------------------------------------------------------------------ |
+| `signin`  | Ouvre la fenêtre. Il faut Chrome, Edge, Brave ou Chromium, mais pas en Snap                      |
+| `key`     | Enregistre plutôt une clé Moodle, si ton établissement en donne une. Demandée, et cachée         |
+| `status`  | Montre l'état de chaque connexion                                                                |
+| `signout` | Efface de cet ordinateur le lien, la session, la clé, les dates, les rappels et les destinations |
 
 `node dist/cli.js help --lang fr` donne la liste complète. Avec `MOODLE_AGENT_LANG=fr`, `--lang fr` devient inutile.
 
@@ -150,12 +157,25 @@ Un document peut aussi contenir des consignes faites pour piéger un agent. Le c
 
 Par défaut, tu es prévenu 7 jours, 2 jours et 3 heures avant chaque échéance, et quand une date apparaît, change ou disparaît.
 
-Claude, Codex et les autres agents ne peuvent pas t'appeler : ils affichent tes rappels quand tu les ouvres. Deux outils de plus servent à cela :
+| Destination                      | Comment elle te prévient                                      |
+| -------------------------------- | ------------------------------------------------------------- |
+| **Claude, Codex**, autres agents | Ils affichent tes rappels quand tu les ouvres                 |
+| **Discord**, **Slack**           | Un message dans le salon choisi                               |
+| **Telegram**                     | Un message de ton propre bot                                  |
+| **Mail**                         | Depuis ta propre adresse, par le serveur que tu utilises déjà |
+| **WhatsApp**                     | Le service officiel de Meta, avec un compte professionnel     |
+| **OpenBot**                      | Lance une de tes routines, et son agent décide quoi faire     |
 
-| Outil               | Ce qu'il fait                                                                                        |
-| ------------------- | ---------------------------------------------------------------------------------------------------- |
-| `pending_reminders` | Donne ce que cet agent n'a pas encore montré, une seule fois. Chaque agent a ses propres rappels     |
-| `mark_as_done`      | Arrête les rappels d'une échéance terminée pour toi, ou les remet. Noté sur cet ordinateur seulement |
+Seule la première est active au départ. Les autres sont [à ajouter](#les-envoyer-ailleurs).
+
+### Quand tu ouvres ton agent
+
+Claude, Codex et les autres agents ne peuvent pas t'appeler. Quand tu parles à l'un d'eux, le connecteur lui dit de demander ce que tu ne sais pas encore. S'il oublie, demande-lui quoi de neuf sur Moodle. Deux outils servent à cela :
+
+| Outil               | Ce qu'il fait                                                                                                                                                               |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pending_reminders` | Donne ce que cet agent n'a pas encore montré, une seule fois. Chaque agent a ses propres rappels                                                                            |
+| `mark_as_done`      | Arrête les rappels d'une échéance terminée pour toi, ou les remet. Une échéance marquée terminée ne prévient plus, même si sa date bouge. Noté sur cet ordinateur seulement |
 
 Pour choisir comment tu es prévenu :
 
@@ -168,12 +188,55 @@ node dist/cli.js settings destinations agents terminal --lang fr
 
 `off` désactive chacun d'eux, et `settings` seul les montre tous. Pendant les heures calmes, un rappel attend, sauf si son échéance devait passer entre-temps.
 
-| Commande | Ce qu'elle fait                                    |
-| -------- | -------------------------------------------------- |
-| `remind` | Envoie les rappels du moment, puis s'arrête        |
-| `watch`  | Reste ouverte, et envoie chaque rappel à son heure |
+### Les envoyer ailleurs
 
-Pour l'instant, elles ne savent envoyer que vers `terminal`, la fenêtre où elles tournent, pour essayer les rappels. Elles utilisent le lien enregistré : un lien présent seulement dans les réglages de ton agent leur est inconnu.
+```sh
+node dist/cli.js destination add discord --lang fr
+node dist/cli.js destination test discord --lang fr
+node dist/cli.js watch --lang fr
+```
+
+| Commande                   | Ce qu'elle fait                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| `destination add <nom>`    | Demande ce qu'il faut au service. Les secrets restent masqués, et sont chiffrés |
+| `destination test <nom>`   | Y envoie un rappel inventé                                                      |
+| `destination remove <nom>` | N'y envoie plus rien, et efface ce qui y donnait accès                          |
+| `remind`                   | Envoie les rappels du moment, puis s'arrête                                     |
+| `watch`                    | Reste ouverte, et envoie chaque rappel à son heure                              |
+
+Les noms sont `discord`, `mail`, `slack`, `telegram`, `whatsapp` et `openbot`. `terminal` écrit dans la fenêtre où tourne la commande, pour essayer les rappels.
+
+`remind` et `watch` utilisent le lien enregistré : un lien présent seulement dans les réglages de ton agent leur est inconnu. Rien ne part tant qu'aucune des deux ne tourne.
+
+> [!IMPORTANT]
+> Ces six services n'ont été essayés que contre des imitations, écrites d'après leur documentation officielle. Aucun message n'a encore été envoyé à un vrai service. Commence par `destination test`.
+
+<details>
+<summary>Ce que chaque service demande</summary>
+
+**Discord.** Dans les paramètres du salon : **Intégrations**, **Webhooks**, **Nouveau webhook**, puis **Copier l'URL du webhook**.
+
+**Slack.** Crée une application sur [api.slack.com/apps](https://api.slack.com/apps), active **Incoming Webhooks**, ajoutes-en un à un salon, et copie son adresse.
+
+**Telegram.** Écris à [@BotFather](https://t.me/BotFather) pour créer un bot : il te donne un jeton. Écris n'importe quoi à ton nouveau bot, ou ajoute-le à un groupe. Le numéro de la discussion est alors dans la réponse de `https://api.telegram.org/bot<jeton>/getUpdates`, après `"chat":{"id":`. Si tu l'ouvres dans un navigateur, prends une fenêtre privée : l'adresse contient le jeton.
+
+**Mail.** Le nom du serveur qui envoie tes mails, ton adresse et son mot de passe. Beaucoup de services veulent un mot de passe d'application, réservé à cet usage. La connexion est toujours chiffrée : dès le début sur le port 465, celui utilisé si tu n'en donnes pas, et avant toute autre chose sur un autre port, comme 587.
+
+**WhatsApp.** Une application WhatsApp chez Meta, avec un compte professionnel. Donne son jeton d'accès, l'identifiant du numéro qui envoie, le numéro qui reçoit, et un modèle de message approuvé par Meta. Choisis la catégorie **Utility** (utilitaire), et une seule variable, ni au début ni à la fin. Par exemple :
+
+```text
+Depuis ton calendrier Moodle : {{1}}. Le reste est dans ton calendrier.
+```
+
+Meta accepte un message avant de le remettre, et peut le facturer. Le connecteur sait qu'il a été accepté, pas qu'il est arrivé.
+
+**OpenBot.** Dans l'éditeur d'une routine, règle **When to run** sur **Webhook**, enregistre, puis copie l'adresse et le secret, montré une seule fois. La routine reçoit l'événement `moodle.reminders`. L'ordinateur qui fait tourner OpenBot doit être allumé.
+
+</details>
+
+Ce qui sort de ton ordinateur : le titre de chaque échéance, son cours et ses dates. Qui peut lire le salon, la boîte mail ou la discussion peut les lire, et le service aussi. Jamais un document, ta session ou le lien de ton calendrier.
+
+Un titre vient de Moodle, donc de quelqu'un d'autre. Sur Discord, Slack et Telegram, il ne peut mentionner personne, cacher un lien ni changer le format. Une adresse écrite dans un titre reste telle quelle : Slack, WhatsApp et ton application de mail peuvent la rendre cliquable.
 
 À quoi s'attendre :
 
@@ -182,7 +245,10 @@ Pour l'instant, elles ne savent envoyer que vers `terminal`, la fenêtre où ell
 - Un rappel donne le titre, le cours et la date, pas la description. Quand un texte est trop long pour être montré en entier, la réponse dit qu'il est coupé et où lire la suite.
 - La première fois, les dates déjà présentes ne sont pas annoncées comme nouvelles.
 - Quand Moodle ne répond pas, les dates connues servent, et le message dit leur âge.
-- Quand un message ne part pas, il est réessayé 5 fois en 5 heures environ, puis avec la prochaine nouveauté. `status` le dit.
+- Quand un message ne part pas, il est réessayé 7 fois en un jour environ, puis avec la prochaine nouveauté. `status` et `remind` le disent. Les autres destinations ne l'attendent pas.
+- Quand un service demande qu'on le laisse tranquille un moment, c'est respecté.
+- Quand un service refuse l'accès que tu lui as donné, plus rien n'est tenté jusqu'à une nouveauté ou un nouveau `destination add`.
+- Quand un service refuse un message, par exemple pour un titre qu'il prend pour du spam, l'échéance en cause est mise de côté et les autres partent. `remind` et `watch` disent laquelle n'est pas partie, et `status` donne sa date. Elle est réessayée à son prochain rappel, si elle change, ou après `destination test`.
 - Si l'ordinateur s'arrête juste après un envoi, avant que ce soit noté, le message part une seconde fois. Un rare doublon vaut mieux qu'une échéance manquée.
 
 ## Ce qui reste sur ton ordinateur
@@ -190,6 +256,7 @@ Pour l'instant, elles ne savent envoyer que vers `terminal`, la fenêtre où ell
 | Gardé                                          | Où                      | Protection                                                         |
 | ---------------------------------------------- | ----------------------- | ------------------------------------------------------------------ |
 | Lien du calendrier, session Moodle, clé Moodle | `vault.db`              | Chiffrés. Un fichier modifié est refusé                            |
+| Ce qui donne accès à tes destinations          | `vault.db`              | La même                                                            |
 | Clé de chiffrement                             | Le trousseau du système | Celle de ta session. Dans `vault.key` si tu as choisi `--key-file` |
 | Dates, changements, rappels déjà donnés        | `calendar.db`           | Non chiffrés                                                       |
 | Comment tu veux être prévenu                   | `settings.json`         | Non chiffré. Ne contient aucun secret. `settings` dit où il est    |
@@ -204,7 +271,7 @@ Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordi
 - Un programme lancé sous ton compte peut demander la clé au trousseau, comme le fait ce connecteur.
 - De tous les cookies de la fenêtre de connexion, seul le cookie de session de Moodle est gardé, et il ne repart que vers Moodle. Un site qui en exige un autre, par exemple derrière plusieurs serveurs, n'est pas utilisable ainsi : `signin` le dit.
 - Une session dure le temps décidé par ton établissement. Rien ici ne la prolonge.
-- `signout` n'envoie rien à Moodle : la session peut y rester valable jusqu'à son expiration.
+- `signout` n'envoie rien à Moodle : la session peut y rester valable jusqu'à son expiration. Il efface aussi tes destinations, mais un webhook ou un jeton fonctionne encore tant que tu ne l'as pas supprimé chez le service.
 - La clé Moodle part vers ton site dans l'adresse d'une requête, en `https`, y compris pour télécharger un document. Le site peut écrire cette adresse dans son propre journal.
 - Si la connexion est arrêtée de force, le profil temporaire du navigateur reste jusqu'au prochain `signin` ou `signout`. `signin` et `signout` le nomment s'ils n'ont pas pu l'effacer, par exemple tant que le navigateur est ouvert.
 
@@ -254,7 +321,11 @@ Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGE
 
 **Fonctionne aujourd'hui :** prochaines échéances, changements et rappels, à partir d'un lien d'export de calendrier. Cours et documents, avec une session ou une clé. Essayé sous Linux, avec un faux Moodle et un Moodle 4.5 de test. D'autres thèmes et versions peuvent avoir des pages que le connecteur ne comprend pas : il le dit alors.
 
-**Pas encore là :** les rappels par Discord, mail, Slack, Telegram, WhatsApp et OpenBot, et leur démarrage avec l'ordinateur.
+**Essayé seulement contre des imitations :** l'envoi vers Discord, mail, Slack, Telegram, WhatsApp et OpenBot. Aucun vrai message n'a été envoyé.
+
+**Vérifié sans compte :** Claude Code et Codex s'y connectent et voient ses huit outils. Leurs modèles n'ont pas été essayés avec.
+
+**Pas encore là :** une installation guidée, et des rappels qui démarrent avec l'ordinateur.
 
 ## Licence
 

@@ -1,32 +1,26 @@
-import { AGENTS, type DestinationName } from "./reminder-settings.ts";
-
-/**
- * A message in pieces, so that each destination can write it in its own
- * format. All of it is clean, but titles and courses were written on Moodle:
- * they must stay a text wherever they go.
- */
-export interface Message {
-  title: string;
-  items: MessageItem[];
-  /** What to know about these dates, such as their age. */
-  notes: string[];
-}
-
-export interface MessageItem {
-  title: string;
-  course: string;
-  /** Why it is told, and how soon it is. */
-  about: string;
-  when: string;
-  /** The date it had, already introduced. Empty when it did not move. */
-  before: string;
-  /** Empty when there is no doubt about this date. */
-  doubt: string;
-}
+import { discord } from "./discord.ts";
+import { mail } from "./mail.ts";
+import { openbot } from "./openbot.ts";
+import { asText, type Message } from "./reminder-message.ts";
+import {
+  AGENTS,
+  type DestinationName,
+  SERVICE_NAMES,
+  type ServiceName,
+} from "./reminder-settings.ts";
+import { checked, type Service } from "./service.ts";
+import { slack } from "./slack.ts";
+import { telegram } from "./telegram.ts";
+import type { Vault } from "./vault.ts";
+import { whatsapp } from "./whatsapp.ts";
 
 /** Where reminders are sent. */
 export interface Destination {
   name: string;
+  /** How long to wait between two messages. */
+  pauseMs?: number;
+  /** Whether it takes a message of this length. Any, when absent. */
+  fits?(message: Message): boolean;
   /**
    * Resolves once the message has left, and not before. Throws a `Problem`
    * otherwise. Must stop when `signal` says so.
@@ -51,30 +45,43 @@ const terminal: Destination = {
     }),
 };
 
-const DESTINATIONS: Record<
-  Exclude<DestinationName, typeof AGENTS>,
-  Destination
-> = { terminal };
+const SERVICES: Record<ServiceName, Service> = {
+  discord,
+  mail,
+  slack,
+  telegram,
+  whatsapp,
+  openbot,
+};
 
-export function destinationsFor(names: DestinationName[]): Destination[] {
-  return names.filter((name) => name !== AGENTS).map((n) => DESTINATIONS[n]);
+/** Null when there is none of this name. */
+export function serviceNamed(name: string): Service | null {
+  return SERVICE_NAMES.some((known) => known === name)
+    ? SERVICES[name as ServiceName]
+    : null;
 }
 
-export function asText({ title, items, notes }: Message): string {
-  const blocks = items.map((item) =>
-    [
-      [item.title, item.course].filter(Boolean).map(quote).join(" · "),
-      `${item.about} · ${item.when}`,
-      item.before,
-      item.doubt,
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  );
-  return [title, ...blocks, ...notes].join("\n\n");
+/** What gives access to a service is only read when something leaves. */
+export function destinationsFor(
+  names: DestinationName[],
+  vault: Pick<Vault, "read">,
+): Destination[] {
+  return names
+    .filter((name) => name !== AGENTS)
+    .map((name) => (name === "terminal" ? terminal : over(name, vault)));
 }
 
-/** What is inside cannot close the quotes, and pass for our own words. */
-function quote(text: string): string {
-  return `“${text.replace(/["“”„‟«»]/g, "'")}”`;
+function over(name: ServiceName, vault: Pick<Vault, "read">): Destination {
+  const service = SERVICES[name];
+  const { pauseMs, fits = () => true } = service;
+  return {
+    name,
+    pauseMs,
+    fits,
+    async send(message, signal) {
+      const { destinations } = await vault.read();
+      const values = checked(service, destinations?.[name]);
+      await service.send(values, message, signal);
+    },
+  };
 }

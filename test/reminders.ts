@@ -1,9 +1,10 @@
 import { CalendarLink } from "../src/calendar-link.ts";
-import type { Destination, Message } from "../src/destinations.ts";
+import type { Destination } from "../src/destinations.ts";
 import { type Options, type Report, remind } from "../src/engine.ts";
 import { messagesFor } from "../src/messages.ts";
 import { Presentation } from "../src/presentation.ts";
 import { updateCalendar } from "../src/reading.ts";
+import type { Message } from "../src/reminder-message.ts";
 import type { ReminderSettings } from "../src/reminder-settings.ts";
 import type { Calendar } from "../src/status.ts";
 import { Store } from "../src/store.ts";

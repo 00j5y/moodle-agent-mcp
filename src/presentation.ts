@@ -1,11 +1,13 @@
+import { createHash, randomUUID } from "node:crypto";
 import type { CalendarLink } from "./calendar-link.ts";
 import type { KnownEvent } from "./changes.ts";
 import { clean, cleanLine, isCut } from "./cleaning.ts";
 import { type DestinationState, nextTry } from "./deliveries.ts";
-import type { Message, MessageItem } from "./destinations.ts";
+import type { Refusal } from "./engine.ts";
 import type { CalendarEvent } from "./ical.ts";
 import type { Messages } from "./messages.ts";
-import type { ProblemCode } from "./problem.ts";
+import { isFinal, type ProblemCode } from "./problem.ts";
+import { type Message, type MessageItem, quote } from "./reminder-message.ts";
 import type { ReminderSettings } from "./reminder-settings.ts";
 import type { Notice } from "./reminders.ts";
 import type { CalendarState, DetectedChange } from "./store.ts";
@@ -23,6 +25,7 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const UNITS = { d: "day", h: "hour", m: "minute" } as const;
 const MAX_ITEMS = 50;
+const MAX_REFUSED = 5;
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 500;
 
@@ -167,10 +170,62 @@ export class Presentation {
       items.some(hasCut) ? text.namesCut : undefined,
       this.#failure(state),
     ];
+    const told = notices.map(({ kind, event, told }) => [kind, event.id, told]);
     return {
+      id: createHash("sha256").update(JSON.stringify(told)).digest("hex"),
       title: text.remindersCount(notices.length),
       items,
       notes: notes.filter((note) => note !== undefined),
+    };
+  }
+
+  /** Titles come from Moodle: only for the screen of the user. */
+  refused(name: string, refusals: Refusal[], hasTitles: boolean): string {
+    const text = this.#messages;
+    const which = refusals.slice(0, MAX_REFUSED).map(({ notice }) => {
+      const { event } = notice;
+      const when = this.#period(event);
+      return hasTitles
+        ? `${quote(cleanLine(event.title, MAX_TITLE))} (${when})`
+        : when;
+    });
+    const more = refusals.length - which.length;
+    const reasons = refusals.map(({ problem }) =>
+      text.problems[problem.code](problem.detail),
+    );
+    return [
+      text.refused(
+        name,
+        [...which, ...(more > 0 ? [text.andMore(more)] : [])].join("; "),
+      ),
+      ...new Set(reasons),
+      text.refusedNext(name),
+    ].join(" ");
+  }
+
+  date(instant: number): string {
+    return this.#readable(instant);
+  }
+
+  /** An invented reminder, to try a destination out. */
+  sample(): Message {
+    const text = this.#messages;
+    const hour = Math.ceil((this.#now + 2 * DAY_MS) / HOUR_MS) * HOUR_MS;
+    const start = new Date(hour).toISOString();
+    return {
+      id: randomUUID(),
+      title: text.remindersCount(1),
+      items: [
+        {
+          title: text.sampleTitle,
+          course: text.sampleCourse,
+          about: capitalize(this.#remaining(start)),
+          when: this.#readable(start),
+          before: "",
+          doubt: "",
+        },
+      ],
+      notes: [text.sampleNote],
     };
   }
 
@@ -209,15 +264,18 @@ export class Presentation {
       sentAt === null
         ? text.nothingSent(name)
         : text.lastSent(name, this.#readable(sentAt)),
+      text.lastPass(this.#readable(checkedAt)),
+      // Last: it can end with a command to type.
       ...(problem && explain
         ? [
-            text.sendingFails(failures, explain(problem.detail)),
             next === null
               ? text.noMoreTries
               : text.nextTry(this.#readable(next)),
+            text.sendingFails(failures, explain(problem.detail)),
+            // A refusal already says how to correct it.
+            ...(next !== null || isFinal(problem) ? [] : [text.tryAgain(name)]),
           ]
         : []),
-      text.lastPass(this.#readable(checkedAt)),
     ].join(" ");
   }
 
@@ -341,14 +399,14 @@ export class Presentation {
 
   /** A `description` is only shown when it is given. */
   #describe(event: CalendarEvent, description = ""): Described {
-    const { start, uid } = event;
+    const { start } = event;
     const last = lastOf(event.end);
     const texts = {
       title: clean(event.title, MAX_TITLE),
       course: clean(event.course, MAX_TITLE) || undefined,
       description: clean(description, MAX_DESCRIPTION) || undefined,
     };
-    const page = () => this.#link?.pageOf(uid, instantOf(start, this.#zone));
+    const page = () => this.#link?.pageOf(instantOf(start, this.#zone));
     return {
       title: texts.title,
       course: texts.course,

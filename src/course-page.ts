@@ -1,10 +1,4 @@
-import type {
-  Course,
-  Item,
-  MoodleFile,
-  Opened,
-  Section,
-} from "./course-model.ts";
+import type { Course, Files, Item, Opened, Section } from "./course-model.ts";
 import {
   closest,
   find,
@@ -15,7 +9,7 @@ import {
   htmlToLine,
   htmlToText,
 } from "./html.ts";
-import { fileAt, numberIn } from "./moodle-file.ts";
+import { filesAt, numberIn } from "./moodle-file.ts";
 import type { MoodleSite } from "./site.ts";
 
 // Moodle's pages change from one site to another. This only relies on what
@@ -132,7 +126,7 @@ function readItem(element: HtmlElement, site: MoodleSite): Item | null {
       name === "a" && isPageOf(site, attribs.href, type, id),
   );
   const named = inside(({ attribs }) => !!attribs["data-activityname"]);
-  const files = type === "folder" ? filesIn(element.children, site, type) : [];
+  const found = filesIn(type === "folder" ? element.children : [], site, type);
   return {
     id,
     type,
@@ -144,18 +138,19 @@ function readItem(element: HtmlElement, site: MoodleSite): Item | null {
       (named?.attribs["data-activityname"] ?? ""),
     isHidden: inside((inner) => hasClass(inner, "hiddenactivity")) !== null,
     // Moodle gives no link to what this account cannot open.
-    isOpen: link !== null || type === "label" || files.length > 0,
+    isOpen: link !== null || type === "label" || hasAny(found),
     restriction: textOf(inside(isRestriction), "line"),
     text: textOf(inside((inner) => hasClass(inner, "activity-altcontent"))),
     dates: readDates(element.children),
-    files: files.length > 0 ? files : null,
+    ...found,
+    files: hasAny(found) ? found.files : null,
   };
 }
 
 /** The file that the page of a document shows or links to. */
 export function readResource(nodes: Nodes, site: MoodleSite): Opened | null {
-  const files = filesIn(contentOf(nodes), site, "resource");
-  return files[0] ? { text: "", dates: [], files: files.slice(0, 1) } : null;
+  const found = filesIn(contentOf(nodes), site, "resource");
+  return hasAny(found) ? { text: "", dates: [], ...found } : null;
 }
 
 export function readPage(nodes: Nodes, site: MoodleSite): Opened | null {
@@ -167,20 +162,20 @@ export function readPage(nodes: Nodes, site: MoodleSite): Opened | null {
   return {
     text: textOf(box),
     dates: [],
-    files: filesIn(box.children, site, "page"),
+    ...filesIn(box.children, site, "page"),
   };
 }
 
 export function readFolder(nodes: Nodes, site: MoodleSite): Opened | null {
   const content = contentOf(nodes);
-  const files = filesIn(content, site, "folder");
+  const found = filesIn(content, site, "folder");
   const isFolder = find(
     content,
     ({ attribs }) =>
       /^folder_tree/.test(attribs.id ?? "") ||
       /foldertree/.test(attribs.class ?? ""),
   );
-  return files.length > 0 || isFolder ? { text: "", dates: [], files } : null;
+  return hasAny(found) || isFolder ? { text: "", dates: [], ...found } : null;
 }
 
 /** Only what the teacher wrote: the rest of the page is about the student. */
@@ -198,7 +193,7 @@ export function readAssignment(nodes: Nodes, site: MoodleSite): Opened | null {
   return {
     text: textOf(intro),
     dates,
-    files: intro ? filesIn(intro.children, site, "assign") : [],
+    ...filesIn(intro?.children ?? [], site, "assign"),
   };
 }
 
@@ -229,20 +224,20 @@ function readDates(nodes: Nodes): string[] {
     .filter(Boolean);
 }
 
-/** Each file once, in the order of the page. */
-function filesIn(nodes: Nodes, site: MoodleSite, type: string): MoodleFile[] {
-  const files = new Map<string, MoodleFile>();
+function filesIn(nodes: Nodes, site: MoodleSite, type: string): Files {
+  const addresses: string[] = [];
   for (const element of findAll(nodes, () => true)) {
     // The description of a document can link to another one.
     if (type === "resource" && (isIntro(element) || closest(element, isIntro)))
       continue;
     const { href, src, data } = element.attribs;
-    for (const address of [href, src, data]) {
-      const file = address && fileAt(site, type, address);
-      if (file && !files.has(file.path)) files.set(file.path, file);
-    }
+    addresses.push(...[href, src, data].flatMap((address) => address || []));
   }
-  return [...files.values()];
+  return filesAt(site, type, addresses);
+}
+
+function hasAny({ files, hasRefusedFile }: Files): boolean {
+  return files.length > 0 || hasRefusedFile;
 }
 
 function textOf(element: HtmlElement | null, shape?: "line"): string {

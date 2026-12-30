@@ -35,7 +35,7 @@ export function isSafe({ protocol, hostname }: URL): boolean {
 }
 
 /**
- * The only way out of the connector: one GET, without following redirects.
+ * The only way to Moodle: one GET, without following redirects.
  * Throws only `Problem`s, which never quote the address.
  */
 export async function get(
@@ -87,13 +87,20 @@ async function readBody(response: Response, maxBytes: number): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-/** Keeps the error code only: messages from `fetch` can quote the address. */
 function networkProblem(error: unknown): Problem {
-  if (!(error instanceof Error)) return new Problem("network");
-  if (error.name === "TimeoutError") return new Problem("timeout");
-  const code = (error.cause as { code?: unknown } | undefined)?.code;
-  return new Problem(
-    "network",
-    typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? code : "",
-  );
+  return error instanceof Error && error.name === "TimeoutError"
+    ? new Problem("timeout")
+    : new Problem("network", networkCode(error));
+}
+
+/** Whether the other end could not prove who it is, or did not encrypt. */
+export function isUnproven(code: string): boolean {
+  return /CERT|SIGNATURE|TLS|SSL|^EPROTO$/.test(code);
+}
+
+/** The error code only: messages from `fetch` can quote the address. */
+export function networkCode(error: unknown): string {
+  const { cause } = (error ?? {}) as { cause?: { code?: unknown } };
+  const code = cause?.code;
+  return typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? code : "";
 }

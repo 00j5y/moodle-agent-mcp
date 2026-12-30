@@ -1,24 +1,30 @@
 import { existsSync } from "node:fs";
-import { createInterface } from "node:readline";
-import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { removeProfiles } from "./browser.ts";
 import { CalendarLink } from "./calendar-link.ts";
 import { Connections, healthy } from "./connections.ts";
-import { destinationsFor } from "./destinations.ts";
-import { type Report, remind as sendAll } from "./engine.ts";
+import { destinationsFor, serviceNamed } from "./destinations.ts";
+import {
+  type Refusal,
+  type Report,
+  remind as sendAll,
+  sendInTime,
+} from "./engine.ts";
 import { parseCalendar } from "./ical.ts";
 import { type Messages, messagesFor } from "./messages.ts";
 import { checkKey } from "./moodle-key.ts";
 import { Presentation } from "./presentation.ts";
 import { removeDatabase } from "./private-file.ts";
-import { isPassing, Problem } from "./problem.ts";
+import { isFinal, isPassing, Problem } from "./problem.ts";
+import { askEach, askSecret, untilCancelled } from "./prompt.ts";
 import {
   changeReminderSettings,
+  type DestinationName,
   readReminderSettings,
   removeReminderSettings,
 } from "./reminder-settings.ts";
+import type { Service, Values } from "./service.ts";
 import {
   type Paths,
   readLink,
@@ -32,7 +38,6 @@ import { connectionStatus, explain, withCalendar } from "./status.ts";
 import { Store } from "./store.ts";
 import type { KeyPlaceName, Secrets, Vault } from "./vault.ts";
 
-const MAX_SECRET = 10_000;
 const PASS_EVERY_MIN = 5;
 
 interface Context {
@@ -51,6 +56,7 @@ const COMMANDS: Record<string, (context: Context) => Promise<void>> = {
   key,
   status,
   settings,
+  destination,
   remind,
   watch,
   signout,
@@ -228,6 +234,138 @@ function settingFrom(name: string, values: string[]): object {
   }
 }
 
+/** Sets up a place where reminders are sent, tries it, or removes it. */
+async function destination(context: Context): Promise<void> {
+  const [action = "", name = "", ...others] = context.given;
+  // None of these words looks like a webhook, a token or an address.
+  const isPlain = (text: string) => /^[a-z-]{0,20}$/i.test(text);
+  if (others.length > 0 || !isPlain(action) || !isPlain(name)) {
+    throw new Problem("secretInArguments");
+  }
+  if (!["add", "test", "remove"].includes(action) || !name) {
+    throw new Problem("badUsage");
+  }
+  if (action === "test" && name === "terminal") return tryOut(context, name);
+  const service = serviceNamed(name);
+  if (!service) throw new Problem("unknownDestination");
+  if (action === "add") return addDestination(context, service);
+  if (action === "remove") return removeDestination(context, service);
+  return tryOut(context, service.name);
+}
+
+async function addDestination(
+  context: Context,
+  { name, fields }: Service,
+): Promise<void> {
+  const { messages, connections, paths, say } = context;
+  // It may be refused: before asking for anything.
+  readReminderSettings(paths.settingsFile);
+  say(messages.whatLeaves(name));
+  await keep(context, async () => {
+    const answers = await askEach(
+      fields.map(({ name, isShown = false, accept }) => ({
+        text: messages.askField(name, isShown),
+        isShown,
+        accept,
+        refusal: new Problem("badField", name),
+      })),
+      (refusal) => console.error(explain(messages, refusal)),
+    );
+    const values: Values = {};
+    for (const [index, field] of fields.entries()) {
+      values[field.name] = answers[index] ?? "";
+    }
+    return (secrets) => {
+      secrets.destinations = {
+        ...secrets.destinations,
+        [name]: values as Record<string, string>,
+      };
+    };
+  });
+  const { destinations } = readReminderSettings(paths.settingsFile);
+  changeReminderSettings(paths.settingsFile, {
+    destinations: [...destinations, name],
+  });
+  if (existsSync(paths.dataFile)) {
+    await Store.use(paths.dataFile, ({ deliveries }) =>
+      deliveries.forgetFailures(name),
+    );
+  }
+  say(messages.destinationSaved(name));
+  await sayWhereKeyIs(context, connections.vault);
+}
+
+async function removeDestination(
+  { messages, connections: { vault }, paths, say }: Context,
+  { name }: Service,
+): Promise<void> {
+  // First: whatever happens next, nothing leaves any more.
+  const { destinations } = readReminderSettings(paths.settingsFile);
+  if (destinations.includes(name)) {
+    changeReminderSettings(paths.settingsFile, {
+      destinations: destinations.filter((other) => other !== name),
+    });
+  }
+  let wasSet = false;
+  const hasVault = await vault.update((secrets) => {
+    const { [name]: removed, ...others } = secrets.destinations ?? {};
+    wasSet = removed !== undefined;
+    if (Object.keys(others).length > 0) secrets.destinations = others;
+    else delete secrets.destinations;
+  });
+  if (hasVault) await vault.discardIfEmpty();
+  if (existsSync(paths.dataFile)) {
+    await Store.use(paths.dataFile, ({ deliveries }) =>
+      deliveries.forget(name),
+    );
+  }
+  say(
+    wasSet
+      ? messages.destinationRemoved(name)
+      : messages.destinationAbsent(name),
+  );
+}
+
+/** Sends an invented reminder, even if this destination is turned off. */
+async function tryOut(
+  { messages, connections, paths, say }: Context,
+  name: DestinationName,
+): Promise<void> {
+  const { dataFile } = paths;
+  const present = new Presentation(
+    messages,
+    readTimeZone(process.env),
+    Date.now(),
+  );
+  const [target] = destinationsFor([name], connections.vault);
+  if (!target) throw new Problem("unknownDestination");
+  const inStore = async <T>(use: (store: Store) => T): Promise<T | null> =>
+    existsSync(dataFile) ? Store.use(dataFile, use) : null;
+
+  const left = await inStore(({ deliveries }) =>
+    deliveries.pauseLeft(name, Date.now()),
+  );
+  if (left) {
+    console.error(messages.leftAlone(name, present.date(Date.now() + left)));
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    await sendInTime(target, present.sample());
+  } catch (error) {
+    const { waitMs } = error as Problem;
+    if (waitMs > 0) {
+      // Even if nothing was ever kept: the next command must know.
+      await Store.use(dataFile, ({ deliveries }) =>
+        deliveries.pause(name, Date.now(), waitMs),
+      );
+    }
+    throw error;
+  }
+  await inStore(({ deliveries }) => deliveries.forgetFailures(name));
+  if (name !== "terminal") say(messages.testSent(name));
+}
+
 async function remind({ messages, given, say }: Context): Promise<void> {
   if (given.length > 0) throw new Problem("badUsage");
   const reports = await untilCancelled((signal) => pass(messages, signal));
@@ -235,11 +373,16 @@ async function remind({ messages, given, say }: Context): Promise<void> {
   for (const { name, sent } of reports) {
     if (sent > 0) say(messages.messagesSent(name, sent));
   }
-  const failures = failuresIn(reports, messages);
-  if (failures) {
-    console.error(failures);
-    process.exitCode = 1;
-  } else if (reports.every(({ sent }) => sent === 0)) {
+  const waiting = reports.filter(({ held }) => held);
+  for (const report of waiting) console.error(whatWaits(report, messages));
+  const refusing = reports.filter(({ refused }) => refused.length > 0);
+  for (const { name, refused } of refusing) {
+    console.error(whatIsRefused(name, refused, messages));
+  }
+  // What was refused earlier was already told: this pass went well.
+  const isAnyNew = reports.some(({ refused }) => refused.some((r) => r.isNew));
+  if (waiting.length > 0 || isAnyNew) process.exitCode = 1;
+  else if (refusing.length === 0 && reports.every(({ sent }) => sent === 0)) {
     say(messages.nothingToSend);
   }
 }
@@ -249,18 +392,13 @@ async function watch({ messages, given, say }: Context): Promise<void> {
   if (given.length > 0) throw new Problem("badUsage");
   say(messages.watching(PASS_EVERY_MIN));
   await untilCancelled(async (signal) => {
-    let trouble = "";
+    const troubles = new Troubles(messages);
     while (!signal.aborted) {
-      const before = trouble;
       try {
-        const reports = await pass(messages, signal);
-        trouble = failuresIn(reports, messages);
-        if (reports.length === 0) trouble = messages.noSender;
+        troubles.look(await pass(messages, signal));
       } catch (error) {
-        trouble = explain(messages, error);
+        troubles.stop(explain(messages, error));
       }
-      // Said once, not at each pass.
-      if (trouble !== before) console.error(trouble || messages.watchBack);
       const wait = PASS_EVERY_MIN * 60_000;
       await sleep(wait, null, { signal }).catch(() => {});
     }
@@ -279,23 +417,114 @@ async function pass(
 ): Promise<Report[]> {
   const settings = readSettings(process.env);
   const reminders = readReminderSettings(settings.settingsFile);
-  const destinations = destinationsFor(reminders.destinations);
+  const connections = new Connections(settings);
+  const destinations = destinationsFor(
+    reminders.destinations,
+    connections.vault,
+  );
   if (destinations.length === 0) return [];
-  return withCalendar(
-    new Connections(settings),
-    settings,
-    messages,
-    (calendar) => sendAll(calendar, reminders, destinations, { signal }),
+  return withCalendar(connections, settings, messages, (calendar) =>
+    sendAll(calendar, reminders, destinations, { signal }),
   );
 }
 
-function failuresIn(reports: Report[], messages: Messages): string {
-  return reports
-    .filter(({ problem }) => problem)
-    .map(({ name, problem }) =>
-      messages.notSent(name, explain(messages, problem)),
-    )
-    .join("\n");
+/**
+ * What `watch` has to say of what is wrong: once, not at each pass. A
+ * destination only works again once a message has reached it.
+ */
+class Troubles {
+  readonly #messages: Messages;
+  /** What keeps every reminder from leaving. */
+  #stopped = "";
+  /** What was said of each destination that failed. */
+  readonly #failing = new Map<string, string>();
+  /** The deadlines whose refusal was said, by destination. */
+  readonly #refused = new Map<string, Set<string>>();
+
+  constructor(messages: Messages) {
+    this.#messages = messages;
+  }
+
+  stop(trouble: string): void {
+    if (trouble !== this.#stopped) console.error(trouble);
+    this.#stopped = trouble;
+  }
+
+  look(reports: Report[]): void {
+    const { noSender, worksAgain, watchBack, watchResumed } = this.#messages;
+    const failing = this.#failing;
+    for (const name of failing.keys()) {
+      if (!reports.some((report) => report.name === name)) failing.delete(name);
+    }
+    if (reports.length === 0) {
+      this.stop(noSender);
+      return;
+    }
+    const wasStopped = this.#stopped !== "";
+    this.#stopped = "";
+    for (const report of reports) {
+      const { name, sent, held } = report;
+      if (held) {
+        const isOver = held.nextTry === null;
+        const said = `${held.problem?.code} ${held.problem?.detail} ${isOver}`;
+        if (wasStopped || said !== failing.get(name)) {
+          console.error(whatWaits(report, this.#messages));
+        }
+        failing.set(name, said);
+      } else if (sent > 0 && failing.delete(name)) {
+        console.error(worksAgain(name));
+      }
+      this.#lookAtRefused(report, wasStopped);
+    }
+    if (wasStopped && failing.size === 0) {
+      const isBack = reports.some(({ sent }) => sent > 0);
+      const isRefused = reports.some(({ refused }) => refused.length > 0);
+      if (isBack) console.error(watchBack);
+      else if (!isRefused) console.error(watchResumed);
+    }
+  }
+
+  #lookAtRefused({ name, refused }: Report, wasStopped: boolean): void {
+    const said = this.#refused.get(name);
+    const news = refused.filter(
+      ({ isNew, notice }) =>
+        wasStopped || isNew || !said?.has(notice.event.uid),
+    );
+    if (news.length > 0) {
+      console.error(whatIsRefused(name, news, this.#messages));
+    }
+    const uids = refused.map(({ notice }) => notice.event.uid);
+    this.#refused.set(name, new Set(uids));
+  }
+}
+
+/** Why something due has not left, and when it can. */
+function whatWaits({ name, held }: Report, messages: Messages): string {
+  const zone = readTimeZone(process.env);
+  const present = new Presentation(messages, zone, Date.now());
+  const { problem = null, nextTry = null } = held ?? {};
+  const next = nextTry === null ? "" : present.date(nextTry);
+  if (!problem) return messages.leftAlone(name, next);
+  return [
+    messages.notSent(name),
+    next ? messages.nextTry(next) : messages.noMoreTries,
+    explain(messages, problem),
+    // A refusal already says how to correct it.
+    ...(next || isFinal(problem) ? [] : [messages.tryAgain(name)]),
+  ].join(" ");
+}
+
+function whatIsRefused(
+  name: string,
+  refusals: Refusal[],
+  messages: Messages,
+): string {
+  const zone = readTimeZone(process.env);
+  return new Presentation(messages, zone, Date.now()).refused(
+    name,
+    refusals,
+    true,
+  );
 }
 
 async function signout(context: Context): Promise<void> {
@@ -390,67 +619,5 @@ async function sayWhereKeyIs(
 ): Promise<void> {
   if ((await vault.keyPlace()) === "file") {
     say(messages.keptInFile(paths.keyFile));
-  }
-}
-
-/** From the keyboard without showing it, or from standard input. */
-async function askSecret(question: string): Promise<string> {
-  const text = process.stdin.isTTY
-    ? await askHidden(question)
-    : await readInput();
-  const secret = text.trim();
-  if (!secret || text.length > MAX_SECRET) throw new Problem("secretMissing");
-  return secret;
-}
-
-async function readInput(): Promise<string> {
-  let text = "";
-  for await (const chunk of process.stdin.setEncoding("utf8")) {
-    text += chunk;
-    if (text.length > MAX_SECRET) break;
-  }
-  return text;
-}
-
-async function askHidden(question: string): Promise<string> {
-  const nowhere = new Writable({ write: (_chunk, _encoding, done) => done() });
-  const lines = createInterface({
-    input: process.stdin,
-    output: nowhere,
-    terminal: true,
-    historySize: 0,
-  });
-  // Only now: from here on, the terminal does not show what is typed.
-  process.stderr.write(question);
-  try {
-    return await untilCancelled(
-      (signal) =>
-        new Promise((resolve, reject) => {
-          const cancel = () => reject(new Problem("cancelled"));
-          lines.once("line", resolve);
-          lines.once("SIGINT", cancel);
-          lines.once("close", cancel);
-          signal.addEventListener("abort", cancel);
-        }),
-    );
-  } finally {
-    // Also gives the terminal its usual behaviour back.
-    lines.close();
-    process.stderr.write("\n");
-  }
-}
-
-/** Lets `run` clean up when the user or the system stops this program. */
-async function untilCancelled<T>(
-  run: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-  for (const signal of signals) process.on(signal, cancel);
-  try {
-    return await run(controller.signal);
-  } finally {
-    for (const signal of signals) process.off(signal, cancel);
   }
 }

@@ -9,7 +9,7 @@ import type {
   Way,
 } from "./course-model.ts";
 import { DOWNLOAD } from "./http.ts";
-import { addressOf, fileAt, numberIn } from "./moodle-file.ts";
+import { addressOf, filesAt, numberIn } from "./moodle-file.ts";
 import type { Pace } from "./pace.ts";
 import { readMoodle } from "./page-reader.ts";
 import { Problem } from "./problem.ts";
@@ -73,6 +73,7 @@ export class SessionWay implements Way {
       text: "",
       dates: [],
       files: null,
+      hasRefusedFile: false,
     };
     return {
       number: 0,
@@ -87,16 +88,18 @@ export class SessionWay implements Way {
   }
 
   async open(_course: number, item: Item): Promise<Opened> {
-    const { id, type, text, dates, files } = item;
-    if (type === "label") return { text, dates, files: [] };
+    const { id, type, text, dates, files, hasRefusedFile } = item;
+    if (type === "label") return { text, dates, files: [], hasRefusedFile };
     // Some folders show their files on the page of the course.
-    if (files) return { text: "", dates, files };
+    if (files) return { text: "", dates, files, hasRefusedFile };
     const kind = KINDS.find((kind) => kind === type);
     if (!kind) throw new Problem("unexpected");
     const page = await this.#open(`/mod/${type}/view.php`, { id });
     if ("next" in page) {
-      const file = fileAt(this.#site, type, page.next.href);
-      if (file) return { text: "", dates: [], files: [file] };
+      const found = filesAt(this.#site, type, [page.next.href]);
+      if (found.files.length > 0 || found.hasRefusedFile) {
+        return { text: "", dates: [], ...found };
+      }
       // Back to the course: the item is not open to this account.
       throw new Problem("notAllowed");
     }

@@ -1,4 +1,4 @@
-import type { MoodleFile } from "./course-model.ts";
+import type { Files, MoodleFile } from "./course-model.ts";
 import { Problem } from "./problem.ts";
 import type { MoodleSite } from "./site.ts";
 
@@ -13,6 +13,25 @@ const AREAS: Record<string, string[]> = {
 const MAX_NAME = 1000;
 const FILE = /^\/(?:webservice\/)?pluginfile\.php(\/.*)?$/;
 
+/** Each file once, in the order of the addresses found on a page. */
+export function filesAt(
+  site: MoodleSite,
+  type: string,
+  addresses: string[],
+): Files {
+  const files = new Map<string, MoodleFile>();
+  let hasRefusedFile = false;
+  for (const address of addresses) {
+    if (!partsOf(site, type, address)) continue;
+    const file = fileAt(site, type, address);
+    if (!file) hasRefusedFile = true;
+    else if (!files.has(file.path)) files.set(file.path, file);
+    // A document is a single file, and nothing else can stand for it.
+    if (type === "resource") break;
+  }
+  return { files: [...files.values()], hasRefusedFile };
+}
+
 /**
  * The file behind an address found on a page. Null when it is not one of the
  * files that this type of item gives to read.
@@ -22,36 +41,38 @@ export function fileAt(
   type: string,
   address: string,
 ): MoodleFile | null {
+  const found = partsOf(site, type, address);
+  if (!found) return null;
+  const { parts, isInQuery } = found;
+  const rest = parts.slice(4);
+  if (!rest.every(isPlain)) return null;
+  // A number comes first in most areas: a version, not a folder.
+  const names = /^\d+$/.test(rest[0] ?? "") && rest[1] ? rest.slice(1) : rest;
+  return {
+    name: names.join("/"),
+    path: parts.map(encodeURIComponent).join("/"),
+    isInQuery,
+  };
+}
+
+/** The path of a file that a teacher gives, whatever its name is. */
+function partsOf(site: MoodleSite, type: string, address: string) {
   const url = URL.parse(address, `${site.url}/`);
   if (!url || !site.contains(url)) return null;
   const [found, inPath] = FILE.exec(site.pathOf(url)) ?? [];
   if (found === undefined) return null;
-  let parts: string[];
-  try {
-    // Some sites put the path in the query instead.
-    parts = inPath
-      ? inPath.split("/").map(decodeURIComponent)
-      : (url.searchParams.get("file") ?? "").split("/");
-  } catch {
-    return null;
-  }
-  const [empty, context = "", component, area, ...rest] = parts;
-  if (
-    empty !== "" ||
-    !/^\d+$/.test(context) ||
-    !AREAS[type]?.includes(`${component}/${area}`) ||
-    !rest.every(isPlain)
-  ) {
-    return null;
-  }
-  // A number comes first in most areas: a version, not a folder.
-  const names = /^\d+$/.test(rest[0] ?? "") && rest[1] ? rest.slice(1) : rest;
-  if (names.length === 0) return null;
-  return {
-    name: names.join("/"),
-    path: parts.map(encodeURIComponent).join("/"),
-    isInQuery: !inPath,
-  };
+  // Some sites put the path in the query instead.
+  const path = inPath ?? url.searchParams.get("file") ?? "";
+  const parts = path.split("/").map(inPath ? decoded : String);
+  const [empty, context = "", component, area, ...names] = parts;
+  const isGiven =
+    empty === "" &&
+    /^\d+$/.test(context) &&
+    AREAS[type]?.includes(`${component}/${area}`) &&
+    // The address of a folder is not one of a file.
+    names.length > 0 &&
+    !path.endsWith("/");
+  return isGiven ? { parts, isInQuery: !inPath } : null;
 }
 
 /** Whether a part of a path stays one, for servers that decode it again too. */

@@ -24,6 +24,7 @@ function item(changes: Partial<Item> = {}): Item {
     text: "",
     dates: [],
     files: null,
+    hasRefusedFile: false,
     ...changes,
   };
 }
@@ -47,7 +48,7 @@ const file = { name: "cours.pdf", path: "/1/a/b/cours.pdf", isInQuery: false };
 function reading(pages: string[], changes: Partial<Reading> = {}): Reading {
   return {
     item: item(),
-    opened: { text: "", dates: [], files: [file] },
+    opened: { text: "", dates: [], files: [file], hasRefusedFile: false },
     file,
     document: { pages, numbered: true, total: pages.length, isCut: false },
     unread: null,
@@ -198,7 +199,8 @@ test("no answer is longer than an agent can read, and all of it can be asked", (
     ...file,
     name: `${number}${long}`,
   }));
-  const opened = { text: "mot ".repeat(12_000), dates: [], files };
+  const text = "mot ".repeat(12_000);
+  const opened = { text, dates: [], files, hasRefusedFile: false };
   const folder = reading([], {
     item: item({ name: long, restriction: long }),
     opened,
@@ -450,7 +452,7 @@ test("says why there is nothing to read, and where to go", () => {
     );
   }
   const empty = {
-    opened: { text: "", dates: [], files: [] },
+    opened: { text: "", dates: [], files: [], hasRefusedFile: false },
     file: null,
     document: null,
   };
@@ -458,6 +460,52 @@ test("says why there is nothing to read, and where to go", () => {
     read(reading([], empty)).header.message,
     messages.noInstructions,
   );
+});
+
+test("says that a file is not shown, unless another one was asked for", () => {
+  for (const [files, message, toReadOne] of [
+    // Moodle does show something: only its name is refused.
+    [[], undefined, undefined],
+    [[file], undefined, messages.askFile],
+  ] as const) {
+    const opened = { text: "", dates: [], files: [...files] };
+    const nothing = { file: null, document: null };
+    const { header } = read(
+      reading([], { ...nothing, opened: { ...opened, hasRefusedFile: true } }),
+    );
+    assert.equal(header.filesNotShown, messages.fileRefused);
+    assert.equal(header.message, message);
+    assert.equal(header.toReadOne, toReadOne);
+    const whole = { ...opened, hasRefusedFile: false };
+    const { header: other } = read(reading([], { ...nothing, opened: whole }));
+    assert.equal(other.filesNotShown, undefined);
+  }
+  const opened = { text: "", dates: [], files: [file], hasRefusedFile: true };
+  assert.equal(
+    read(reading(["a"], { opened })).header.filesNotShown,
+    undefined,
+  );
+});
+
+test("a folder of the course says that a file of it is not shown", () => {
+  const items = [true, false].map((hasRefusedFile) =>
+    item({ type: "folder", files: [file], hasRefusedFile }),
+  );
+  const found = { site, answer: [section(1, items)] };
+  const [whole] = JSON.parse(answers.course(found, 2)).sections;
+  const alone = JSON.parse(answers.section(found, 2, 1, 1));
+  for (const { items } of [whole, alone]) {
+    assert.deepEqual(
+      items.map((item: Record<string, unknown>) => [
+        item.files,
+        item.filesNotShown,
+      ]),
+      [
+        [1, messages.fileRefused],
+        [1, undefined],
+      ],
+    );
+  }
 });
 
 test("a document that was cut says so", () => {
