@@ -406,7 +406,7 @@ test("signing in with a browser", {
         await endAll(basename(home.folder));
         // Signing out would rightly refuse it, as long as this test runs.
         assert.deepEqual(profileFolders(home), left);
-        rmSync(profile, { recursive: true });
+        rmSync(profile, { recursive: true, maxRetries: 5 });
       }),
     ),
 
