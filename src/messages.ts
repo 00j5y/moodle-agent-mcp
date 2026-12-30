@@ -419,7 +419,7 @@ destination: one answer on each line, in the order of the questions.`,
     `Once it is repaired, to try again: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
   watchStopped: "Stopped. No reminder is sent any more.",
   autostartStarts:
-    "Reminders start by themselves from now on. A first pass is made: up to a minute or so.",
+    "Starting the reminders. A first pass is made: up to a minute or so.",
   autostartOn: (date: string) =>
     `Done: reminders leave without a window, and start again each time you log in to this computer. First pass: ${date}. To stop: ${run("autostart off")}`,
   autostartOff:
@@ -979,7 +979,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     `Une fois la panne réparée, pour réessayer : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,
   watchStopped: "Arrêté. Plus aucun rappel n'est envoyé.",
   autostartStarts:
-    "Les rappels démarrent maintenant tout seuls. Un premier passage a lieu : une minute environ au plus.",
+    "Démarrage des rappels. Un premier passage a lieu : une minute environ au plus.",
   autostartOn: (date) =>
     `Terminé : les rappels partent sans fenêtre, et redémarrent à chaque ouverture de votre session sur cet ordinateur. Premier passage : ${date}. Pour arrêter : ${run("autostart off")}`,
   autostartOff:
