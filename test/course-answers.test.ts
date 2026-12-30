@@ -287,7 +287,7 @@ test("a long document is given in parts, with the number of each page", () => {
   pages[4] = "";
   pages[5] = " \n ";
   // A single page can be longer than a part.
-  pages[9] = `${"é".repeat(19_999)}😀${"z".repeat(30_000)}`;
+  pages[9] = "z".repeat(50_000);
   const texts: string[] = [];
   let parts = 1;
   for (let part = 1; part <= parts; part += 1) {
@@ -303,8 +303,7 @@ test("a long document is given in parts, with the number of each page", () => {
     assert.match(all, new RegExp(`\\[\\w{16} page ${page}\\]`));
   }
   assert.match(all, /page 30\]\n30: mot .*fin30\n/);
-  assert.ok(all.includes("😀"), "a character is never cut in two");
-  assert.equal(all.match(/z/g)?.length, 30_000);
+  assert.equal(all.match(/z/g)?.length, 50_000);
 
   const { header, document } = read(reading(pages), parts + 1);
   assert.equal(document, "");
@@ -312,6 +311,20 @@ test("a long document is given in parts, with the number of each page", () => {
     header.message,
     `There is no such part. The last one is ${parts}.`,
   );
+});
+
+test("a character is never cut in two", () => {
+  // Each takes two places: one of these texts has them across every limit.
+  for (const before of ["", "é"]) {
+    const text = `${before}${"😀".repeat(30_000)}`;
+    const first = read(reading([text]));
+    let all = first.document;
+    for (let part = 2; part <= first.header.parts; part += 1) {
+      all += read(reading([text]), part).document;
+    }
+    assert.ok(first.header.parts > 2);
+    assert.equal(all.match(/😀/gu)?.length, 30_000, `after "${before}"`);
+  }
 });
 
 test("the end of a document cannot be imitated", () => {
