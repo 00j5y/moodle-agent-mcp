@@ -74,11 +74,11 @@ net.Socket = class extends Socket {
 test("a command left open sends each reminder when it is due", async () => {
   await home.run(["settings", "destinations", "terminal"]);
   add("TP1", 4 * HOUR);
-  // Moodle does not answer at first.
+  // The first two passes get no answer from Moodle.
   moodle.addFault({
     path: "/moodle/calendar/export_execute.php",
     status: 503,
-    times: 1,
+    times: 2,
   });
   const passes = (5 * HOUR) / PASS_MS;
   const output = await home.run(["watch"], "", {
@@ -88,8 +88,8 @@ test("a command left open sends each reminder when it is due", async () => {
   assert.equal(count(output, "Reminders work again."), 1);
   assert.equal(count(output, "“TP1”"), 2, output);
   assert.match(output, /“TP1”\nIn 4 hours.*“TP1”\nIn 3 hours.*Stopped/s);
-  // Every 15 minutes at most, plus the one that failed.
-  assert.ok(moodle.requests.length <= 2 + passes / 3, "too many readings");
+  // Every 15 minutes at most, plus the two that failed.
+  assert.ok(moodle.requests.length <= 3 + passes / 3, "too many readings");
   assert.ok(moodle.requests.length >= passes / 3 - 1, "too few readings");
   assert.ok(
     moodle.requests.every(({ path }) => path.includes("/calendar/export_")),
