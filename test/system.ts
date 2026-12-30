@@ -105,23 +105,27 @@ export async function until(
 }
 
 /**
- * Cleans up whatever happens. The first failure is the one to tell: another
- * one while cleaning up is only reported.
+ * Cleans up whatever happens, each step even when another one fails: a server
+ * left open would keep the tests from ending. The first failure is the one to
+ * tell: those that come after it are only reported.
  */
 export async function withCleanup<T>(
   run: () => Promise<T>,
-  cleanUp: () => Promise<void>,
+  cleanUp: (() => unknown)[],
   report: (text: string) => void,
 ): Promise<T> {
-  let result: T;
-  try {
-    result = await run();
-  } catch (error) {
-    await cleanUp().catch((second) => report(`then, cleaning up: ${second}`));
-    throw error;
+  const [result] = await Promise.allSettled([run()]);
+  const failures = result.status === "rejected" ? [result.reason] : [];
+  for (const step of cleanUp) {
+    try {
+      await step();
+    } catch (error) {
+      if (failures.length > 0) report(`then, cleaning up: ${error}`);
+      failures.push(error);
+    }
   }
-  await cleanUp();
-  return result;
+  if (result.status === "rejected" || failures.length > 0) throw failures[0];
+  return result.value;
 }
 
 /** Whether a program waits for connections on the network. Linux only. */

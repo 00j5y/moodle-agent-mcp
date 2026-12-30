@@ -1,4 +1,5 @@
-import { existsSync, readdirSync } from "node:fs";
+import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -50,8 +51,8 @@ export async function trial(
     async () => {
       try {
         await Promise.race([run(moodle, home), limit]);
-        const isOver = async () => (await browserOf(home)).length === 0;
-        await until(isOver, "the end of the browser", 5_000);
+        await browserGone(home, 5_000);
+        assert.deepEqual(profileFolders(home), [], "no profile came back");
       } catch (error) {
         await report().catch(() => {});
         throw error;
@@ -59,13 +60,13 @@ export async function trial(
         over.abort();
       }
     },
-    async () => {
-      await endAll(basename(home.folder), moodle.url);
+    [
+      () => endAll(basename(home.folder), moodle.url),
       // Each trial has its own entry in the keychain.
-      if (isWindows && home.file("vault.db")) await home.run(["signout"]);
-      await moodle.close();
-      home.remove();
-    },
+      () => isWindows && home.file("vault.db") && home.run(["signout"]),
+      () => moodle.close(),
+      () => home.remove(),
+    ],
     (text) => t.diagnostic(text),
   );
 }
@@ -79,22 +80,21 @@ export function onDesktop(
   run: (moodle: FakeMoodle, home: Home) => Promise<void>,
 ): Promise<void> {
   return trial(t, async (moodle, home) => {
-    home.env = desktop(home, isWindows ? ["LOCALAPPDATA"] : undefined);
+    home.env = desktop(home);
     await run(moodle, home);
   });
 }
 
 /**
- * The environment of the user, with some of their folders replaced. On Linux,
- * the temporary files of the browser are searched too: elsewhere, the path
- * would be too long.
+ * The environment of the user, with their folders replaced. Not USERPROFILE on
+ * Windows: without the real one, Chrome opens an empty window and never answers
+ * what drives it. Our data only needs LOCALAPPDATA there. On Linux, the
+ * temporary files of the browser are searched too: elsewhere, the path would be
+ * too long.
  */
-export function desktop(
-  home: Home,
-  replaced = Object.keys(home.env),
-): NodeJS.ProcessEnv {
-  const folders = Object.entries(home.env).filter(([name]) =>
-    replaced.includes(name),
+function desktop(home: Home): NodeJS.ProcessEnv {
+  const folders = Object.entries(home.env).filter(
+    ([name]) => !isWindows || name === "LOCALAPPDATA",
   );
   return {
     ...process.env,
@@ -106,6 +106,20 @@ export function desktop(
 /** Its programs: the folder of the trial is in their arguments. */
 export const browserOf = (home: Home) => running(basename(home.folder));
 
+/** It goes away by itself when the program that drives it is no more. */
+export const browserGone = (home: Home, limitMs?: number) =>
+  until(
+    async () => (await browserOf(home)).length === 0,
+    "the end of the browser",
+    limitMs,
+  );
+
+/** The temporary profiles of the browser, even empty. */
+export const profileFolders = (home: Home) =>
+  readdirSync(home.folder, { recursive: true, encoding: "utf8" })
+    .filter((path) => /(^|[\\/])browser-\d+-[^\\/]+$/.test(path))
+    .map((path) => join(home.folder, path));
+
 /** The files of the temporary profiles of the browser. */
 export const profiles = (home: Home) =>
   home.files().filter((path) => /[\\/]browser-\d+-/.test(path));
@@ -116,8 +130,6 @@ async function situation(moodle: FakeMoodle, home: Home): Promise<string> {
   const kinds = programs.map(
     ({ arguments: given }) => /--type=([\w-]+)/.exec(given)?.[1] ?? "main",
   );
-  const profile = profiles(home)[0]?.replace(/([\\/]browser-[^\\/]+).*/, "$1");
-  const started = profile && existsSync(profile) ? readdirSync(profile) : [];
   const requests = moodle.requests.map(
     ({ method, path, connector }) =>
       `${connector ? "connector" : "browser"} ${method} ${path}`,
@@ -126,7 +138,8 @@ async function situation(moodle: FakeMoodle, home: Home): Promise<string> {
     requests,
     programs: kinds,
     windows: await windowTitles(programs),
-    profile: started,
+    // An empty one is not the same as none.
+    profiles: profileFolders(home).map((folder) => readdirSync(folder)),
     files: home.files().length,
   });
 }

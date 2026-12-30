@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -25,8 +26,17 @@ const DEAD = 99_999_999;
 const HOLD = `$ErrorActionPreference = "Stop"
 $file = [IO.File]::Open($env:HELD, "Open", "Read", "None")
 "held"
-Start-Sleep 60
+Start-Sleep 600
 $file.Close()`;
+
+/** Writes in the profile it was given, as a browser does at its very end. */
+const LATE = `const { mkdirSync, writeFileSync } = require("node:fs");
+const folder = process.argv[1] + "/Default";
+process.stdin.resume().on("end", () => {
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(folder + "/Preferences", "");
+});
+console.log("ready");`;
 
 let moodle: FakeMoodle;
 let home: Home;
@@ -96,17 +106,21 @@ test("signing out erases everything here, and asks Moodle nothing", async () => 
   await home.run(["signout"]); // Again: nothing to erase is not a failure.
 });
 
-test("signing out names the browser profile it could not erase", async () => {
+test("signing out names the browser profile it could not erase", async (t) => {
   await home.run(["calendar", "--key-file"], moodle.calendarUrl);
   const folder = dirname(home.file("vault.db"));
+  // Not a name that other tests, on the same computer, look for or use.
+  const mark = randomUUID();
   const leave = (pid: number) => {
-    const profile = join(folder, `browser-${pid}-left`);
+    const profile = join(folder, `browser-${pid}-${mark}`);
     mkdirSync(join(profile, "Default"), { recursive: true });
     writeFileSync(join(profile, "Default", "Visited"), "");
     return profile;
   };
   const refused = async (profile: string) => {
+    const asked = Date.now();
     const said = await home.fail(["signout"]);
+    assert.ok(Date.now() - asked < 20_000, "does not insist for minutes");
     assert.match(said, /^Erased .*Not everything .*signout.* by hand: /s);
     assert.ok(said.includes(profile), said);
     assert.ok(existsSync(join(profile, "Default", "Visited")));
@@ -124,8 +138,10 @@ test("signing out names the browser profile it could not erase", async () => {
     const holder = spawn(POWERSHELL, ["-NoProfile", "-Command", HOLD], {
       env: { ...process.env, HELD: visited },
     });
+    t.after(() => holder.kill());
     await once(holder.stdout, "data");
     await refused(alone);
+    assert.equal(holder.exitCode, null, "it still had the file");
     holder.kill();
     await once(holder, "close");
   } else {
@@ -145,6 +161,14 @@ test("signing out names the browser profile it could not erase", async () => {
       chmodSync(join(alone, "Default"), 0o700);
     }
   }
+  // The browser has taken its link away and holds no file, but has not ended.
+  const program = spawn(process.execPath, ["-e", LATE, leave(DEAD)]);
+  t.after(() => program.kill());
+  await once(program.stdout, "data");
+  await refused(alone);
+  program.stdin.end();
+  await once(program, "close");
+  assert.ok(existsSync(join(alone, "Default", "Preferences")));
   assert.match(await home.run(["signout"]), /^Erased /);
   assert.equal(existsSync(alone), false);
 });

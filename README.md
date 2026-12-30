@@ -165,7 +165,7 @@ What to know before you rely on it:
 - A session lasts as long as your institution decides. Nothing here makes it last longer.
 - `signout` sends nothing to Moodle: the session can stay valid there until it expires.
 - The Moodle key goes to your site in the address of a request, over `https`, also to download a document. The site can write that address in its own log.
-- If the sign-in is stopped by force, the temporary profile of the browser stays until the next `signin` or `signout`. `signout` names it if it could not be erased, for example while the browser is still open.
+- If the sign-in is stopped by force, the temporary profile of the browser stays until the next `signin` or `signout`. `signin` and `signout` name it when they could not erase it, for example while the browser is still open.
 
 Courses are read one request at a time, at least one second apart, for all the agents of the computer together. A question asked again within 15 minutes does not read Moodle again.
 

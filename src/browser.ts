@@ -8,15 +8,17 @@ import {
   realpathSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createPrivately, fileProblem } from "./private-file.ts";
 import { Problem } from "./problem.ts";
+import { isInUse } from "./programs.ts";
 import { environmentForOthers } from "./settings.ts";
 
 const ANSWER_MS = 30_000;
 const CLOSING_MS = 5_000;
+const HELD_MS = 3_000;
 const PROFILE = /^browser-(\d+)-/;
 
 export interface Page {
@@ -41,16 +43,22 @@ export class Browser extends EventEmitter {
   changes = 0;
   readonly #process: ChildProcess;
   readonly #profile: string;
+  readonly #left: (profile: string) => void;
   readonly #pages = new Map<string, URL | null>();
   readonly #waiting = new Map<number, (answer: Message | null) => void>();
   readonly #startedAt = Date.now();
   #lastId = 0;
   #hadPage = false;
 
-  private constructor(child: ChildProcess, profile: string) {
+  private constructor(
+    child: ChildProcess,
+    profile: string,
+    left: (profile: string) => void,
+  ) {
     super();
     this.#process = child;
     this.#profile = profile;
+    this.#left = left;
     // The exit is what matters, however it comes.
     child.on("error", () => this.#stopped());
     child.on("exit", () => this.#stopped());
@@ -71,8 +79,15 @@ export class Browser extends EventEmitter {
     });
   }
 
-  /** `folder` receives the profile of the browser, erased by `close`. */
-  static async open(folder: string, address: URL): Promise<Browser> {
+  /**
+   * `folder` receives the profile of the browser. `close` erases it, or tells
+   * `left` that it stays.
+   */
+  static async open(
+    folder: string,
+    address: URL,
+    left: (profile: string) => void,
+  ): Promise<Browser> {
     const program = findBrowser();
     if (
       process.platform === "linux" &&
@@ -91,7 +106,7 @@ export class Browser extends EventEmitter {
       },
       stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
     });
-    const browser = new Browser(child, profile);
+    const browser = new Browser(child, profile, left);
     try {
       await browser.#start(address);
       return browser;
@@ -160,7 +175,7 @@ export class Browser extends EventEmitter {
         }
       }
     }
-    await removeProfile(this.#profile);
+    if (!(await eraseOnceUnused(this.#profile))) this.#left(this.#profile);
   }
 
   async #onPage(targetId: string, method: string, params: object) {
@@ -271,6 +286,21 @@ function newProfile(folder: string): string {
 }
 
 /**
+ * The other programs of a browser can end after it, and write until then: a
+ * profile erased too early comes back. False when it stays.
+ */
+async function eraseOnceUnused(profile: string): Promise<boolean> {
+  const limit = Date.now() + CLOSING_MS;
+  while (true) {
+    // Looking can be long too: what it saw may be over when it answers.
+    const isLast = Date.now() > limit;
+    if (!(await isInUse(basename(profile)))) return removeProfile(profile);
+    if (isLast) return false;
+    await sleep(100);
+  }
+}
+
+/**
  * Erases what sign-ins stopped by force left behind. Returns the profiles that
  * stay: one of their programs seems to be running, or the system refused.
  */
@@ -281,17 +311,19 @@ export async function removeProfiles(folder: string): Promise<string[]> {
     const [, pid] = PROFILE.exec(name) ?? [];
     if (!pid) continue;
     const profile = join(folder, name);
-    // The browser goes away a moment after the program that opened it.
+    // The browser goes away a moment after the program that opened it. It
+    // takes its link away first, then writes its settings: only the end of
+    // its programs counts. Looked for last: nobody can start one any more.
     const programs = [Number(pid), browserOf(profile)];
-    if (!programs.some((program) => program && isAlive(program))) {
-      await removeProfile(profile).catch(() => {});
-    }
-    if (existsSync(profile)) left.push(profile);
+    const isOpen =
+      programs.some((program) => program && isAlive(program)) ||
+      (await isInUse(name));
+    if (isOpen || !(await removeProfile(profile))) left.push(profile);
   }
   return left;
 }
 
-/** Windows has no such link: it refuses to erase what a program has opened. */
+/** Windows has no such link. */
 function browserOf(profile: string): number | null {
   try {
     const [pid] =
@@ -302,13 +334,18 @@ function browserOf(profile: string): number | null {
   }
 }
 
-async function removeProfile(path: string): Promise<void> {
-  try {
-    // The last processes of the browser can still hold a file for a moment.
-    const options = { recursive: true, force: true, maxRetries: 10 };
-    await rm(path, { ...options, retryDelay: 100 });
-  } catch (error) {
-    throw fileProblem(error, path);
+/**
+ * False when it stays. Another program, such as an antivirus, can hold a file
+ * for a moment. `maxRetries` would start again for the file, for its folder and
+ * for the profile, each time in full: eleven minutes for one file.
+ */
+async function removeProfile(path: string): Promise<boolean> {
+  const limit = Date.now() + HELD_MS;
+  while (true) {
+    await rm(path, { recursive: true, force: true }).catch(() => {});
+    if (!existsSync(path)) return true;
+    if (Date.now() > limit) return false;
+    await sleep(100);
   }
 }
 

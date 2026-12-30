@@ -19,7 +19,7 @@
     "typecheck": "tsc",
     "lint": "biome ci --error-on-warnings .",
     "format": "biome check --write .",
-    "test": "node --test \"test/*.test.ts\"",
+    "test": "node --import ./test/limit.ts --test \"test/*.test.ts\"",
     "test:package": "node --test test/package/npx.test.ts",
     "fake-moodle": "node test/fake-moodle/start.ts",
     "prepack": "npm run build",

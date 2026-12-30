@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -11,11 +12,13 @@ import { signIn } from "../src/sign-in.ts";
 import { MoodleSite } from "../src/site.ts";
 import { cli, type Home } from "./agent.ts";
 import {
+  browserGone,
   browserOf,
   dataOf,
   KEY_PLACE,
   onDesktop,
   PASSWORD,
+  profileFolders,
   profiles,
   trial,
 } from "./desktop.ts";
@@ -32,16 +35,6 @@ function assertNothingLeaked(moodle: FakeMoodle, home: Home, said: string) {
     assert.deepEqual(leaked(secrets, readFileSync(path)), [], path);
   }
 }
-
-/** The temporary profiles of the browser, even empty. */
-const profileFolders = (home: Home) =>
-  readdirSync(home.folder, { recursive: true, encoding: "utf8" })
-    .filter((path) => /(^|[\\/])browser-\d+-[^\\/]+$/.test(path))
-    .map((path) => join(home.folder, path));
-
-/** It goes away by itself when the program that drives it is no more. */
-const browserGone = (home: Home) =>
-  until(async () => (await browserOf(home)).length === 0, "the browser");
 
 /** The sign-on service has given others to the same address. */
 function assertOnlySessionSent(moodle: FakeMoodle) {
@@ -106,7 +99,7 @@ const directly = (
     new MoodleSite(moodle.url),
     dataOf(home),
     cancelled,
-    () => {},
+    { opened: () => {}, left: (profile) => assert.fail(profile) },
     timeoutMs,
   );
 
@@ -387,17 +380,21 @@ test("without a browser that works, says it and changes nothing", (t) =>
     }
     // What a sign-in stopped by force left goes away with the next one.
     const folder = dirname(home.file("vault.db"));
-    for (const pid of [99_999_999, process.pid]) {
-      const profile = join(folder, `browser-${pid}-left`);
+    const left = (pid: number) =>
+      join(folder, `browser-${pid}-${randomUUID()}`);
+    const ours = left(process.pid);
+    for (const profile of [left(99_999_999), ours]) {
       mkdirSync(profile);
       writeFileSync(join(profile, "file"), "");
     }
     await home.fail(["signin", moodle.url], "", failing);
     assert.deepEqual(
       profiles(home),
-      [join(folder, `browser-${process.pid}-left`, "file")],
+      [join(ours, "file")],
       "the one of a program that still runs is left alone",
     );
+    // Signing out would rightly refuse it too, as long as this test runs.
+    rmSync(ours, { recursive: true });
     assert.deepEqual(readFileSync(home.file("vault.db")), vault);
     assert.match(await home.ask("upcoming_deadlines"), /carte du ciel/);
   }));
