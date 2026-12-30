@@ -26,11 +26,12 @@ const isWindows = process.platform === "win32";
 const DEAD = 99_999_999;
 
 /**
- * What the limits of the code add up to is 53 s: 50 s for the list of the
- * programs, 3 s for a file that is held. The rest is for Node.js to start. It
- * once insisted for eleven minutes.
+ * What the limits of the code add up to on Windows is 53 s: 50 s for the list
+ * of the programs, 3 s for a file that is held. The rest is for Node.js to
+ * start. The other systems give their list at once. It once insisted for eleven
+ * minutes.
  */
-const SIGNOUT_MS = 60_000;
+const SIGNOUT_MS = isWindows ? 60_000 : 20_000;
 
 /** Lets nobody else open or erase the file, until this program is stopped. */
 const HOLD = `$ErrorActionPreference = "Stop"
