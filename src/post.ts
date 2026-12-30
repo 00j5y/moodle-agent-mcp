@@ -16,6 +16,10 @@ type PostedTo = keyof typeof HOSTS;
 /** Answers are a few words long. */
 const MAX_BYTES = 100_000;
 
+/** The one way to write a date in a header, always in GMT. */
+const HTTP_DATE =
+  /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
 const waiting = z.object({
   retry_after: z.number().optional().catch(undefined),
   parameters: z.object({ retry_after: z.number() }).optional().catch(undefined),
@@ -105,13 +109,17 @@ function parse(text: string): unknown {
 
 /** In milliseconds, from the header or the answer. 0 when it does not say. */
 function waitAsked({ headers }: Response, json: unknown): number {
-  const header = headers.get("retry-after") ?? "";
   const { data } = waiting.safeParse(json);
   const waits = [
-    Number(header) * 1000,
-    Date.parse(header) - Date.now(),
+    headerWait(headers.get("retry-after") ?? ""),
     (data?.retry_after ?? 0) * 1000,
     (data?.parameters?.retry_after ?? 0) * 1000,
   ];
   return Math.ceil(Math.max(0, ...waits.filter(Number.isFinite)));
+}
+
+/** Seconds or a date, never both: `Date.parse` reads "45" as a year. */
+function headerWait(header: string): number {
+  if (/^\d+(\.\d+)?$/.test(header)) return Number(header) * 1000;
+  return HTTP_DATE.test(header) ? Date.parse(header) - Date.now() : 0;
 }

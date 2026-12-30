@@ -387,12 +387,69 @@ test("the wait that a service asks for is known, however it is written", async (
     assert.equal(problem.code, "destinationBusy", name);
     assert.equal(problem.waitMs, waitMs, name);
   }
-  // As a date, that only tells seconds.
-  const date = new Date(Date.now() + 2 * MINUTE).toUTCString();
-  services.trouble("slack", { status: 503, headers: { "retry-after": date } });
-  const { code, waitMs } = await problemOf("slack");
-  assert.equal(code, "serviceFailed");
-  assert.ok(waitMs > 100_000 && waitMs <= 120_000, `${waitMs}`);
+});
+
+test("the pause is exactly the one that a service asks for", async (t) => {
+  // As a date, `Date.parse` reads 45 as the year 2045, and 3600 as a year too.
+  const now = Date.parse("2027-10-20T07:28:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const asked: [string, number][] = [
+    ["1", 1000],
+    ["32", 32_000],
+    ["45", 45_000],
+    ["49", 49_000],
+    ["2027", 2_027_000],
+    ["2050", 2_050_000],
+    ["3600", 3_600_000],
+    ["86400", DAY],
+    ["Wed, 20 Oct 2027 07:29:30 GMT", 90_000],
+    ["Thu, 21 Oct 2027 07:28:00 GMT", DAY],
+    ["Tue, 19 Oct 2027 07:28:00 GMT", 0],
+    ["Wed, 99 Oct 2027 07:28:00 GMT", 0],
+    ["2050-01-01", 0],
+    ["45 minutes", 0],
+    ["in 2050", 0],
+    ["-45", 0],
+    ["0x2D", 0],
+    ["9".repeat(400), 0],
+  ];
+  for (const name of POSTED) {
+    for (const status of [429, 503]) {
+      for (const [header, waitMs] of asked) {
+        const headers = { "retry-after": header };
+        services.trouble(name, { status, headers });
+        const problem = await problemOf(name);
+        assert.equal(problem.waitMs, waitMs, `${name} ${status} ${header}`);
+      }
+    }
+  }
+});
+
+test("a reminder leaves as soon as the pause of its service is over", async () => {
+  for (const [header, waitMs] of [
+    // Never less than the wait after a failure.
+    ["45", MINUTE],
+    ["600", 10 * MINUTE],
+    ["3600", 60 * MINUTE],
+  ] as const) {
+    await withMoodle(async (moodle, { file, calendarUrl }) => {
+      let now = moodle.now().getTime();
+      const setting = { file, calendarUrl, now: () => now };
+      add(moodle, "TP1");
+      services.trouble("slack", {
+        status: 429,
+        headers: { "retry-after": header },
+      });
+      const sentAfter = async (wait: number) => {
+        now += wait;
+        const [report] = await passOf(setting, to("slack"));
+        return report?.sent;
+      };
+      assert.equal(await sentAfter(0), 0);
+      assert.equal(await sentAfter(waitMs - 1), 0, `${header}: too early`);
+      assert.equal(await sentAfter(1), 1, `${header}: too late`);
+    });
+  }
 });
 
 test("a service that is slow or cut does not hold the message for ever", async () => {
