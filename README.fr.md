@@ -129,7 +129,7 @@ Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordi
 - Une session dure le temps décidé par ton établissement. Rien ici ne la prolonge.
 - `signout` n'envoie rien à Moodle : la session peut y rester valable jusqu'à son expiration.
 - La clé Moodle part vers ton site dans l'adresse d'une requête, en `https`. Le site peut écrire cette adresse dans son propre journal.
-- Si la connexion est arrêtée de force, le profil temporaire du navigateur reste jusqu'au prochain `signin` ou `signout`. `signout` le nomme s'il n'a pas pu l'effacer, par exemple tant que le navigateur est ouvert.
+- Si la connexion est arrêtée de force, le profil temporaire du navigateur reste jusqu'au prochain `signin` ou `signout`. `signin` et `signout` le nomment s'ils n'ont pas pu l'effacer, par exemple tant que le navigateur est ouvert.
 
 Chaque connexion est vérifiée au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question ou que tu lances `status`. `calendar`, `signin` et `key` vérifient une fois, tout de suite, ce que tu leur donnes.
 
