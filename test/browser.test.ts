@@ -31,6 +31,7 @@ import {
   programsWith,
   stopPrograms,
 } from "../src/programs.ts";
+import { Vault } from "../src/vault.ts";
 import { cli, type Home } from "./agent.ts";
 import {
   browserGone,
@@ -279,6 +280,34 @@ test("a profile is erased for good, however the sign-in ends", {
       }),
     ),
 
+    t.test("does not say it is signed in to another site", (t) =>
+      trial(t, async (moodle, home) => {
+        const site = "https://moodle.example.org";
+        const vault = () =>
+          new Vault(home.file("vault.db"), home.file("vault.key"));
+        let replaced: Promise<boolean> | undefined;
+        const { code, said } = await signIn(
+          moodle,
+          home,
+          { ...(await session(moodle)), FAKE_STUCK: "1", FAKE_DEAF: "1" },
+          /slow to close/,
+          () => {
+            // As the sign-in of another command would, but at once.
+            replaced = vault().update(({ session }) => {
+              if (session) session.site = site;
+            });
+          },
+        );
+        assert.ok(await replaced);
+        assert.equal(code, 1, said);
+        assert.match(said, /another command erased or replaced the session/);
+        assert.doesNotMatch(said, /Signed in\./);
+        const kept = await vault().read();
+        assert.equal(kept.session?.site, site, "the other one is still there");
+        await assertNothingComesBack(home);
+      }),
+    ),
+
     ...Object.entries(TROUBLES).map(([name, { start, cause }]) =>
       t.test(`says that the session is saved but not checked, ${name}`, (t) =>
         trial(t, async (moodle, home) => {
@@ -305,6 +334,31 @@ test("a profile is erased for good, however the sign-in ends", {
           await assertNothingComesBack(home);
         }),
       ),
+    ),
+
+    t.test("in a folder that a link leads to", (t) =>
+      trial(t, async (moodle, home) => {
+        const real = join(home.folder, "real");
+        const link = join(home.folder, "link");
+        mkdirSync(real);
+        symlinkSync(real, link);
+        const inHome = new RegExp(`^${home.folder}(?=/|$)`);
+        for (const [name, value] of Object.entries(home.env)) {
+          home.env[name] = value?.replace(inHome, link);
+        }
+        const others = ["renderer", CRASHES];
+        const { code, said } = await signIn(moodle, home, {
+          ...(await session(moodle)),
+          FAKE_PROGRAMS: others.join(","),
+          FAKE_STUCK: "1",
+          FAKE_REAL: "1",
+        });
+        assert.equal(code, 0, said);
+        assert.ok(closingsOf(home)[0]?.profile.startsWith(link));
+        assertStopped(home, ...others);
+        assert.deepEqual(await browserOf(home), [], "none is left");
+        await assertNothingComesBack(home);
+      }),
     ),
 
     t.test("started by a script that waits for it", (t) =>
