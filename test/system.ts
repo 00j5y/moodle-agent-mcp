@@ -40,8 +40,11 @@ function everything(): Promise<Running[]> {
   return process.platform === "win32" ? onWindows() : onUnix();
 }
 
+/** Without a language, `ps` writes other letters in the place of an accent. */
 async function onUnix(): Promise<Running[]> {
-  const list = await ask("ps", ["-Aww", "-o", "pid=,ppid=,command="]);
+  const LC_ALL = process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8";
+  const env = { ...process.env, LC_ALL };
+  const list = await ask("ps", ["-Aww", "-o", "pid=,ppid=,command="], env);
   return list.split("\n").map((line) => {
     const [, pid, parent, given = ""] =
       /^\s*(\d+)\s+(\d+) (.*)$/.exec(line) ?? [];
@@ -169,8 +172,12 @@ function powershell(script: string): Promise<string> {
   return ask(POWERSHELL, args);
 }
 
-async function ask(command: string, args: string[]): Promise<string> {
-  const options = { maxBuffer: 64 * 1024 * 1024, windowsHide: true };
+async function ask(
+  command: string,
+  args: string[],
+  env = process.env,
+): Promise<string> {
+  const options = { env, maxBuffer: 64 * 1024 * 1024, windowsHide: true };
   return (await execute(command, args, options)).stdout;
 }
 

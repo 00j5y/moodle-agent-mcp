@@ -24,10 +24,12 @@ import {
 
 const isWindows = process.platform === "win32";
 
-test("programs are found by their arguments, until they have ended", async () => {
+test("programs are found by their arguments, until they have ended", async (t) => {
   const mark = `Élève d'été ${randomUUID()}`;
   const waits = "setInterval(() => {}, 1000)";
   const child = spawn(process.execPath, ["-e", waits, mark]);
+  // Left running, it would keep this file from ending.
+  t.after(() => child.kill("SIGKILL"));
   const found = await running(mark);
   assert.deepEqual(
     found.map(({ pid }) => pid),
