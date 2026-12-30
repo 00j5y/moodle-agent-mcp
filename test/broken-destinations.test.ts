@@ -101,6 +101,27 @@ test("a command left open says that a destination works once it does", async () 
   assert.equal(count(output, BACK), 1, output);
 });
 
+test("a command left open says when it stops trying", async () => {
+  moodle.events.length = 0;
+  add("TP1", 20 * HOUR);
+  services.trouble("discord", ...Array<Trouble>(20).fill(FAILS));
+  await home.fail(["remind"]);
+  // The last wait is 12 hours long.
+  change(
+    `UPDATE destination SET failures = 6, failed_at = failed_at - ${8 * HOUR}
+      WHERE name = 'discord'`,
+  );
+  const output = await watch(150);
+  assert.deepEqual(received(), { discord: 3, slack: 1 });
+  const said = output.match(
+    /discord: a message did not leave\. (Next|No other)/g,
+  );
+  assert.deepEqual(said, [
+    "discord: a message did not leave. Next",
+    "discord: a message did not leave. No other",
+  ]);
+});
+
 test("a deadline that is over repairs no destination", async () => {
   moodle.events.length = 0;
   add("TP1", HOUR / 5);
