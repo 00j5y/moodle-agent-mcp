@@ -19,8 +19,18 @@ const TOOL = fileURLToPath(new URL("systemctl.ts", import.meta.url));
 export class Systemd {
   readonly folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-systemd-"));
 
+  /** When a file of tests is stopped, nothing that it started goes on. */
+  readonly #abandon = () => {
+    try {
+      if (this.pid > 0) process.kill(this.pid, "SIGKILL");
+    } catch {
+      // It ended by itself.
+    }
+  };
+
   constructor() {
     symlinkSync(TOOL, join(this.folder, "systemctl"));
+    process.once("exit", this.#abandon);
   }
 
   get env(): Record<string, string> {
@@ -78,6 +88,7 @@ export class Systemd {
   remove(): void {
     this.set("usual");
     this.user("logout");
+    process.off("exit", this.#abandon);
     rmSync(this.folder, { recursive: true, force: true });
   }
 }
