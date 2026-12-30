@@ -107,9 +107,10 @@ export class Agent {
   static async start(
     env: NodeJS.ProcessEnv,
     mode: "legacy" | "auto" = "legacy",
+    name = "test",
   ): Promise<Agent> {
     const client = new Client(
-      { name: "test", version: "1.0.0" },
+      { name, version: "1.0.0" },
       { versionNegotiation: { mode } },
     );
     const transport = new StdioClientTransport({

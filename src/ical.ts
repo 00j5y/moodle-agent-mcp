@@ -29,10 +29,14 @@ const DATE = /^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)(Z?))?$/;
 /** Moodle writes each date of a series apart and never sends these. */
 const RECURRENCE = ["RRULE", "RDATE", "RECURRENCE-ID"];
 
-/** `zone` is used for the rare times written without any time zone. */
+/**
+ * `zone` is used for the rare times written without any time zone. `hide`
+ * takes out of the texts what must not be kept.
+ */
 export function parseCalendar(
   data: string | Uint8Array,
   zone: TimeZone,
+  hide = (text: string) => text,
 ): Calendar {
   const text = readText(data);
   if (!/^BEGIN:VCALENDAR\r?\n/i.test(text)) throw new Problem("notCalendar");
@@ -51,7 +55,7 @@ export function parseCalendar(
       const component = open.pop();
       if (component !== value.toUpperCase()) throw new Problem("truncated");
       if (component !== "VEVENT") continue;
-      const event = toEvent(properties, zone);
+      const event = toEvent(properties, zone, hide);
       if (event) events.set(event.uid, event);
       else unreadable += 1;
     } else if (open.at(-1) === "VEVENT") {
@@ -81,6 +85,7 @@ function readText(data: string | Uint8Array): string {
 function toEvent(
   properties: Map<string, Property>,
   zone: TimeZone,
+  hide: (text: string) => string,
 ): CalendarEvent | null {
   const text = (name: string) =>
     unescapeText(properties.get(name)?.value ?? "");
@@ -92,9 +97,9 @@ function toEvent(
   const end = toTime(properties.get("DTEND"), zone);
   return {
     uid,
-    title: decodeHtml(text("SUMMARY")),
-    description: text("DESCRIPTION"),
-    course: decodeHtml(text("CATEGORIES")),
+    title: hide(decodeHtml(text("SUMMARY"))),
+    description: hide(text("DESCRIPTION")),
+    course: hide(decodeHtml(text("CATEGORIES"))),
     start,
     end: end && lasts(start, end) ? end : null,
   };

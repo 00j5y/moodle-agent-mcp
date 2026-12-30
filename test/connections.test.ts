@@ -32,8 +32,6 @@ afterEach(async () => {
 function connections(link: string | null = null): Connections {
   return new Connections({
     link: link === null ? null : new CalendarLink(link),
-    folder: home.folder,
-    dataFile: join(home.folder, "calendar.db"),
     vaultFile: join(home.folder, "vault.db"),
     keyFile: join(home.folder, "settings", "vault.key"),
   });

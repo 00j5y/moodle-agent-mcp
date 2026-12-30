@@ -59,7 +59,16 @@ export type ProblemCode =
   | "pageUnknown"
   | "pageTooHeavy"
   | "unknownSection"
-  | "unknownItem";
+  | "unknownItem"
+  | "settingsUnreadable"
+  | "unknownSetting"
+  | "badDelays"
+  | "badChanges"
+  | "badQuietHours"
+  | "badDestinations"
+  | "unknownDeadline"
+  | "sendFailed"
+  | "sendTimeout";
 
 /** The answer may be another one in a while: what was given can be kept. */
 export function isPassing({ code, detail }: Problem): boolean {

@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { CalendarLink } from "./calendar-link.ts";
 import { compare } from "./changes.ts";
 import { type Calendar, parseCalendar } from "./ical.ts";
+import { isBusy } from "./private-file.ts";
 import { Problem } from "./problem.ts";
 import type { CalendarState, Store } from "./store.ts";
 import type { TimeZone } from "./timezone.ts";
@@ -22,7 +23,12 @@ export async function updateCalendar(
   isCurrent: () => Promise<boolean> = async () => true,
 ): Promise<CalendarState> {
   for (let isFirst = true; ; isFirst = false) {
-    const claimedAt = store.claimReading(link.id, clock, isFirst);
+    let claimedAt: number | null;
+    try {
+      claimedAt = store.claimReading(link.id, clock, isFirst);
+    } catch (error) {
+      return knownDespite(error, store, link.id);
+    }
     if (claimedAt !== null) {
       // Asked once the reading is booked: signing out erases the link, then
       // the bookings. One of the two is always seen.
@@ -32,7 +38,11 @@ export async function updateCalendar(
         store.giveUpReading(link.id, claimedAt);
         throw error;
       }
-      await readCalendar(store, link, zone, claimedAt);
+      try {
+        await readCalendar(store, link, zone, claimedAt);
+      } catch (error) {
+        return knownDespite(error, store, link.id);
+      }
     }
     const state = store.state(link.id);
     if (!state) throw new Problem("interrupted");
@@ -40,6 +50,13 @@ export async function updateCalendar(
     if (!state.running || state.readAt !== null) return state;
     await sleep(POLL_MS);
   }
+}
+
+/** Another process holds the file: what is in it is still worth telling. */
+function knownDespite(error: unknown, store: Store, id: string): CalendarState {
+  const state = isBusy(error) ? store.state(id) : null;
+  if (!state || state.readAt === null) throw error;
+  return { ...state, problem: new Problem("storeBusy") };
 }
 
 async function readCalendar(
@@ -50,7 +67,9 @@ async function readCalendar(
 ): Promise<void> {
   let calendar: Calendar;
   try {
-    calendar = parseCalendar(await link.download(), zone);
+    // People do paste the link of their calendar in a date of their own.
+    const hide = (text: string) => link.hideIn(text);
+    calendar = parseCalendar(await link.download(), zone, hide);
   } catch (error) {
     const problem =
       error instanceof Problem ? error : new Problem("unexpected");

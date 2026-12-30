@@ -27,9 +27,15 @@ for (const [mode, protocol] of [
           "my_courses",
           "course_content",
           "read_course_item",
+          "pending_reminders",
+          "mark_as_done",
         ],
       );
-      assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint === true));
+      // The last two note something on this computer, and erase nothing.
+      for (const [index, { name, annotations }] of tools.entries()) {
+        assert.equal(annotations?.readOnlyHint, index < 6, name);
+        if (index >= 6) assert.equal(annotations?.destructiveHint, false, name);
+      }
 
       const status = await agent.call("connection_status");
       assert.equal(status.isError, false);
@@ -37,11 +43,14 @@ for (const [mode, protocol] of [
         status.text,
         /^Not configured: no Moodle site is set up yet/,
       );
-      for (const name of ["upcoming_deadlines", "recent_changes"]) {
-        assert.deepEqual(await agent.call(name), {
-          text: status.text,
-          isError: true,
-        });
+      for (const [name, args] of [
+        ["upcoming_deadlines", {}],
+        ["recent_changes", {}],
+        ["pending_reminders", {}],
+        ["mark_as_done", { deadline: "0123456789ab" }],
+      ] as const) {
+        const { text, isError } = await agent.call(name, args);
+        assert.deepEqual([text, isError], [status.text, true], name);
       }
       for (const [name, args] of [
         ["my_courses", {}],
@@ -70,6 +79,8 @@ test("answers in French when asked to", async () => {
         "Cours",
         "Contenu d'un cours",
         "Lire un élément d'un cours",
+        "Rappels en attente",
+        "Marquer comme fait",
       ],
     );
     assert.match(

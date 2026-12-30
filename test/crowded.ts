@@ -12,6 +12,10 @@ import { runProgram } from "../src/keychain.ts";
 
 const [, , folder = ""] = process.argv;
 
+// As `cli.ts` does. The warning of Node.js 22 about SQLite comes once all the
+// files are taken: on macOS, opening this to show it would take one more.
+void process.stderr;
+
 /** Leaves only a few, and returns what gives the others back. */
 function useEverything(left = 0): () => void {
   if (process.platform === "win32") return refuseToStart();

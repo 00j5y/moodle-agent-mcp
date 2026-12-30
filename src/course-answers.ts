@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { clean, cleanLines } from "./cleaning.ts";
+import { clean, cleanLines, isCut } from "./cleaning.ts";
 import type { Course, Item, ItemDate, Section } from "./course-model.ts";
 import { READABLE } from "./course-model.ts";
 import { type Found, type Reading, shownName } from "./courses.ts";
@@ -107,7 +107,7 @@ export class CourseAnswers {
       if (!section.isLoaded || left <= 0) return outline;
       const items = section.items.map((item) => this.#item(item));
       const outside = this.#section(section);
-      const cut = items.some(isCut) ? textsCut(section.number) : outside.cut;
+      const cut = items.some(hasCut) ? textsCut(section.number) : outside.cut;
       const whole = { ...outside, cut, items };
       const longer = lengthOf(whole) - length;
       // Once one is left out, the next ones are too: the order stays clear.
@@ -167,7 +167,7 @@ export class CourseAnswers {
   /** Every text of a section or an item that is cut beside the others. */
   #whole(owner: object, source: Texts, shown: Texts = {}) {
     return TEXTS.flatMap((field) => {
-      if (!isCut({ [field]: shown[field] })) return [];
+      if (!isCut(shown[field] ?? "", MAX_TEXT)) return [];
       const text = this.#hide(cleanLines(source[field] ?? ""));
       const pieces = cut(text, MAX_PIECE);
       const count = pieces.length > 1 ? pieces.length : undefined;
@@ -195,7 +195,7 @@ export class CourseAnswers {
       insideSection: section.parent ?? undefined,
       hidden: section.isHidden || undefined,
       ...texts,
-      cut: isCut(texts) ? textsCut(section.number) : undefined,
+      cut: hasCut(texts) ? textsCut(section.number) : undefined,
     };
   }
 
@@ -252,7 +252,7 @@ export class CourseAnswers {
           ? noInstructions
           : undefined,
       restriction,
-      cut: isCut({ restriction }) ? this.#messages.restrictionCut : undefined,
+      cut: hasCut({ restriction }) ? this.#messages.restrictionCut : undefined,
       dates: this.#dates(opened?.dates ?? []),
       pages: isNumbered ? document.total : undefined,
       pagesWithoutText:
@@ -333,9 +333,9 @@ export class CourseAnswers {
   }
 }
 
-/** Among the texts shown, tells one that was cut: its "…" is one too many. */
-function isCut(shown: Texts): boolean {
-  return TEXTS.some((field) => [...(shown[field] ?? "")].length > MAX_TEXT);
+/** Whether one of the texts shown was cut. */
+function hasCut(shown: Texts): boolean {
+  return TEXTS.some((field) => isCut(shown[field] ?? "", MAX_TEXT));
 }
 
 /** Of an element of a list, with its indentation: every line has some. */

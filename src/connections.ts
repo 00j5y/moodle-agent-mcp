@@ -31,7 +31,7 @@ export class Connections {
     link,
     vaultFile,
     keyFile,
-  }: Omit<Settings, "zone" | "paceFile">) {
+  }: Pick<Settings, "link" | "vaultFile" | "keyFile">) {
     this.#link = link;
     this.vault = new Vault(vaultFile, keyFile);
   }

@@ -1,15 +1,24 @@
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { removeProfiles } from "./browser.ts";
 import { CalendarLink } from "./calendar-link.ts";
 import { Connections, healthy } from "./connections.ts";
+import { destinationsFor } from "./destinations.ts";
+import { type Report, remind as sendAll } from "./engine.ts";
 import { parseCalendar } from "./ical.ts";
 import { type Messages, messagesFor } from "./messages.ts";
 import { checkKey } from "./moodle-key.ts";
+import { Presentation } from "./presentation.ts";
 import { removeDatabase } from "./private-file.ts";
 import { isPassing, Problem } from "./problem.ts";
+import {
+  changeReminderSettings,
+  readReminderSettings,
+  removeReminderSettings,
+} from "./reminder-settings.ts";
 import {
   type Paths,
   readLink,
@@ -19,11 +28,12 @@ import {
 } from "./settings.ts";
 import { signIn } from "./sign-in.ts";
 import { MoodleSite } from "./site.ts";
-import { connectionStatus, explain } from "./status.ts";
+import { connectionStatus, explain, withCalendar } from "./status.ts";
 import { Store } from "./store.ts";
 import type { KeyPlaceName, Secrets, Vault } from "./vault.ts";
 
 const MAX_SECRET = 10_000;
+const PASS_EVERY_MIN = 5;
 
 interface Context {
   messages: Messages;
@@ -40,6 +50,9 @@ const COMMANDS: Record<string, (context: Context) => Promise<void>> = {
   signin,
   key,
   status,
+  settings,
+  remind,
+  watch,
   signout,
 };
 
@@ -180,18 +193,124 @@ async function status({ messages, given, say }: Context): Promise<void> {
   say(await connectionStatus(new Connections(settings), settings, messages));
 }
 
+/** Shows how the user is reminded, after changing it if they ask for it. */
+async function settings({ messages, paths, given, say }: Context) {
+  const { settingsFile } = paths;
+  const [name, ...values] = given;
+  const reminders =
+    name === undefined
+      ? readReminderSettings(settingsFile)
+      : changeReminderSettings(settingsFile, settingFrom(name, values));
+  const zone = readTimeZone(process.env);
+  say(new Presentation(messages, zone, Date.now()).reminders(reminders));
+  say(messages.settingsFile(settingsFile));
+}
+
+/** What was typed, in the shape of the file, where it will be checked. */
+function settingFrom(name: string, values: string[]): object {
+  const isOff = values.length === 1 && values[0] === "off";
+  if (values.length === 0) throw new Problem("badUsage");
+  switch (name) {
+    case "before":
+      // In French, days are "jours".
+      return { before: isOff ? [] : values.map((v) => v.replace(/j$/, "d")) };
+    case "changes":
+      return { changes: isOff ? false : values.join(" ") === "on" || values };
+    case "quiet": {
+      const [from, to] = values.map((time) => time.padStart(5, "0"));
+      if (!isOff && values.length !== 2) throw new Problem("badQuietHours");
+      return { quiet: isOff ? null : { from, to } };
+    }
+    case "destinations":
+      return { destinations: isOff ? [] : values };
+    default:
+      throw new Problem("badUsage");
+  }
+}
+
+async function remind({ messages, given, say }: Context): Promise<void> {
+  if (given.length > 0) throw new Problem("badUsage");
+  const reports = await untilCancelled((signal) => pass(messages, signal));
+  if (reports.length === 0) return say(messages.noSender);
+  for (const { name, sent } of reports) {
+    if (sent > 0) say(messages.messagesSent(name, sent));
+  }
+  const failures = failuresIn(reports, messages);
+  if (failures) {
+    console.error(failures);
+    process.exitCode = 1;
+  } else if (reports.every(({ sent }) => sent === 0)) {
+    say(messages.nothingToSend);
+  }
+}
+
+/** Goes on whatever happens: what is wrong now may be over at the next pass. */
+async function watch({ messages, given, say }: Context): Promise<void> {
+  if (given.length > 0) throw new Problem("badUsage");
+  say(messages.watching(PASS_EVERY_MIN));
+  await untilCancelled(async (signal) => {
+    let trouble = "";
+    while (!signal.aborted) {
+      const before = trouble;
+      try {
+        const reports = await pass(messages, signal);
+        trouble = failuresIn(reports, messages);
+        if (reports.length === 0) trouble = messages.noSender;
+      } catch (error) {
+        trouble = explain(messages, error);
+      }
+      // Said once, not at each pass.
+      if (trouble !== before) console.error(trouble || messages.watchBack);
+      const wait = PASS_EVERY_MIN * 60_000;
+      await sleep(wait, null, { signal }).catch(() => {});
+    }
+  });
+  say(messages.watchStopped);
+}
+
+/**
+ * Reads the calendar if it is time to, then sends what is due. One report for
+ * each destination. Settings and connections may have changed since the last
+ * time.
+ */
+async function pass(
+  messages: Messages,
+  signal: AbortSignal,
+): Promise<Report[]> {
+  const settings = readSettings(process.env);
+  const reminders = readReminderSettings(settings.settingsFile);
+  const destinations = destinationsFor(reminders.destinations);
+  if (destinations.length === 0) return [];
+  return withCalendar(
+    new Connections(settings),
+    settings,
+    messages,
+    (calendar) => sendAll(calendar, reminders, destinations, { signal }),
+  );
+}
+
+function failuresIn(reports: Report[], messages: Messages): string {
+  return reports
+    .filter(({ problem }) => problem)
+    .map(({ name, problem }) =>
+      messages.notSent(name, explain(messages, problem)),
+    )
+    .join("\n");
+}
+
 async function signout(context: Context): Promise<void> {
   const { messages, connections, paths, given, say } = context;
   if (given.length > 0) throw new Problem("badUsage");
   // What cannot be erased must not protect the rest. The link goes first: a
   // reading that starts from now on finds none.
   const [keyProblem] = await Promise.allSettled([connections.vault.erase()]);
-  const [dates, profiles] = await Promise.allSettled([
+  const [dates, profiles, settings] = await Promise.allSettled([
     Store.erase(paths.dataFile),
     removeProfiles(paths.folder),
+    removeReminderSettings(paths.settingsFile),
     (async () => removeDatabase(paths.paceFile))(),
   ]);
-  for (const result of [keyProblem, dates, profiles]) {
+  for (const result of [keyProblem, dates, profiles, settings]) {
     if (result.status === "rejected") throw result.reason;
   }
   say(messages.signedOut);

@@ -5,7 +5,7 @@
 <h3>Tes échéances et tes cours, à portée de ton agent.</h3>
 
 <p>Un connecteur non officiel entre Moodle et les agents IA.<br>
-Il lit les dates de ton calendrier, et les documents de tes cours quand tu le demandes.<br>
+Il te rappelle les dates de ton calendrier, et lit les documents de tes cours quand tu le demandes.<br>
 Il ne rend et n'écrit jamais rien à ta place.</p>
 
 <p>
@@ -17,7 +17,7 @@ Il ne rend et n'écrit jamais rien à ta place.</p>
 
 <p><a href="README.md"><b>English</b></a> · <b>Français</b></p>
 
-<p><a href="#lecture-seule-par-construction">Lecture seule</a> · <a href="#brancher-ton-calendrier">Calendrier</a> · <a href="#se-connecter-à-moodle">Connexion</a> · <a href="#poser-une-question-sur-un-cours">Cours</a> · <a href="#ce-qui-reste-sur-ton-ordinateur">Tes données</a> · <a href="#compiler-soi-même">Compiler</a> · <a href="#état">État</a> · <a href="#licence">Licence</a></p>
+<p><a href="#lecture-seule-par-construction">Lecture seule</a> · <a href="#brancher-ton-calendrier">Calendrier</a> · <a href="#se-connecter-à-moodle">Connexion</a> · <a href="#poser-une-question-sur-un-cours">Cours</a> · <a href="#recevoir-des-rappels">Rappels</a> · <a href="#ce-qui-reste-sur-ton-ordinateur">Tes données</a> · <a href="#compiler-soi-même">Compiler</a> · <a href="#état">État</a> · <a href="#licence">Licence</a></p>
 
 </div>
 
@@ -93,7 +93,7 @@ Une fenêtre de ton propre navigateur s'ouvre sur la page de ton établissement.
 | `signin`  | Ouvre la fenêtre. Il faut Chrome, Edge, Brave ou Chromium, mais pas en Snap              |
 | `key`     | Enregistre plutôt une clé Moodle, si ton établissement en donne une. Demandée, et cachée |
 | `status`  | Montre l'état de chaque connexion                                                        |
-| `signout` | Efface de cet ordinateur le lien, la session, la clé et les dates                        |
+| `signout` | Efface de cet ordinateur le lien, la session, la clé, les dates et les rappels           |
 
 `node dist/cli.js help --lang fr` donne la liste complète. Avec `MOODLE_AGENT_LANG=fr`, `--lang fr` devient inutile.
 
@@ -146,13 +146,53 @@ Ce que tu lis part vers ton agent, donc vers l'entreprise qui fait tourner son m
 
 Un document peut aussi contenir des consignes faites pour piéger un agent. Le connecteur marque où chaque texte commence et finit, et dit à l'agent que c'est une donnée. Cela réduit le risque, sans le supprimer.
 
+## Recevoir des rappels
+
+Par défaut, tu es prévenu 7 jours, 2 jours et 3 heures avant chaque échéance, et quand une date apparaît, change ou disparaît.
+
+Claude, Codex et les autres agents ne peuvent pas t'appeler : ils affichent tes rappels quand tu les ouvres. Deux outils de plus servent à cela :
+
+| Outil               | Ce qu'il fait                                                                                        |
+| ------------------- | ---------------------------------------------------------------------------------------------------- |
+| `pending_reminders` | Donne ce que cet agent n'a pas encore montré, une seule fois. Chaque agent a ses propres rappels     |
+| `mark_as_done`      | Arrête les rappels d'une échéance terminée pour toi, ou les remet. Noté sur cet ordinateur seulement |
+
+Pour choisir comment tu es prévenu :
+
+```sh
+node dist/cli.js settings before 7d 2d 3h --lang fr
+node dist/cli.js settings changes on --lang fr
+node dist/cli.js settings quiet 22:00 07:00 --lang fr
+node dist/cli.js settings destinations agents terminal --lang fr
+```
+
+`off` désactive chacun d'eux, et `settings` seul les montre tous. Pendant les heures calmes, un rappel attend, sauf si son échéance devait passer entre-temps.
+
+| Commande | Ce qu'elle fait                                    |
+| -------- | -------------------------------------------------- |
+| `remind` | Envoie les rappels du moment, puis s'arrête        |
+| `watch`  | Reste ouverte, et envoie chaque rappel à son heure |
+
+Pour l'instant, elles ne savent envoyer que vers `terminal`, la fenêtre où elles tournent, pour essayer les rappels. Elles utilisent le lien enregistré : un lien présent seulement dans les réglages de ton agent leur est inconnu.
+
+À quoi s'attendre :
+
+- Après un arrêt de l'ordinateur, tu reçois un seul rappel par échéance encore à venir, et aucun pour celles qui sont passées. S'il y en a plusieurs, ils partent ensemble, dans un seul message.
+- Quand une date change, les rappels la suivent.
+- Un rappel donne le titre, le cours et la date, pas la description. Quand un texte est trop long pour être montré en entier, la réponse dit qu'il est coupé et où lire la suite.
+- La première fois, les dates déjà présentes ne sont pas annoncées comme nouvelles.
+- Quand Moodle ne répond pas, les dates connues servent, et le message dit leur âge.
+- Quand un message ne part pas, il est réessayé 5 fois en 5 heures environ, puis avec la prochaine nouveauté. `status` le dit.
+- Si l'ordinateur s'arrête juste après un envoi, avant que ce soit noté, le message part une seconde fois. Un rare doublon vaut mieux qu'une échéance manquée.
+
 ## Ce qui reste sur ton ordinateur
 
 | Gardé                                          | Où                      | Protection                                                         |
 | ---------------------------------------------- | ----------------------- | ------------------------------------------------------------------ |
 | Lien du calendrier, session Moodle, clé Moodle | `vault.db`              | Chiffrés. Un fichier modifié est refusé                            |
 | Clé de chiffrement                             | Le trousseau du système | Celle de ta session. Dans `vault.key` si tu as choisi `--key-file` |
-| Dates et leurs changements                     | `calendar.db`           | Non chiffrés                                                       |
+| Dates, changements, rappels déjà donnés        | `calendar.db`           | Non chiffrés                                                       |
+| Comment tu veux être prévenu                   | `settings.json`         | Non chiffré. Ne contient aucun secret. `settings` dit où il est    |
 | Le moment où Moodle peut être redemandé        | `requests.db`           | Non chiffré. Ne contient ni cours ni nom                           |
 | Cours et documents                             | Nulle part              | En mémoire, 15 minutes au plus                                     |
 | Mot de passe, cookies du service de connexion  | Nulle part              |                                                                    |
@@ -170,7 +210,7 @@ Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordi
 
 Les cours sont lus une requête à la fois, à une seconde d'écart au moins, pour tous les agents de l'ordinateur ensemble. Une question reposée dans les 15 minutes ne relit pas Moodle.
 
-Chaque connexion est vérifiée au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question ou que tu lances `status`. `calendar`, `signin` et `key` vérifient une fois, tout de suite, ce que tu leur donnes.
+Chaque connexion est vérifiée au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question, quand tu lances `status`, ou quand des rappels sont cherchés. `calendar`, `signin` et `key` vérifient une fois, tout de suite, ce que tu leur donnes.
 
 | Système | Dossier                                                     |
 | ------- | ----------------------------------------------------------- |
@@ -212,9 +252,9 @@ Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGE
 
 ## État
 
-**Fonctionne aujourd'hui :** prochaines échéances et changements, à partir d'un lien d'export de calendrier. Cours et documents, avec une session ou une clé. Essayé sous Linux, avec un faux Moodle et un Moodle 4.5 de test. D'autres thèmes et versions peuvent avoir des pages que le connecteur ne comprend pas : il le dit alors.
+**Fonctionne aujourd'hui :** prochaines échéances, changements et rappels, à partir d'un lien d'export de calendrier. Cours et documents, avec une session ou une clé. Essayé sous Linux, avec un faux Moodle et un Moodle 4.5 de test. D'autres thèmes et versions peuvent avoir des pages que le connecteur ne comprend pas : il le dit alors.
 
-**Pas encore là :** les rappels.
+**Pas encore là :** les rappels par Discord, mail, Slack, Telegram, WhatsApp et OpenBot, et leur démarrage avec l'ordinateur.
 
 ## Licence
 

@@ -1,26 +1,33 @@
+import type { CalendarLink } from "./calendar-link.ts";
 import type { Connections } from "./connections.ts";
 import type { Messages } from "./messages.ts";
 import { Presentation } from "./presentation.ts";
 import { Problem } from "./problem.ts";
 import { updateCalendar } from "./reading.ts";
+import { AGENTS, readReminderSettings } from "./reminder-settings.ts";
 import type { Settings } from "./settings.ts";
 import { type CalendarState, Store } from "./store.ts";
+import type { TimeZone } from "./timezone.ts";
 
 export interface Calendar {
   store: Store;
   state: CalendarState;
   id: string;
+  link: CalendarLink;
+  dropsFutureDates: boolean;
+  zone: TimeZone;
   now: number;
   present: Presentation;
 }
 
 /** Gives `use` an up-to-date calendar, or throws the reason why it cannot. */
-export async function withCalendar(
+export async function withCalendar<T>(
   connections: Connections,
   { zone, dataFile }: Settings,
   messages: Messages,
-  use: (calendar: Calendar) => string,
-): Promise<string> {
+  use: (calendar: Calendar) => T | Promise<T>,
+  clock: () => number = Date.now,
+): Promise<T> {
   const link = await connections.calendarLink();
   const isCurrent = () =>
     connections.calendarLink().then(
@@ -31,11 +38,21 @@ export async function withCalendar(
       },
     );
   return Store.use(dataFile, async (store) => {
-    const state = await updateCalendar(store, link, zone, Date.now, isCurrent);
+    const state = await updateCalendar(store, link, zone, clock, isCurrent);
     if (state.readAt === null) throw state.problem ?? new Problem("unexpected");
-    const now = Date.now();
-    const present = new Presentation(messages, zone, now);
-    return use({ store, state, id: link.id, now, present });
+    const { id, dropsFutureDates } = link;
+    const now = clock();
+    const present = new Presentation(messages, zone, now, link);
+    return use({
+      store,
+      state,
+      id,
+      link,
+      dropsFutureDates,
+      zone,
+      now,
+      present,
+    });
   });
 }
 
@@ -57,13 +74,39 @@ export async function connectionStatus(
     connections,
     settings,
     messages,
-    ({ store, state, id, present }) =>
-      present.status(state, store.events(id), settings.dataFile),
+    (calendar) => {
+      const { store, state, id, present } = calendar;
+      return [
+        present.status(state, store.events(id), settings.dataFile),
+        ...reminderStatus(calendar, settings, messages),
+      ].join("\n");
+    },
   ).catch((error) => {
     const text = explain(messages, error);
     return isNotSet(error) ? text : messages.calendarFailing(text);
   });
   return [calendar, ...(await others)].join("\n");
+}
+
+function reminderStatus(
+  { store, id, present }: Calendar,
+  { settingsFile }: Settings,
+  messages: Messages,
+): string[] {
+  try {
+    const reminders = readReminderSettings(settingsFile);
+    const states = reminders.destinations
+      .filter((name) => name !== AGENTS)
+      .map((name) => present.destination(name, store.deliveries.state(name)));
+    const done = store.deliveries.done(id).size;
+    return [
+      present.reminders(reminders),
+      ...states,
+      ...(done > 0 ? [messages.doneCount(done)] : []),
+    ];
+  } catch (error) {
+    return [messages.remindersFailing(explain(messages, error))];
+  }
 }
 
 function isNotSet(error: unknown): boolean {
