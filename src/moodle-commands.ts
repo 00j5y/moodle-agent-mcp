@@ -67,7 +67,9 @@ export async function signin(context: Context): Promise<void> {
     );
   });
   // The browser can take a while to close, and the user sign out meanwhile.
-  const { session } = await connections.vault.read();
+  const { session } = await connections.vault.readAgain().catch((error) => {
+    throw new Problem("savedNotChecked", explain(messages, error));
+  });
   if (session?.site !== site.url) throw new Problem("signedOutMeanwhile");
   say(messages.signedIn);
   await sayWhereKeyIs(context, connections.vault);

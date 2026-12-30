@@ -107,6 +107,12 @@ export class Vault {
     });
   }
 
+  /** What the next command will find: the key may have gone since. */
+  readAgain(): Promise<Secrets> {
+    this.#keys.clear();
+    return this.read();
+  }
+
   /** Null when there is no vault. */
   async keyPlace(): Promise<KeyPlaceName | null> {
     if (!existsSync(this.path)) return null;

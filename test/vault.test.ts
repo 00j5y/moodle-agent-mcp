@@ -162,6 +162,15 @@ test("without the right key: says it, erases nothing, makes no other", async () 
   assert.deepEqual(await open().read(), { calendar: LINK });
 });
 
+test("reading again also looks for the key again", async () => {
+  await filled();
+  const vault = open();
+  assert.deepEqual(await vault.read(), { calendar: LINK });
+  rmSync(keyFile);
+  assert.deepEqual(await vault.read(), { calendar: LINK }, "asked only once");
+  await fails(vault.readAgain(), "vaultKeyMissing");
+});
+
 test("a file beyond use is kept, until the user erases everything", async () => {
   for (const [content, code] of [
     ["damaged ".repeat(1000), "vaultDamaged"],

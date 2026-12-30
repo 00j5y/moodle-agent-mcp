@@ -6,6 +6,7 @@ import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -13,6 +14,7 @@ import fs, {
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -50,6 +52,32 @@ const fake = fileURLToPath(new URL("fake-browser.ts", import.meta.url));
 const onUnix = {
   skip: process.platform === "win32" && "Windows cannot start a fake browser",
 };
+
+/** What can happen to the vault while the browser closes, and how to undo it. */
+const TROUBLES = {
+  "when another command holds it": {
+    start: (home: Home) => {
+      const db = new DatabaseSync(home.file("vault.db"));
+      db.exec("BEGIN EXCLUSIVE");
+      return () => db.close();
+    },
+    cause: /Another moodle-agent-mcp command is using the data/,
+  },
+  "when it cannot be read": {
+    start: (home: Home) => replaceFile(home.file("vault.db"), "damaged"),
+    cause: /was damaged or changed/,
+  },
+  "when its key has gone": {
+    start: (home: Home) => replaceFile(home.file("vault.key")),
+    cause: /encryption key .* is no longer where it was/,
+  },
+};
+
+function replaceFile(path: string, content?: string): () => void {
+  renameSync(path, `${path}-kept`);
+  if (content) writeFileSync(path, content.repeat(1_000), { mode: 0o600 });
+  return () => renameSync(`${path}-kept`, path);
+}
 
 const applicationIn = (home: Home) =>
   join(home.folder, "Fake Browser.app", "Contents");
@@ -249,6 +277,34 @@ test("a profile is erased for good, however the sign-in ends", {
         assert.match(await home.ask("connection_status"), /^Not configured/);
         await assertNothingComesBack(home);
       }),
+    ),
+
+    ...Object.entries(TROUBLES).map(([name, { start, cause }]) =>
+      t.test(`says that the session is saved but not checked, ${name}`, (t) =>
+        trial(t, async (moodle, home) => {
+          let stop = () => {};
+          const { code, said } = await signIn(
+            moodle,
+            home,
+            // Its programs then take five more seconds: enough to act.
+            { ...(await session(moodle)), FAKE_STUCK: "1", FAKE_DEAF: "1" },
+            /slow to close/,
+            () => {
+              stop = start(home);
+            },
+          );
+          stop();
+          assert.equal(code, 1, said);
+          assert.match(said, /session was saved.*could not be checked/);
+          assert.match(said, /\bstatus\b/, "how to know more");
+          assert.match(said, cause);
+          assert.doesNotMatch(said, /Signed in\./);
+          // It was the truth.
+          const status = await home.ask("connection_status");
+          assert.match(status, /session .*: active/);
+          await assertNothingComesBack(home);
+        }),
+      ),
     ),
 
     t.test("started by a script that waits for it", (t) =>

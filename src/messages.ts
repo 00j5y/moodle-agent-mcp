@@ -563,6 +563,8 @@ destination: one answer on each line, in the order of the questions.`,
     cancelled: () => "Cancelled. Nothing was saved.",
     signedOutMeanwhile: () =>
       `Not signed in: another command erased or replaced the session while the browser was closing. To sign in again: ${run("signin")}`,
+    savedNotChecked: (cause) =>
+      `The session was saved, encrypted, but it could not be checked once the browser was closed. To know where it stands: ${run("status")}. The cause: ${cause}`,
     setupStopped: () =>
       `Stopped. The finished steps are saved, and nothing of the one that was cut. To go on: ${run("setup")}`,
     badAnswer: () => "This answer was not understood.",
@@ -1122,6 +1124,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     cancelled: () => "Annulé. Rien n'a été enregistré.",
     signedOutMeanwhile: () =>
       `Pas de connexion : une autre commande a effacé ou remplacé la session pendant la fermeture du navigateur. Pour se connecter de nouveau : ${run("signin")}`,
+    savedNotChecked: (cause) =>
+      `La session a été enregistrée, chiffrée, mais elle n'a pas pu être vérifiée après la fermeture du navigateur. Pour savoir où elle en est : ${run("status")}. La cause : ${cause}`,
     setupStopped: () =>
       `Arrêté. Les étapes finies sont enregistrées, et rien de celle qui a été coupée. Pour reprendre : ${run("setup")}`,
     badAnswer: () => "Cette réponse n'a pas été comprise.",
