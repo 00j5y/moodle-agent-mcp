@@ -1,5 +1,5 @@
 import type { KnownEvent } from "./changes.ts";
-import { clean } from "./cleaning.ts";
+import { clean, cleanLine } from "./cleaning.ts";
 import { type DestinationState, nextTry } from "./deliveries.ts";
 import type { Message, MessageItem } from "./destinations.ts";
 import type { CalendarEvent } from "./ical.ts";
@@ -129,8 +129,8 @@ export class Presentation {
       items: notices.map(({ kind, event, before }): MessageItem => {
         const remaining = this.#remaining(event.start);
         return {
-          title: clean(event.title, MAX_TITLE),
-          course: clean(event.course, MAX_TITLE),
+          title: cleanLine(event.title, MAX_TITLE),
+          course: cleanLine(event.course, MAX_TITLE),
           about: capitalize(
             kind === "due" ? remaining : `${text.kinds[kind]}, ${remaining}`,
           ),

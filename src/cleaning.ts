@@ -38,6 +38,11 @@ export function clean(
     : characters.join("");
 }
 
+/** For a message: a title with lines of its own could look like the rest. */
+export function cleanLine(text: string, maxLength: number): string {
+  return clean(text.replace(/\s+/g, " "), maxLength);
+}
+
 /** For a long text: its lines are kept, but not large gaps between them. */
 export function cleanLines(text: string): string {
   return visible(text.replace(/\r\n?/g, "\n"))
