@@ -295,7 +295,7 @@ export function createServer(
         return withCalendar(connections, settings, messages, (calendar) => {
           const { store, id, state, present } = calendar;
           // They could not be recorded: better later than twice.
-          if (state.problem?.code === "storeBusy") throw state.problem;
+          store.checkWritable();
           recordGiven(store);
           const all = pending(calendar, reminders, agent);
           const notices = all.slice(0, MAX_NOTICES);

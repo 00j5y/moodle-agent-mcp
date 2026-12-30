@@ -139,6 +139,7 @@ test("agents still answer with the dates they know", async () => {
       assert.match(answer.text, BUSY);
     }
     release();
+    assert.doesNotMatch((await first.call("upcoming_deadlines")).text, BUSY);
 
     // Not even readable. What this one knows is in its memory.
     hold(file, true);
@@ -235,6 +236,21 @@ test("a reminder given while the file is busy is not given twice", () =>
     }
     assert.equal((await told())?.n, 1, "noted without being asked");
     assert.doesNotMatch((await ask()).text, /TP1/);
+  }));
+
+test("a reminder that could not be noted is not given", () =>
+  withServer(async (ask, gives) => {
+    // The dates are recent: there is nothing to read, only to note.
+    await home.ask("upcoming_deadlines", {
+      MOODLE_AGENT_CALENDAR_URL: moodle.calendarUrl,
+    });
+    hold(home.file("calendar.db"));
+    const { text, isError } = await ask();
+    assert.equal(isError, true);
+    assert.match(text, BUSY);
+    assert.equal(gives.length, 0);
+    release();
+    assert.match((await ask()).text, /TP1/);
   }));
 
 test("a reminder that did not reach the agent is given again", () =>
