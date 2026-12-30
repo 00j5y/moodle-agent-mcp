@@ -30,6 +30,7 @@ import {
   pass as passOf,
   type Setting,
 } from "./reminders.ts";
+import { LIMIT_MS, type Limits, withLimit } from "./send-limit.ts";
 
 const POSTED = Object.keys(ACCESS) as Posted[];
 const HOSTS = {
@@ -457,11 +458,19 @@ test("a reminder leaves as soon as the pause of its service is over", async () =
 });
 
 test("a service that is slow or cut does not hold the message for ever", async () => {
+  for (const name of POSTED) {
+    services.trouble(name, "hangs", "cuts", "cuts midway");
+  }
+  const late = await withLimit(
+    () => services.received.length === POSTED.length,
+    () => Promise.all(POSTED.map((name) => problemOf(name, LIMIT_MS))),
+  );
+  assert.deepEqual(
+    late.map(({ code, detail }) => [code, detail]),
+    POSTED.map((name) => ["sendTimeout", name]),
+  );
   await Promise.all(
     POSTED.map(async (name) => {
-      services.trouble(name, "hangs", "cuts", "cuts midway");
-      const slow = await problemOf(name, 300);
-      assert.deepEqual([slow.code, slow.detail], ["sendTimeout", name]);
       for (const how of ["cut", "cut midway"]) {
         const problem = await problemOf(name);
         assert.equal(problem.code, "serviceUnreachable", `${name} ${how}`);
@@ -628,7 +637,18 @@ test("a service in trouble does not hold the others back", () =>
     });
     const inbox = new Inbox();
     const all = [...to(...POSTED), inbox];
-    const first = await passOf(setting, all, {}, { sendTimeoutMs: 1000 });
+    // Slack is out of time once the others have ended, and not before.
+    let together = 0;
+    const isOver = ({ begun, pending }: Limits) => {
+      const hangs = services.received.some(({ host }) => host === HOSTS.slack);
+      if (!hangs || pending > 1) return false;
+      together ||= begun;
+      return true;
+    };
+    const first = await withLimit(isOver, () =>
+      passOf(setting, all, {}, { sendTimeoutMs: LIMIT_MS }),
+    );
+    assert.equal(together, all.length, "none waited for another");
     assert.deepEqual(
       first.map(({ name, sent, problem }) => [name, sent, problem?.code]),
       [
