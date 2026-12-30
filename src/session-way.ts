@@ -13,7 +13,7 @@ import { addressOf, fileAt, numberIn } from "./moodle-file.ts";
 import type { Pace } from "./pace.ts";
 import { readMoodle } from "./page-reader.ts";
 import { Problem } from "./problem.ts";
-import { ask, isForVisitors, type Reply } from "./session.ts";
+import { ask, isForVisitors, OWN_PAGE, type Reply } from "./session.ts";
 import type { MoodleSite } from "./site.ts";
 import type { Session } from "./vault.ts";
 
@@ -107,7 +107,7 @@ export class SessionWay implements Way {
     const url = addressOf(this.#site, file);
     try {
       const { next, body, contentType } = await this.#get(url, DOWNLOAD);
-      if (next) return "external";
+      if (next) return "redirected";
       if (contentType === "text/html" && isForVisitors(body)) {
         await this.#checkSession();
       }
@@ -115,7 +115,8 @@ export class SessionWay implements Way {
     } catch (error) {
       const { code, detail } = error as Partial<Problem>;
       if (code === "tooBig") return "tooBig";
-      if (code === "notAllowed" && detail === "elsewhere") return "external";
+      if (code === "notAllowed" && detail === "external") return detail;
+      if (code === "notAllowed" && detail === "redirected") return detail;
       throw error;
     }
   }
@@ -155,7 +156,8 @@ export class SessionWay implements Way {
       if (code !== "sessionExpired") throw error;
       // Or only this page leads elsewhere: Moodle's dashboard tells.
       await this.#checkSession();
-      throw new Problem("notAllowed", "elsewhere");
+      const isHere = detail === OWN_PAGE;
+      throw new Problem("notAllowed", isHere ? "redirected" : "external");
     }
   }
 

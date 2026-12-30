@@ -157,7 +157,11 @@ export class KeyWay implements Way {
         get(url, DOWNLOAD),
       );
       // The key is in the address: it must not follow a redirect.
-      if (location !== null) return "external";
+      if (location !== null) {
+        const next = URL.parse(location, url.href);
+        const isHere = next !== null && this.#site.contains(next);
+        return isHere ? "redirected" : "external";
+      }
       if (status === 403 || status === 404) throw new Problem("notAllowed");
       if (status !== 200) throw new Problem("httpStatus", `${status}`);
       if (contentType === "application/json" && body.length < MAX_REFUSAL) {

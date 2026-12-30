@@ -67,6 +67,8 @@ const english = (run: Command) => ({
       "There is no file with this name here. Use one of the names below.",
     external:
       "This document is on another site, which was not contacted. The user can open it at this address.",
+    redirected:
+      "Moodle sends this document to another of its addresses, which this tool did not follow. The user can open it at this address.",
     tooBig:
       "This file is too big to be read here. The user can open it at this address.",
     tooHeavy:
@@ -359,6 +361,8 @@ const french = (run: Command): Messages => ({
       "Aucun fichier ne porte ce nom ici. Prendre l'un des noms ci-dessous.",
     external:
       "Ce document est sur un autre site, qui n'a pas été contacté. L'utilisateur peut l'ouvrir à cette adresse.",
+    redirected:
+      "Moodle renvoie ce document vers une autre de ses adresses, que cet outil n'a pas suivie. L'utilisateur peut l'ouvrir à cette adresse.",
     tooBig:
       "Ce fichier est trop gros pour être lu ici. L'utilisateur peut l'ouvrir à cette adresse.",
     tooHeavy:

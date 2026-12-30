@@ -103,6 +103,8 @@ export async function checkSession(
 
 /** The detail of an expired session on a site that visitors can look at. */
 export const FOR_VISITORS = "visitor";
+/** Its detail when the way to sign in is a page of Moodle itself. */
+export const OWN_PAGE = "ownPage";
 
 /** Never another site: the cookies would go with the request. */
 function nextPage(site: MoodleSite, from: URL, location: string): URL {
@@ -114,7 +116,7 @@ function nextPage(site: MoodleSite, from: URL, location: string): URL {
     throw new Problem(moved ? "siteMoved" : "sessionExpired");
   }
   const path = site.pathOf(next);
-  if (SIGN_IN.test(path)) throw new Problem("sessionExpired");
+  if (SIGN_IN.test(path)) throw new Problem("sessionExpired", OWN_PAGE);
   if (REQUIRED_STEP.test(path)) throw new Problem("stepRequired");
   return next;
 }

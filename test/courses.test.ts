@@ -259,6 +259,18 @@ for (const way of WAYS) {
           },
         ],
       },
+      {
+        ...plain,
+        id: 34,
+        files: [
+          {
+            name: "ferme.pdf",
+            type: "",
+            body: "",
+            leadsTo: `${moodle.url}/login/index.php`,
+          },
+        ],
+      },
     );
     const { courses } = await agent(way);
     const unread = async (id: number) =>
@@ -272,7 +284,8 @@ for (const way of WAYS) {
     assert.equal(sent().length, before, "refused without asking Moodle");
 
     assert.equal(await unread(31), "external");
-    assert.equal(await unread(33), "external");
+    assert.equal(await unread(33), "redirected");
+    assert.equal(await unread(34), "redirected");
     assert.ok(!moodle.requests.some(({ path }) => path.includes("assign")));
     assert.equal(await unread(32), "unsupported");
     assert.ok(!sent().some((path) => path.endsWith("film.mp4")));
