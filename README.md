@@ -348,7 +348,9 @@ node dist/cli.js autostart on
 
 It uses what each system has for this, for your account only and without the rights of an administrator: a user service of systemd on Linux, a LaunchAgent on macOS, the Task Scheduler on Windows. A Linux without systemd is told so, and `watch` remains.
 
-Your account has room for one automatic start only. If you have this program in two places, `autostart on` takes the place of the other one, while `autostart off` and `signout` leave it alone and tell you that it is there.
+An installation is [its two folders](#what-stays-on-your-computer), not the place of the program. Two copies of the program that use the same folders are one installation: `signout` from either one erases everything and stops the reminders of both. For a second one, give it its own data folder and its own settings folder. With only the data folder apart, the settings stay shared, and so does the `vault.key` of `--key-file`.
+
+Your account has room for one automatic start only. With two separate installations, `autostart on` takes the place of the other one, while `autostart off` and `signout` leave it alone and tell you that it is there.
 
 All of them use the saved link: one that is only in the settings of your agent is unknown to them.
 

@@ -349,7 +349,9 @@ node dist/cli.js autostart on --lang fr
 
 Il utilise ce que chaque système a pour cela, pour ton compte seul et sans droits d'administrateur : un service utilisateur de systemd sous Linux, un LaunchAgent sous macOS, le Planificateur de tâches sous Windows. Un Linux sans systemd reçoit une explication, et `watch` reste possible.
 
-Ton compte n'a de place que pour un seul démarrage automatique. Si tu as ce programme à deux endroits, `autostart on` prend la place de l'autre, tandis que `autostart off` et `signout` n'y touchent pas et te disent qu'il est là.
+Une installation, ce sont [ses deux dossiers](#ce-qui-reste-sur-ton-ordinateur), pas l'endroit du programme. Deux copies du programme qui utilisent les mêmes dossiers sont une seule installation : `signout` depuis l'une ou l'autre efface tout et arrête les rappels des deux. Pour en avoir une seconde, donne-lui son propre dossier de données et son propre dossier de réglages. Si seul le dossier de données est à part, les réglages restent communs, et le `vault.key` de `--key-file` aussi.
+
+Ton compte n'a de place que pour un seul démarrage automatique. Avec deux installations à part, `autostart on` prend la place de l'autre, tandis que `autostart off` et `signout` n'y touchent pas et te disent qu'elle est là.
 
 Tous utilisent le lien enregistré : un lien présent seulement dans les réglages de ton agent leur est inconnu.
 
