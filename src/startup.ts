@@ -45,8 +45,10 @@ function systemdService(unit: string, run: Run): Startup {
     run("systemctl", ["--user", ...args]);
   return {
     async install({ node, program, file }) {
-      // Its `:` keeps every `$` as it is.
-      const words = [`:${node}`, program, "autostart", "run", file];
+      // Its `:` keeps every `$` as it is. Through a shell, since systemd takes no
+      // quote in the path of what it starts.
+      const words = [":/bin/sh", "-c", 'exec "$0" "$@"', node, program];
+      words.push("autostart", "run", file);
       write(
         unit,
         `[Unit]

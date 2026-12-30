@@ -33,7 +33,10 @@ function start(unit: string): void {
     JSON.parse(word).replaceAll("%%", "%"),
   );
   const [command = "", ...given] = words;
-  if (!command.startsWith(":/")) stop(1, "Unit has a bad unit file setting.");
+  // It takes neither quotes nor backslashes in the path of the program.
+  if (!/^:\/[^"'\\]*$/.test(command)) {
+    stop(1, "Unit has a bad unit file setting.");
+  }
   const log = openSync(join(folder, "log"), "a");
   const session = join(folder, "session.json");
   const child = spawn(command.slice(1), given, {

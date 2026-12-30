@@ -69,7 +69,7 @@ test("on Linux, a service of this user holds the exact paths", async () => {
   const text = readFileSync(unit, "utf8");
   assert.ok(
     text.includes(
-      String.raw`ExecStart=":/opt/Élodie & \"co\"/%%h $HOME/node" "/opt/<l'appli>/cli.js" "autostart" "run" "/data/été 100%%/autostart.json"`,
+      String.raw`ExecStart=":/bin/sh" "-c" "exec \"$0\" \"$@\"" "/opt/Élodie & \"co\"/%%h $HOME/node" "/opt/<l'appli>/cli.js" "autostart" "run" "/data/été 100%%/autostart.json"`,
     ),
     text,
   );

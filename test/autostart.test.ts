@@ -6,9 +6,10 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 import { messagesFor } from "../src/messages.ts";
@@ -339,9 +340,11 @@ test(
 );
 
 test("what the system and our files hold has no secret", onLinux, async () => {
-  const odd = join(home.folder, "Élodie Martin %h $HOME");
+  const odd = join(home.folder, "Élodie d'Amiens %h $HOME");
   mkdirSync(odd);
   home.env.XDG_DATA_HOME = odd;
+  symlinkSync(process.execPath, join(odd, "node"));
+  home.env.PATH = [odd, home.env.PATH].join(delimiter);
   await ready();
   add("TP1", 5 * HOUR);
   const said = await home.run(["autostart", "on"], "", {
@@ -354,7 +357,8 @@ test("what the system and our files hold has no secret", onLinux, async () => {
   const [unit, record] = [".service", "autostart.json"].map((name) =>
     readFileSync(home.file(name), "utf8"),
   );
-  const { env } = JSON.parse(record ?? "");
+  const { env, node } = JSON.parse(record ?? "");
+  assert.equal(node, join(odd, "node"), "the path that stays after an update");
   assert.equal(env.MOODLE_AGENT_LANG, "fr");
   assert.equal(env.MOODLE_AGENT_TIMEZONE, "Asia/Tokyo");
   assert.equal(env.MOODLE_AGENT_CALENDAR_URL, undefined);
