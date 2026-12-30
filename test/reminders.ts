@@ -69,6 +69,26 @@ export function withDates<T>(
   );
 }
 
+/**
+ * When to pass, from `start` on: at a regular pace, and around each time in
+ * `dues`, a minute before, at that time, and 3 minutes after, when the engine
+ * no longer waits for a program that is still sending. Something sent early,
+ * late or twice is seen around these times. What could leave for a short while
+ * only, between two passes, is not: the pace must suit what the test watches.
+ */
+export function passTimes(
+  start: number,
+  everyMs: number,
+  forMs: number,
+  dues: number[] = [],
+): number[] {
+  const times = dues.flatMap((due) => [due - MINUTE, due, due + 3 * MINUTE]);
+  for (let after = everyMs; after <= forMs; after += everyMs) {
+    times.push(start + after);
+  }
+  return [...new Set(times)].sort((a, b) => a - b);
+}
+
 /** A destination that keeps what it is sent. */
 export class Inbox implements Destination {
   readonly name: string;
