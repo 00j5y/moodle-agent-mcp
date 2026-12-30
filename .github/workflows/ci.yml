@@ -61,6 +61,12 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --ignore-scripts
+      # The tests write hundreds of small files, and disk C, where Windows keeps
+      # its temporary folder, may be the slow one: use that of the repository.
+      - name: Write temporary files on the disk of the repository
+        if: runner.os == 'Windows'
+        shell: bash
+        run: printf '%s\n' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       # Any doubt, even a failure of git, means the real browser and keychain.
       - name: Look for changes outside the documentation
         id: changes
