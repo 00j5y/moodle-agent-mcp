@@ -136,10 +136,10 @@ The connector uses the key when it is enough, otherwise the session: there is no
 | Moodle pages, folders                   | Files over 50 MB, documents too heavy to process         |
 | Assignment instructions and dates       | Restricted items, and links to other sites: never opened |
 
-Quizzes, forums, messages, grades, comments of teachers and lists of participants are never read. Long documents come in parts, with page numbers when the format has them.
+Quizzes, forums, messages, grades, comments of teachers and lists of participants are never read. Long lists and documents come in parts, with page numbers when the format has them.
 
 > [!NOTE]
-> Reading leaves a trace, as in your browser. Opening an item can mark it as seen or completed on Moodle, where your teachers can see it. The visit of a course, and of your profile where the session finds the list of courses, can be in Moodle's logs. This is why the connector never opens an item unless your agent asks for it.
+> Reading leaves a trace, as in your browser. Opening an item can mark it as seen or completed on Moodle, where your teachers can see it. The visit of a course, and of your profile where the session finds the list of courses, can be in Moodle's logs. The first time anyone opens their profile, Moodle also saves a copy of the default layout of that page for them: if you have never opened yours, the connector's visit does it. Nothing else is written there. This is why the connector never opens an item unless your agent asks for it.
 
 What you read goes to your agent, so to the company that runs its model. Course documents belong to those who wrote them: keep them for your own studies, and follow the rules of your institution.
 
