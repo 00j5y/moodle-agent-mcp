@@ -90,6 +90,15 @@ const PLACES = [
   },
 ];
 
+/**
+ * What the connector has started to read a page. Windows gives it another
+ * program, for its console, that stays as long as it does.
+ */
+const readersOf = async (agent: Agent) =>
+  (await startedBy(agent.pid)).filter((program) =>
+    program.arguments.includes("extraction."),
+  );
+
 /** To wait only once. */
 const TOGETHER = { concurrency: true };
 
@@ -106,7 +115,7 @@ for (const way of ["session", "key"] as const) {
             assert.match(text, TOO_HEAVY);
             assert.ok(mute < MUTE_MS, `no answer for ${mute} ms`);
             assert.ok(took < ANSWER_MS, `an answer after ${took} ms`);
-            assert.deepEqual(await startedBy(agent.pid), []);
+            assert.deepEqual(await readersOf(agent), []);
             const after = await agent.call(next.tool, next.args);
             assert.equal(after.isError, false, after.text);
           }),
@@ -125,7 +134,7 @@ test("nothing goes on reading once the connector is gone", async () => {
     agent.call("course_content", { course: 2 }).catch(() => {});
     let reader = 0;
     await until(async () => {
-      reader = (await startedBy(agent.pid))[0]?.pid ?? 0;
+      reader = (await readersOf(agent))[0]?.pid ?? 0;
       return reader > 0;
     }, "the page being read");
     const isOver = async () =>
