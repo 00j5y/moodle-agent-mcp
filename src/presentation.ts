@@ -371,14 +371,14 @@ export class Presentation {
 
   /** A `description` is only shown when it is given. */
   #describe(event: CalendarEvent, description = ""): Described {
-    const { start, uid } = event;
+    const { start } = event;
     const last = lastOf(event.end);
     const texts = {
       title: clean(event.title, MAX_TITLE),
       course: clean(event.course, MAX_TITLE) || undefined,
       description: clean(description, MAX_DESCRIPTION) || undefined,
     };
-    const page = () => this.#link?.pageOf(uid, instantOf(start, this.#zone));
+    const page = () => this.#link?.pageOf(instantOf(start, this.#zone));
     return {
       title: texts.title,
       course: texts.course,

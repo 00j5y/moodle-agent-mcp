@@ -116,7 +116,7 @@ test("a cut text says so, and where to read it whole", () => {
   }
 
   const page = "https://moodle.example.org/sub/calendar/view.php";
-  const address = `${page}?view=day&time=1806101940#event_12`;
+  const address = `${page}?view=day&time=1806101940`;
   const long = `${"x".repeat(500)} Due on Monday instead.`;
   const uid = "12@moodle.example.org";
   for (const changes of [
@@ -131,11 +131,11 @@ test("a cut text says so, and where to read it whole", () => {
     assert.equal(cut.wholeTextAt, address);
   }
 
-  // Not the way Moodle names its dates: nothing of it goes in the address.
+  // Nothing of what names a date goes in the address.
   const [other] = deadlines([
     event({ uid: "12&a=b", description: long }),
   ]).deadlines;
-  assert.equal(other.wholeTextAt, address.replace("#event_12", ""));
+  assert.equal(other.wholeTextAt, address);
 });
 
 test("changes and reminders tell about cut texts too", () => {

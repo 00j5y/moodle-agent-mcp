@@ -59,16 +59,13 @@ export class CalendarLink {
   }
 
   /**
-   * The page of Moodle that shows a date with its whole description. It holds
-   * nothing of the key: the user has to be signed in there.
+   * The page of Moodle that shows the dates of a day, with their whole
+   * description. It holds nothing of the key: the user has to be signed in.
    */
-  pageOf(uid: string, startMs: number): string {
+  pageOf(startMs: number): string {
     const seconds = Math.floor(startMs / 1000);
     const page = `/calendar/view.php?view=day&time=${seconds}`;
-    const url = new MoodleSite(this.site).page(page);
-    const [, event] = /^(\d{1,15})@/.exec(uid) ?? [];
-    if (event) url.hash = `event_${event}`;
-    return url.href;
+    return new MoodleSite(this.site).page(page).href;
   }
 
   /** The Moodle site this calendar comes from. */
