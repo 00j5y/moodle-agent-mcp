@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, test } from "node:test";
+import { Home } from "./agent.ts";
+import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
+import { ACCESS, FakeServices, type Trouble } from "./fake-services.ts";
+import { fastClock, preloaded } from "./fast-clock.ts";
+import { HOUR } from "./reminders.ts";
+
+// What the user is told when one destination out of two does not work.
+
+const FAILS: Trouble = { status: 500 };
+const REFUSES: Trouble = { status: 404, body: { code: 10015 } };
+const BACK = /work again|fonctionnent de nouveau/;
+
+let home: Home;
+let moodle: FakeMoodle;
+let services: FakeServices;
+
+beforeEach(async () => {
+  home = new Home();
+  moodle = await startFakeMoodle();
+  moodle.events.length = 0;
+  services = await FakeServices.start();
+  Object.assign(home.env, services.env, {
+    MOODLE_AGENT_CALENDAR_URL: moodle.calendarUrl,
+  });
+  for (const name of ["discord", "slack"] as const) {
+    const answers = Object.values(ACCESS[name]).join("\n");
+    await home.run(["destination", "add", name, "--key-file"], answers);
+  }
+  add("TP1", 5 * HOUR);
+});
+
+afterEach(async () => {
+  await services.close();
+  await moodle.close();
+  home.remove();
+});
+
+function add(summary: string, inMs: number): void {
+  moodle.events.push({
+    id: moodle.events.length + 1,
+    summary,
+    description: "",
+    start: new Date(Date.now() + inMs),
+    modified: new Date(),
+  });
+}
+
+function change(sql: string): void {
+  const db = new DatabaseSync(home.file("calendar.db"));
+  db.exec(sql);
+  db.close();
+}
+
+/** The command left open for so many passes of 5 minutes. */
+function watch(passes: number, env = {}): Promise<string> {
+  return home.run(["watch"], "", {
+    NODE_OPTIONS: `${services.env.NODE_OPTIONS} ${preloaded(fastClock(passes))}`,
+    ...env,
+  });
+}
+
+/** How many messages reached each service, whatever it answered. */
+function received(): Record<string, number> {
+  const hosts = services.take().map(({ host }) => host);
+  const count = (host: string) => hosts.filter((it) => it === host).length;
+  return { discord: count("discord.com"), slack: count("hooks.slack.com") };
+}
+
+function count(text: string, part: string | RegExp): number {
+  return text.split(part).length - 1;
+}
+
+test("a command left open never says it works again while it does not", async () => {
+  services.trouble("discord", ...Array<Trouble>(20).fill(FAILS));
+  // Tried at 0, 5, 10 and 25 minutes, and left alone in between.
+  const output = await watch(8);
+  assert.deepEqual(received(), { discord: 4, slack: 1 });
+  assert.equal(count(output, "discord: a message did not leave."), 1, output);
+  assert.match(output, /did not leave\. Next try from .*\d\d:\d\d\. Discord/);
+  assert.doesNotMatch(output, BACK);
+});
+
+test("a refusal is said once, and is not taken for a repair", async () => {
+  services.trouble("discord", REFUSES);
+  const output = await watch(6, { MOODLE_AGENT_LANG: "fr" });
+  assert.deepEqual(received(), { discord: 1, slack: 1 });
+  assert.equal(count(output, "discord : un message n'est pas parti."), 1);
+  assert.match(output, / Plus d'essai avant .*destination add discord$/m);
+  assert.doesNotMatch(output, BACK);
+});
+
+test("a command left open says that a destination works once it does", async () => {
+  services.trouble("discord", FAILS, FAILS, FAILS);
+  const output = await watch(8);
+  assert.deepEqual(received(), { discord: 4, slack: 1 });
+  const said = /did not leave.*\ndiscord: reminders work again\.\n.*Stopped/s;
+  assert.match(output, said);
+  assert.equal(count(output, BACK), 1, output);
+});
+
+test("Moodle that answers again repairs no destination", async () => {
+  moodle.addFault({
+    path: "/moodle/calendar/export_execute.php",
+    status: 503,
+    times: 1,
+  });
+  services.trouble("discord", ...Array<Trouble>(20).fill(FAILS));
+  const output = await watch(4);
+  assert.match(output, /503.*discord: a message did not leave/s);
+  assert.doesNotMatch(output, BACK);
+});
+
+test("Moodle that answers again, with nothing to send, proves no sending", async () => {
+  moodle.events.length = 0;
+  moodle.addFault({
+    path: "/moodle/calendar/export_execute.php",
+    status: 503,
+    times: 1,
+  });
+  const output = await watch(4);
+  assert.match(output, /503.*That problem is over\./s);
+  assert.doesNotMatch(output, BACK);
+  assert.deepEqual(received(), { discord: 0, slack: 0 });
+});
+
+test("a reminder that waits for its next try is not nothing", async () => {
+  services.trouble("discord", FAILS);
+  const first = await home.fail(["remind"]);
+  assert.match(first, /^slack: messages sent: 1\.$/m);
+  assert.match(first, /^discord: a message did not leave\. Next try from/m);
+  assert.deepEqual(received(), { discord: 1, slack: 1 });
+
+  // Too early for another try.
+  const [english, french] = await Promise.all([
+    home.fail(["remind"]),
+    home.fail(["remind"], "", { MOODLE_AGENT_LANG: "fr" }),
+  ]);
+  assert.match(
+    english,
+    /^discord: .* Next try from .*\d\d:\d\d\. Discord \(500\).*\n$/,
+  );
+  assert.match(
+    french,
+    /^discord : .* Prochain essai .*\d\d:\d\d\. Discord \(500\).*\n$/,
+  );
+  assert.deepEqual(received(), { discord: 0, slack: 0 });
+
+  change("UPDATE destination SET failed_at = failed_at - 60000");
+  assert.equal(await home.run(["remind"]), "discord: messages sent: 1.\n");
+  assert.equal(await home.run(["remind"]), "Nothing to send for now.\n");
+});
+
+test("a reminder that is not tried any more is not nothing either", async () => {
+  services.trouble("discord", FAILS);
+  await home.fail(["remind"]);
+  change("UPDATE destination SET failures = 8 WHERE name = 'discord'");
+  const [english, french] = await Promise.all([
+    home.fail(["remind"]),
+    home.fail(["remind"], "", { MOODLE_AGENT_LANG: "fr" }),
+  ]);
+  assert.match(english, /^discord: .* No other try until .*something new/);
+  assert.match(english, /destination test discord/);
+  assert.match(french, /^discord : .* Plus d'essai avant .*du nouveau/);
+  assert.match(french, /destination test discord/);
+  assert.deepEqual(received(), { discord: 1, slack: 1 });
+
+  // As told: once it answers to a test, what is due leaves.
+  await home.run(["destination", "test", "discord"]);
+  assert.equal(await home.run(["remind"]), "discord: messages sent: 1.\n");
+});

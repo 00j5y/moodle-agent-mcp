@@ -244,7 +244,7 @@ What to expect:
 - A reminder gives the title, the course and the date, not the description. When a text is too long to be shown whole, the answer says that it is cut and where to read the rest.
 - The first time, the dates already there are not announced as new.
 - When Moodle does not answer, the known dates are used, and the message says how old they are.
-- When a message does not leave, it is tried again 7 times over about a day, then with the next piece of news. `status` says so. The other destinations do not wait for it.
+- When a message does not leave, it is tried again 7 times over about a day, then with the next piece of news. `status` and `remind` say so. The other destinations do not wait for it.
 - When a service asks to be left alone for a while, it is.
 - When a service refuses what you gave it, nothing more is tried until there is something new or you run `destination add` again.
 - If the computer stops right after a message left, before it was noted, the message leaves a second time. A rare double is better than a missed deadline.

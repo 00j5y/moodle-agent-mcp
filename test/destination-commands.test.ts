@@ -175,7 +175,7 @@ test("a service that asks for a pause is left alone, even by a test", async () =
   const left = await home.fail(["destination", "test", "slack"]);
   assert.match(left, /\d\d:\d\d/, "until when is told");
   age();
-  await home.try(["remind"]);
+  await home.fail(["remind"]);
   assert.deepEqual(services.take(), []);
   // The pause of one is not the pause of another.
   await home.run(["destination", "test", "telegram"]);
@@ -198,7 +198,7 @@ test("once corrected, a destination gets what it had refused", async () => {
   assert.equal(services.take().length, 1);
   // Discord asks not to use such an address again.
   age();
-  await home.try(["remind"]);
+  await home.fail(["remind"]);
   assert.deepEqual(services.take(), []);
   await add("discord");
   await home.run(["remind"]);

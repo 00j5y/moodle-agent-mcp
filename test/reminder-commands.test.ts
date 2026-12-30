@@ -6,9 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 import { Agent, cli, Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
+import { fastClock, PASS_MS, preloaded } from "./fast-clock.ts";
 import { DAY, HOUR } from "./reminders.ts";
-
-const PASS_MS = 300_000;
 
 let home: Home;
 let moodle: FakeMoodle;
@@ -211,26 +210,6 @@ test("signing out also erases the reminders and their settings", async () => {
 });
 
 /**
- * Loaded before the command: 5 minutes pass at each wait between two passes.
- * After so many waits, the user stops it.
- */
-const fastClock = (waits: number) => `
-import timers from "node:timers/promises";
-import { syncBuiltinESMExports } from "node:module";
-const now = Date.now;
-const sleep = timers.setTimeout;
-let skipped = 0;
-let waits = 0;
-Date.now = () => now() + skipped;
-timers.setTimeout = (ms, ...rest) => {
-  if (ms < ${PASS_MS}) return sleep(ms, ...rest);
-  skipped += ms;
-  if (++waits === ${waits}) process.emit("SIGINT");
-  return sleep(10, ...rest);
-};
-syncBuiltinESMExports();`;
-
-/**
  * On macOS, a standard stream takes one more file the first time it is used.
  * With this, there is none left from the first request on.
  */
@@ -260,9 +239,8 @@ test("a command left open sends each reminder when it is due", async () => {
     times: 1,
   });
   const passes = (5 * HOUR) / PASS_MS;
-  const preload = encodeURIComponent(fastClock(passes));
   const output = await home.run(["watch"], "", {
-    NODE_OPTIONS: `--import=data:text/javascript,${preload}`,
+    NODE_OPTIONS: preloaded(fastClock(passes)),
   });
   assert.equal(count(output, "503"), 1, "said once, not at each pass");
   assert.equal(count(output, "Reminders work again."), 1);
@@ -280,7 +258,7 @@ test("a reminder leaves even when no file can be opened any more", async () => {
   await home.run(["settings", "destinations", "terminal"]);
   add("TP1", 5 * HOUR);
   const output = await home.run(["remind"], "", {
-    NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(NO_LATE_STREAM)}`,
+    NODE_OPTIONS: preloaded(NO_LATE_STREAM),
   });
   assert.match(output, /TP1/);
 });
@@ -293,9 +271,8 @@ test("a command left open can still say what is wrong when no file can be opened
     status: 503,
     times: 1,
   });
-  const preload = encodeURIComponent(fastClock(6) + NO_LATE_STREAM);
   const output = await home.run(["watch"], "", {
-    NODE_OPTIONS: `--import=data:text/javascript,${preload}`,
+    NODE_OPTIONS: preloaded(fastClock(6) + NO_LATE_STREAM),
   });
   assert.match(output, /503.*“TP1”.*Reminders work again.*Stopped/s);
 });

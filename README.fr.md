@@ -245,7 +245,7 @@ Un titre vient de Moodle, donc de quelqu'un d'autre. Sur Discord, Slack et Teleg
 - Un rappel donne le titre, le cours et la date, pas la description. Quand un texte est trop long pour être montré en entier, la réponse dit qu'il est coupé et où lire la suite.
 - La première fois, les dates déjà présentes ne sont pas annoncées comme nouvelles.
 - Quand Moodle ne répond pas, les dates connues servent, et le message dit leur âge.
-- Quand un message ne part pas, il est réessayé 7 fois en un jour environ, puis avec la prochaine nouveauté. `status` le dit. Les autres destinations ne l'attendent pas.
+- Quand un message ne part pas, il est réessayé 7 fois en un jour environ, puis avec la prochaine nouveauté. `status` et `remind` le disent. Les autres destinations ne l'attendent pas.
 - Quand un service demande qu'on le laisse tranquille un moment, c'est respecté.
 - Quand un service refuse ce que tu lui as donné, plus rien n'est tenté jusqu'à une nouveauté ou un nouveau `destination add`.
 - Si l'ordinateur s'arrête juste après un envoi, avant que ce soit noté, le message part une seconde fois. Un rare doublon vaut mieux qu'une échéance manquée.

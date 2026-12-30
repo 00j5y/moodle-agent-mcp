@@ -351,18 +351,21 @@ test("a failure is tried again less and less, then only for something new", asyn
   assert.deepEqual(tries, [0, 1, 6, 21, 81, 321, 801, 1521]);
   assert.match(
     await told(),
-    /^inbox: nothing sent yet. Failures in a row: 8. It could not be sent. No other try until/,
+    /^inbox: nothing sent yet\. .* No other try until .*\. Failures in a row: 8\. It could not be sent\.$/,
   );
 
   add("Quiz", 20 * DAY);
   await pass(HOUR);
   assert.equal(tries.length, 9);
-  assert.match(await told(), /Failures in a row: 1\. .* Next try from /);
+  assert.match(await told(), / Next try from .*Failures in a row: 1\. /);
   inbox.act = () => {};
   assert.deepEqual(await pass(MINUTE), [
     ["TP1: In 6 days", "Quiz: New in the calendar, in 20 days"],
   ]);
-  assert.match(await told(), /^inbox: last sent on [^.]*\. Reminders last/);
+  assert.match(
+    await told(),
+    /^inbox: last sent on [^.]*\. Reminders last [^.]*\.$/,
+  );
 });
 
 test("a service that asks to wait is left alone, even for something new", async () => {
@@ -373,11 +376,14 @@ test("a service that asks to wait is left alone, even for something new", async 
   await pass();
   assert.match(
     await told(),
-    /Discord \(429\) received too many.* Next try from .* at 15:30\./,
+    / Next try from .* at 15:30\..* Discord \(429\) received too many/,
   );
   await pass(10 * MINUTE);
   add("Quiz", 20 * DAY);
-  await pass(79 * MINUTE);
+  now += 79 * MINUTE;
+  const [report] = await passOf(setting, [inbox]);
+  assert.equal(report?.held?.problem?.code, "destinationBusy");
+  assert.equal(report.held.nextTry, now + MINUTE);
   assert.deepEqual(tries, [0]);
   await pass(MINUTE);
   assert.deepEqual(tries, [0, 90]);
@@ -414,7 +420,7 @@ test("a refusal is not tried again before there is something new", async () => {
     await pass();
     await watch(HOUR, 6 * HOUR);
     assert.deepEqual(tries, [0], code);
-    assert.match(await told(), /Failures in a row: 1\. .*No other try until/);
+    assert.match(await told(), / No other try until .*Failures in a row: 1\./);
   }
   now += HOUR;
   add("Quiz", 7 * DAY);

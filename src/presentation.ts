@@ -238,15 +238,16 @@ export class Presentation {
       sentAt === null
         ? text.nothingSent(name)
         : text.lastSent(name, this.#readable(sentAt)),
+      text.lastPass(this.#readable(checkedAt)),
+      // Last: it can end with a command to type.
       ...(problem && explain
         ? [
-            text.sendingFails(failures, explain(problem.detail)),
             next === null
               ? text.noMoreTries
               : text.nextTry(this.#readable(next)),
+            text.sendingFails(failures, explain(problem.detail)),
           ]
         : []),
-      text.lastPass(this.#readable(checkedAt)),
     ].join(" ");
   }
 

@@ -309,7 +309,7 @@ const REFUSALS: [Posted, Trouble, ProblemCode, RegExp][] = [
     "openbot",
     { status: 503 },
     "serviceFailed",
-    /^OpenBot \(503\) has a problem.*may be off.* tried again/,
+    /^OpenBot \(503\) has a problem.*may be off/,
   ],
 ];
 
@@ -404,7 +404,7 @@ test("a service that is slow or cut does not hold the message for ever", async (
         const problem = await problemOf(name);
         assert.equal(problem.code, "serviceUnreachable", `${name} ${how}`);
         const said = explain(messagesFor("en", String), problem);
-        assert.match(said, /cannot be reached.*tried again by themselves/);
+        assert.match(said, /cannot be reached/);
         assert.deepEqual(leaked(SECRETS, `${said}${problem.stack}`), []);
       }
     }),

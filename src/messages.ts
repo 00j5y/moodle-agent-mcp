@@ -356,11 +356,15 @@ destination: one answer on each line, in the order of the questions.`,
   nothingToSend: "Nothing to send for now.",
   messagesSent: (name: string, count: number) =>
     `${name}: messages sent: ${count}.`,
-  notSent: (name: string, problem: string) =>
-    `${name}: a message did not leave. ${problem}`,
+  notSent: (name: string) => `${name}: a message did not leave.`,
   watching: (minutes: number) =>
     `Reminders are looked for every ${minutes} minutes, as long as this stays open. To stop: Ctrl+C.`,
   watchBack: "Reminders work again.",
+  watchResumed:
+    "That problem is over. The next reminder leaves when it is due.",
+  worksAgain: (name: string) => `${name}: reminders work again.`,
+  tryAgain: (name: string) =>
+    `Once it is repaired, to try again: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
   watchStopped: "Stopped. No reminder is sent any more.",
   signedOut:
     "Erased from this computer: the calendar link, the session, the Moodle key, the known dates, the reminders, their settings and their destinations. Nothing was sent to Moodle: the session can stay valid there until it expires. What gave access to a destination can still work too: delete it there. If an agent's settings hold MOODLE_AGENT_CALENDAR_URL, remove it there too.",
@@ -511,7 +515,7 @@ destination: one answer on each line, in the order of the questions.`,
     destinationRefused: (detail) =>
       `${serviceIn(detail, "The mail server")} does not accept what gives access to it: it is wrong, was replaced, or lacks a right.${nameIn(detail) === "openbot" ? " It also refuses a computer whose clock is wrong by 5 minutes." : ""} To give it again: ${run(`destination add ${nameIn(detail)}`)}`,
     destinationBusy: (detail) =>
-      `${serviceIn(detail, "The mail server")} received too many messages and asks to wait. Reminders are tried again by themselves.`,
+      `${serviceIn(detail, "The mail server")} received too many messages and asks to wait.`,
     recipientRefused: (detail) =>
       `${serviceIn(detail, "The mail server")} cannot deliver to the one chosen to receive.${nameIn(detail) === "telegram" ? " Write to the bot first, or add it to the group." : ""} To correct it: ${run(`destination add ${nameIn(detail)}`)}`,
     templateRefused: (detail) =>
@@ -521,11 +525,11 @@ destination: one answer on each line, in the order of the questions.`,
     mailNotEncrypted: (detail) =>
       `${serviceIn(detail, "The mail server")} did not offer a safe connection, so nothing was sent, not even the password. Check its name and its port, often 465 or 587: ${run("destination add mail")}`,
     serviceFailed: (detail) =>
-      `${serviceIn(detail, "The mail server")} has a problem for now.${nameIn(detail) === "openbot" ? " The computer that runs it may be off, or the routine deleted." : ""} Reminders are tried again by themselves.`,
+      `${serviceIn(detail, "The mail server")} has a problem for now.${nameIn(detail) === "openbot" ? " The computer that runs it may be off, or the routine deleted." : ""}`,
     serviceUnreachable: (detail) =>
-      `${serviceIn(detail, "The mail server")} cannot be reached. Check the Internet connection${nameIn(detail) === "mail" ? " and the name of the server" : ""}. Reminders are tried again by themselves.`,
+      `${serviceIn(detail, "The mail server")} cannot be reached. Check the Internet connection${nameIn(detail) === "mail" ? " and the name of the server" : ""}.`,
     serviceRedirected: (detail) =>
-      `${serviceIn(detail, "The mail server")} asked to send the message to another address, which was not done. Reminders are tried again by themselves.`,
+      `${serviceIn(detail, "The mail server")} asked to send the message to another address, which was not done.`,
   } as Record<ProblemCode, (detail: string) => string>,
 });
 
@@ -799,11 +803,15 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   noSender: `Aucune destination où envoyer : les agents affichent les rappels eux-mêmes. Pour en ajouter une autre : ${run("destination add discord")}, par exemple.`,
   nothingToSend: "Rien à envoyer pour l'instant.",
   messagesSent: (name, count) => `${name} : messages envoyés : ${count}.`,
-  notSent: (name, problem) =>
-    `${name} : un message n'est pas parti. ${problem}`,
+  notSent: (name) => `${name} : un message n'est pas parti.`,
   watching: (minutes) =>
     `Les rappels sont cherchés toutes les ${minutes} minutes, tant que ceci reste ouvert. Pour arrêter : Ctrl+C.`,
   watchBack: "Les rappels fonctionnent de nouveau.",
+  watchResumed:
+    "Ce problème est terminé. Le prochain rappel partira le moment venu.",
+  worksAgain: (name) => `${name} : les rappels fonctionnent de nouveau.`,
+  tryAgain: (name) =>
+    `Une fois la panne réparée, pour réessayer : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,
   watchStopped: "Arrêté. Plus aucun rappel n'est envoyé.",
   signedOut:
     "Effacés de cet ordinateur : le lien du calendrier, la session, la clé Moodle, les dates connues, les rappels, leurs réglages et leurs destinations. Rien n'a été envoyé à Moodle : la session peut y rester valable jusqu'à son expiration. Ce qui donnait accès à une destination peut fonctionner encore : le supprimer là-bas. Si les réglages d'un agent contiennent MOODLE_AGENT_CALENDAR_URL, l'enlever là aussi.",
@@ -955,7 +963,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     destinationRefused: (detail) =>
       `${serviceIn(detail, "Le serveur de mail")} n'accepte pas ce qui y donne accès : c'est faux, remplacé, ou il manque un droit.${nameIn(detail) === "openbot" ? " Il refuse aussi un ordinateur dont l'horloge se trompe de 5 minutes." : ""} Pour le redonner : ${run(`destination add ${nameIn(detail)}`)}`,
     destinationBusy: (detail) =>
-      `${serviceIn(detail, "Le serveur de mail")} a reçu trop de messages et demande d'attendre. Les rappels sont réessayés tout seuls.`,
+      `${serviceIn(detail, "Le serveur de mail")} a reçu trop de messages et demande d'attendre.`,
     recipientRefused: (detail) =>
       `${serviceIn(detail, "Le serveur de mail")} ne peut pas remettre de message au destinataire choisi.${nameIn(detail) === "telegram" ? " Écrire d'abord au bot, ou l'ajouter au groupe." : ""} Pour corriger : ${run(`destination add ${nameIn(detail)}`)}`,
     templateRefused: (detail) =>
@@ -965,11 +973,11 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     mailNotEncrypted: (detail) =>
       `${serviceIn(detail, "Le serveur de mail")} n'a pas proposé de connexion sûre : rien n'a été envoyé, pas même le mot de passe. Vérifier son nom et son port, souvent 465 ou 587 : ${run("destination add mail")}`,
     serviceFailed: (detail) =>
-      `${serviceIn(detail, "Le serveur de mail")} a un problème pour le moment.${nameIn(detail) === "openbot" ? " L'ordinateur qui le fait tourner est peut-être éteint, ou la routine supprimée." : ""} Les rappels sont réessayés tout seuls.`,
+      `${serviceIn(detail, "Le serveur de mail")} a un problème pour le moment.${nameIn(detail) === "openbot" ? " L'ordinateur qui le fait tourner est peut-être éteint, ou la routine supprimée." : ""}`,
     serviceUnreachable: (detail) =>
-      `${serviceIn(detail, "Le serveur de mail")} est injoignable. Vérifier la connexion à Internet${nameIn(detail) === "mail" ? " et le nom du serveur" : ""}. Les rappels sont réessayés tout seuls.`,
+      `${serviceIn(detail, "Le serveur de mail")} est injoignable. Vérifier la connexion à Internet${nameIn(detail) === "mail" ? " et le nom du serveur" : ""}.`,
     serviceRedirected: (detail) =>
-      `${serviceIn(detail, "Le serveur de mail")} a demandé d'envoyer le message à une autre adresse, ce qui n'a pas été fait. Les rappels sont réessayés tout seuls.`,
+      `${serviceIn(detail, "Le serveur de mail")} a demandé d'envoyer le message à une autre adresse, ce qui n'a pas été fait.`,
   },
 });
 

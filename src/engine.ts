@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Search } from "./deliveries.ts";
+import { type Held, nextTry, type Search } from "./deliveries.ts";
 import type { Destination } from "./destinations.ts";
 import { insist } from "./private-file.ts";
 import { Problem } from "./problem.ts";
@@ -20,6 +20,8 @@ export interface Report {
   sent: number;
   /** Why the last one did not. */
   problem: Problem | null;
+  /** What is due there and has not left, now or earlier. */
+  held: Held | null;
 }
 
 export interface Options {
@@ -46,7 +48,7 @@ export async function remind(
 
   async function tell(destination: Destination): Promise<Report> {
     const { name, pauseMs = 0, fits = () => true } = destination;
-    const report: Report = { name, sent: 0, problem: null };
+    const report: Report = { name, sent: 0, problem: null, held: null };
     const compose = (notices: Notice[]) =>
       present.message(calendar.state, notices);
     let left = 0;
@@ -65,6 +67,10 @@ export async function remind(
         },
       );
       if (!booking) break;
+      if ("held" in booking) {
+        report.held = booking.held;
+        break;
+      }
       try {
         await sendInTime(destination, compose(booking.notices), sendTimeoutMs);
       } catch (error) {
@@ -74,6 +80,8 @@ export async function remind(
           signal,
         );
         report.problem = problem;
+        const state = deliveries.state(name);
+        report.held = { problem, nextTry: state && nextTry(state) };
         break;
       }
       // Without this record, it would leave again. Nobody else can book

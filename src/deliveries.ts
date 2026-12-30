@@ -71,6 +71,14 @@ export interface Booking {
   claimedAt: number | null;
 }
 
+/** Something is due there, but it is not the time to try. */
+export interface Held {
+  /** Why the last message did not leave. */
+  problem: Problem | null;
+  /** Null when it will not be tried again before there is something new. */
+  nextTry: number | null;
+}
+
 /** Finds what a destination has not been told yet. */
 export type Search = (
   now: number,
@@ -175,9 +183,9 @@ export class Deliveries {
   }
 
   /**
-   * What to send now, booked for this process only. Null when there is
-   * nothing, when another process is sending, or when the last failure is too
-   * recent. The clock is read once the file is ours.
+   * What to send now, booked for this process only, or why it has to wait.
+   * Null when there is nothing, or when another process is sending. The clock
+   * is read once the file is ours.
    */
   book(
     name: string,
@@ -185,12 +193,11 @@ export class Deliveries {
     clock: () => number,
     alerts: boolean,
     search: Search,
-  ): { notices: Notice[]; claimedAt: number } | null {
+  ): { notices: Notice[]; claimedAt: number } | { held: Held } | null {
     return atomically(this.#db, () => {
       const now = clock();
       const state = this.#open(name, calendar, now, alerts);
       if (!state || isSending(state, now)) return null;
-      if (this.pauseLeft(name, now) > 0) return null;
       const notices = search(
         now,
         state.sinceChange,
@@ -198,7 +205,13 @@ export class Deliveries {
       );
       if (notices.length === 0) return null;
       const isNew = notices.some(({ since }) => since > (state.failedAt ?? 0));
-      if (!isNew && !isRetryDue(state, now)) return null;
+      const left = this.pauseLeft(name, now);
+      const from = isNew || isRetryDue(state, now) ? now : nextTry(state);
+      if (left > 0 || from !== now) {
+        const { problem } = state;
+        const next = from && Math.max(from, now + left);
+        return { held: { problem, nextTry: next } };
+      }
       this.#db
         .prepare(
           "UPDATE destination SET claimed_at = ?, failures = ? WHERE name = ?",

@@ -11,7 +11,7 @@ import { type Messages, messagesFor } from "./messages.ts";
 import { checkKey } from "./moodle-key.ts";
 import { Presentation } from "./presentation.ts";
 import { removeDatabase } from "./private-file.ts";
-import { isPassing, Problem } from "./problem.ts";
+import { isFinal, isPassing, Problem } from "./problem.ts";
 import { askEach, askSecret, untilCancelled } from "./prompt.ts";
 import {
   changeReminderSettings,
@@ -367,13 +367,10 @@ async function remind({ messages, given, say }: Context): Promise<void> {
   for (const { name, sent } of reports) {
     if (sent > 0) say(messages.messagesSent(name, sent));
   }
-  const failures = failuresIn(reports, messages);
-  if (failures) {
-    console.error(failures);
-    process.exitCode = 1;
-  } else if (reports.every(({ sent }) => sent === 0)) {
-    say(messages.nothingToSend);
-  }
+  const waiting = reports.filter(({ held }) => held);
+  for (const report of waiting) console.error(whatWaits(report, messages));
+  if (waiting.length > 0) process.exitCode = 1;
+  else if (reports.every(({ sent }) => sent === 0)) say(messages.nothingToSend);
 }
 
 /** Goes on whatever happens: what is wrong now may be over at the next pass. */
@@ -381,18 +378,13 @@ async function watch({ messages, given, say }: Context): Promise<void> {
   if (given.length > 0) throw new Problem("badUsage");
   say(messages.watching(PASS_EVERY_MIN));
   await untilCancelled(async (signal) => {
-    let trouble = "";
+    const troubles = new Troubles(messages);
     while (!signal.aborted) {
-      const before = trouble;
       try {
-        const reports = await pass(messages, signal);
-        trouble = failuresIn(reports, messages);
-        if (reports.length === 0) trouble = messages.noSender;
+        troubles.look(await pass(messages, signal));
       } catch (error) {
-        trouble = explain(messages, error);
+        troubles.stop(explain(messages, error));
       }
-      // Said once, not at each pass.
-      if (trouble !== before) console.error(trouble || messages.watchBack);
       const wait = PASS_EVERY_MIN * 60_000;
       await sleep(wait, null, { signal }).catch(() => {});
     }
@@ -422,13 +414,72 @@ async function pass(
   );
 }
 
-function failuresIn(reports: Report[], messages: Messages): string {
-  return reports
-    .filter(({ problem }) => problem)
-    .map(({ name, problem }) =>
-      messages.notSent(name, explain(messages, problem)),
-    )
-    .join("\n");
+/**
+ * What `watch` has to say of what is wrong: once, not at each pass. A
+ * destination only works again once a message has reached it.
+ */
+class Troubles {
+  readonly #messages: Messages;
+  /** What keeps every reminder from leaving. */
+  #stopped = "";
+  /** What was said of each destination that failed. */
+  readonly #failing = new Map<string, string>();
+
+  constructor(messages: Messages) {
+    this.#messages = messages;
+  }
+
+  stop(trouble: string): void {
+    if (trouble !== this.#stopped) console.error(trouble);
+    this.#stopped = trouble;
+  }
+
+  look(reports: Report[]): void {
+    const { noSender, worksAgain, watchBack, watchResumed } = this.#messages;
+    const failing = this.#failing;
+    for (const name of failing.keys()) {
+      if (!reports.some((report) => report.name === name)) failing.delete(name);
+    }
+    if (reports.length === 0) {
+      this.stop(noSender);
+      return;
+    }
+    const wasStopped = this.#stopped !== "";
+    this.#stopped = "";
+    for (const report of reports) {
+      const { name, sent, held } = report;
+      if (held) {
+        const isOver = held.nextTry === null;
+        const said = `${held.problem?.code} ${held.problem?.detail} ${isOver}`;
+        if (wasStopped || said !== failing.get(name)) {
+          console.error(whatWaits(report, this.#messages));
+        }
+        failing.set(name, said);
+      } else if (sent > 0 && failing.delete(name)) {
+        console.error(worksAgain(name));
+      }
+    }
+    if (wasStopped && failing.size === 0) {
+      const isBack = reports.some(({ sent }) => sent > 0);
+      console.error(isBack ? watchBack : watchResumed);
+    }
+  }
+}
+
+/** Why something due has not left, and when it can. */
+function whatWaits({ name, held }: Report, messages: Messages): string {
+  const zone = readTimeZone(process.env);
+  const present = new Presentation(messages, zone, Date.now());
+  const { problem = null, nextTry = null } = held ?? {};
+  const next = nextTry === null ? "" : present.date(nextTry);
+  if (!problem) return messages.leftAlone(name, next);
+  return [
+    messages.notSent(name),
+    next ? messages.nextTry(next) : messages.noMoreTries,
+    explain(messages, problem),
+    // A refusal already says how to correct it.
+    ...(next || isFinal(problem) ? [] : [messages.tryAgain(name)]),
+  ].join(" ");
 }
 
 async function signout(context: Context): Promise<void> {
