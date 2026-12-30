@@ -35,6 +35,8 @@ const LOOK_EVERY_MS = 2_000;
 /** The first pass reads the calendar, and may wait for a slow service. */
 const START_MS = 90_000;
 const STOP_MS = 45_000;
+/** A stop that lasts more than this waits for a reminder that is leaving. */
+const QUICK_STOP_MS = 1_000;
 
 /** The folders of the system, that say where our files are. */
 const FOLDERS = ["HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA"];
@@ -139,7 +141,7 @@ async function firstPass(
 export type Stop = "done" | "none" | "unsure";
 
 export async function turnOff(
-  { paths }: Pick<Context, "paths">,
+  { messages, paths, say }: Pick<Context, "messages" | "paths" | "say">,
   startup: Startup = systemStartup(paths),
 ): Promise<Stop> {
   const file = paths.autostartFile;
@@ -150,17 +152,22 @@ export async function turnOff(
     const { node = "", program = "" } = readAutostart(file) ?? {};
     writeAutostart(file, { id: "", node, program, env: {} });
   }
-  // Our file may have been deleted by hand: the system does not know that.
-  const isKnown = isOurs || (await startup.isKnown());
-  const hasAnswered = isKnown ? await startup.uninstall() : isKnown !== null;
-  const deadline = Date.now() + STOP_MS;
-  while (isRunning(file)) {
-    if (Date.now() > deadline) throw new Problem("storeBusy", file);
-    await sleep(200);
+  const slow = setTimeout(() => say(messages.autostartEnds), QUICK_STOP_MS);
+  try {
+    // Our file may have been deleted by hand: the system does not know that.
+    const isKnown = isOurs || (await startup.isKnown());
+    const hasAnswered = isKnown ? await startup.uninstall() : isKnown !== null;
+    const deadline = Date.now() + STOP_MS;
+    while (isRunning(file)) {
+      if (Date.now() > deadline) throw new Problem("storeBusy", file);
+      await sleep(200);
+    }
+    removeAutostart(file);
+    if (!hasAnswered) return "unsure";
+    return isKnown ? "done" : "none";
+  } finally {
+    clearTimeout(slow);
   }
-  removeAutostart(file);
-  if (!hasAnswered) return "unsure";
-  return isKnown ? "done" : "none";
 }
 
 /** Windows shows a window for a program of the terminal: this one has none. */

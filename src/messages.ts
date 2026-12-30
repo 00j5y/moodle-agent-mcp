@@ -424,6 +424,8 @@ destination: one answer on each line, in the order of the questions.`,
   watchStopped: "Stopped. No reminder is sent any more.",
   autostartStarts:
     "Starting the reminders. A first pass is made: up to a minute or so.",
+  autostartEnds:
+    "Stopping the reminders. One that is leaving is not cut: 30 seconds or so at most.",
   autostartOn: (date: string) =>
     `Done: reminders leave without a window, and start again each time you log in to this computer. First pass: ${date}. To stop: ${run("autostart off")}`,
   autostartOff:
@@ -994,6 +996,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   watchStopped: "Arrêté. Plus aucun rappel n'est envoyé.",
   autostartStarts:
     "Démarrage des rappels. Un premier passage a lieu : une minute environ au plus.",
+  autostartEnds:
+    "Arrêt des rappels. Celui qui part n'est pas coupé : 30 secondes environ au plus.",
   autostartOn: (date) =>
     `Terminé : les rappels partent sans fenêtre, et redémarrent à chaque ouverture de votre session sur cet ordinateur. Premier passage : ${date}. Pour arrêter : ${run("autostart off")}`,
   autostartOff:

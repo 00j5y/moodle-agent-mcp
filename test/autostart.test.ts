@@ -73,7 +73,7 @@ test(
     assert.ok(isThere(pid));
 
     const over = await off();
-    assert.match(over, /^Stopped, and removed from what this computer starts/);
+    assert.match(over, /^Stopped, and removed from what this computer starts/m);
     assert.equal(isThere(pid), false);
     assertNothingLeft();
     assert.match(await status(), /Automatic start: off\./);

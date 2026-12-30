@@ -12,10 +12,13 @@ import {
   on,
   onLinux,
   ready,
+  services,
   status,
   systemd,
 } from "./autostart-home.ts";
-import { home } from "./reminder-home.ts";
+import { preloaded } from "./fast-clock.ts";
+import { add, age, home } from "./reminder-home.ts";
+import { HOUR } from "./reminders.ts";
 import { until } from "./system.ts";
 
 /** Starts a command, whose text can be read before its end. */
@@ -105,5 +108,39 @@ test(
     await off();
     assertNothingLeft();
     assert.equal(existsSync(held), false);
+  },
+);
+
+/** Loaded before the program: a service has 4 seconds, not 30, to answer. */
+const PATIENT = `
+import timers from "node:timers/promises";
+import { syncBuiltinESMExports } from "node:module";
+const sleep = timers.setTimeout;
+timers.setTimeout = (ms, ...rest) => sleep(ms === 30_000 ? 4_000 : ms, ...rest);
+syncBuiltinESMExports();`;
+
+test(
+  "a stop says that it waits for a reminder that leaves, without a cut",
+  onLinux,
+  async () => {
+    await ready();
+    const patient = `${services.env.NODE_OPTIONS} ${preloaded(PATIENT)}`;
+    systemd.give({ ...services.env, NODE_OPTIONS: patient });
+    await on();
+    systemd.user("logout");
+    add("TP1", 5 * HOUR);
+    age();
+    services.trouble("telegram", "hangs");
+    systemd.user("login");
+    await until(() => services.received.length > 0, "the reminder");
+    const [sent] = services.received;
+    const leaving = begin(["signout"]);
+    await until(() => /is not cut: 30 seconds/.test(leaving.said), "a word");
+    assert.equal(sent?.gaveUp, false, "still leaving");
+    assert.doesNotMatch(leaving.said, /Erased/);
+    assert.equal(await leaving.code, 0, leaving.said);
+    assert.equal(sent?.gaveUp, true, "the time it had is over");
+    assert.match(leaving.said, /Erased from this computer/);
+    assertNothingLeft();
   },
 );
