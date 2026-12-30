@@ -24,7 +24,8 @@ interface Property {
 }
 
 const DAY_MS = 86_400_000;
-const LINE = /^([\w-]+)((?:;(?:"[^"]*"|[^":])*)?):(.*)$/;
+// "s": a value pasted from a web page can hold other marks of a new line.
+const LINE = /^([\w-]+)((?:;(?:"[^"]*"|[^":])*)?):(.*)$/s;
 const DATE = /^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)(Z?))?$/;
 /** Moodle writes each date of a series apart and never sends these. */
 const RECURRENCE = ["RRULE", "RDATE", "RECURRENCE-ID"];
