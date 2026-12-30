@@ -1,4 +1,5 @@
 import type { MoodleFile } from "./course-model.ts";
+import { Problem } from "./problem.ts";
 import type { MoodleSite } from "./site.ts";
 
 /** Where teachers' files are. Never what students or forums hold. */
@@ -52,7 +53,13 @@ export function fileAt(
   };
 }
 
-/** Where to ask for it. A key needs another address than a session. */
+/**
+ * Where to ask for it. A key needs another address than a session.
+ *
+ * The file comes from the program that reads the pages, which a page could
+ * have taken control of. So it is checked again here, before any request: its
+ * path must still be the one of a teacher's file, once the address is written.
+ */
 export function addressOf(
   site: MoodleSite,
   { path, isInQuery }: MoodleFile,
@@ -60,9 +67,21 @@ export function addressOf(
 ): URL {
   const script = `${token ? "/webservice" : ""}/pluginfile.php`;
   const url = site.page(isInQuery ? script : script + path);
-  if (isInQuery) url.searchParams.set("file", decodeURIComponent(path));
+  if (isInQuery) url.searchParams.set("file", decoded(path));
+  const isFile = Object.keys(AREAS).some(
+    (type) => fileAt(site, type, url.href)?.path === path,
+  );
+  if (!isFile) throw new Problem("pageUnknown");
   if (token) url.searchParams.set("token", token);
   return url;
+}
+
+function decoded(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return "";
+  }
 }
 
 /** A number in the query of an address. */

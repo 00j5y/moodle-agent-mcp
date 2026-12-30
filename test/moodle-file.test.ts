@@ -15,6 +15,11 @@ test("knows the files that teachers give", () => {
     ],
     ["folder", "/7/mod_folder/content/0/Semaine%201/a.txt", "Semaine 1/a.txt"],
     ["assign", "/7/mod_assign/introattachment/0/a.txt", "a.txt"],
+    [
+      "page",
+      "/7/mod_page/content/0/%25%20%5B1%5D%20%26%20l'%C3%A9t%C3%A9%2B~%3F%23(2)!.pdf",
+      "% [1] & l'été+~?#(2)!.pdf",
+    ],
   ];
   for (const [type, path, name] of known) {
     const file = fileAt(site, type, `${files}${path}?forcedownload=1`);
@@ -63,5 +68,34 @@ test("refuses any other address", () => {
     "not an address",
   ]) {
     assert.equal(fileAt(site, "resource", address), null, address);
+  }
+});
+
+const FORGED = [
+  "/../login/logout.php?sesskey=abc",
+  "/../login/logout.php",
+  "/7/mod_resource/content/3/../../../../../login/logout.php",
+  "/7/mod_resource/content/3/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/my/a.pdf",
+  "/../webservice/rest/server.php?wsfunction=core_user_update_users",
+  "/../../pluginfile.php/7/mod_resource/content/3/a.pdf",
+  "/7/assignsubmission_file/submission_files/1/a.pdf",
+  "/7/mod_resource/content/3/a.pdf?token=abc",
+  "/7/mod_resource/content/3/a.pdf#b",
+  "/7/mod_resource/content/3/%E0%A4%A",
+  "@moodle.example.com/7/mod_resource/content/3/a.pdf",
+  "",
+];
+
+test("an address is never written from a path that leads elsewhere", () => {
+  for (const path of FORGED) {
+    for (const isInQuery of [false, true]) {
+      for (const token of [undefined, "abc"]) {
+        assert.throws(
+          () => addressOf(site, { name: "a.pdf", path, isInQuery }, token),
+          { code: "pageUnknown" },
+          `${path} ${isInQuery}`,
+        );
+      }
+    }
   }
 });
