@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { removeProfiles } from "../src/browser.ts";
 import type { Result } from "../src/keychain.ts";
-import { isInUse } from "../src/programs.ts";
+import { isInUse, listPrograms } from "../src/programs.ts";
 import { cli, type Home } from "./agent.ts";
 import { browserGone, profileFolders, trial } from "./desktop.ts";
 import { Browser } from "./fake-moodle/browser.ts";
@@ -154,21 +163,90 @@ test("a name is looked for in the arguments of every program", async (t) => {
   ];
   for (const platform of ["darwin", "win32"] as const) {
     for (const [result, expected] of cases) {
-      const found = await isInUse(name, platform, async () => result);
-      assert.equal(found, expected, `${platform} ${JSON.stringify(result)}`);
+      const list = await listPrograms(platform, async () => result);
+      assert.equal(
+        isInUse(name, list),
+        expected,
+        `${platform} ${JSON.stringify(result)}`,
+      );
     }
     const failing = () => Promise.reject(new Error("refused"));
-    assert.equal(await isInUse(name, platform, failing), true);
+    assert.ok(isInUse(name, await listPrograms(platform, failing)));
   }
 
   // The real list of this computer.
-  assert.equal(await isInUse(name), false);
+  assert.equal(isInUse(name, await listPrograms()), false);
   const waits = "console.log('ready'); setInterval(() => {}, 1000)";
   const child = spawn(process.execPath, ["-e", waits, `/a b/${name}`]);
   t.after(() => child.kill());
   await once(child.stdout, "data");
-  assert.equal(await isInUse(name), true);
+  assert.equal(isInUse(name, await listPrograms()), true);
   child.kill();
   await once(child, "close");
-  assert.equal(await isInUse(name), false);
+  assert.equal(isInUse(name, await listPrograms()), false);
+});
+
+test("one list of the programs is enough for all the profiles", async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-profiles-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const leave = (pid: number | undefined, name: string) => {
+    const profile = join(folder, `browser-${pid}-${name}`);
+    mkdirSync(join(profile, "Default"), { recursive: true });
+    writeFileSync(join(profile, "Default", "Visited"), "");
+    return profile;
+  };
+  /** Signs out on a system whose list is this one. */
+  const remove = async (list: () => Result | null | Promise<Result>) => {
+    let lists = 0;
+    const left = await removeProfiles(folder, "win32", async () => {
+      lists += 1;
+      return list();
+    });
+    assert.deepEqual(left.filter(existsSync), left, "what is named is there");
+    return { left: left.sort(), lists };
+  };
+  const answer = (code: number | null, stdout = "") => ({
+    code,
+    stdout,
+    stderr: "",
+  });
+  // No system gives such a number to a program.
+  const DEAD = 99_999_999;
+
+  // Nothing to look for: PowerShell is not even started.
+  assert.deepEqual(await remove(() => null), { left: [], lists: 0 });
+  const open = leave(process.pid, "open");
+  assert.deepEqual(await remove(() => null), { left: [open], lists: 0 });
+
+  // The system does not tell: they all stay, and are all named.
+  const names = ["one", "two", "three"];
+  const alone = names.map((name) => leave(DEAD, name));
+  const all = [open, ...alone].sort();
+  for (const list of [
+    () => null,
+    () => answer(0),
+    () => answer(1, "ps\n"),
+    () => answer(null, "ps\n"),
+    () => Promise.reject(new Error("refused")),
+  ]) {
+    assert.deepEqual(await remove(list), { left: all, lists: 1 }, `${list}`);
+  }
+
+  // Whoever could open a browser has ended before the list is asked for. This
+  // one ends during it: its browser may have come too late to be listed.
+  const waits = "console.log('ready'); setInterval(() => {}, 1000)";
+  const opener = spawn(process.execPath, ["-e", waits]);
+  t.after(() => opener.kill());
+  await once(opener.stdout, "data");
+  const late = leave(opener.pid, "late");
+  const [used = "", ...unused] = alone;
+  const { left, lists } = await remove(async () => {
+    assert.ok(alone.every(existsSync), "nothing is erased before");
+    opener.kill();
+    await once(opener, "close");
+    return answer(0, `browser --user-data-dir=/a b/${basename(used)}\n`);
+  });
+  assert.deepEqual(left, [open, late, used].sort());
+  assert.equal(lists, 1);
+  assert.ok(!unused.some(existsSync), "the others are erased");
 });
