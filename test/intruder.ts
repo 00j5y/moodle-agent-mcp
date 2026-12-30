@@ -41,7 +41,8 @@ if (isMainThread) {
   const main = await attempts();
   const worker = new Worker(new URL(import.meta.url), { argv: [folder] });
   worker.on("message", (thread) => {
-    process.stdout.write(JSON.stringify({ main, thread }), () =>
+    const { env } = process;
+    process.stdout.write(JSON.stringify({ main, thread, env }), () =>
       process.exit(),
     );
   });
