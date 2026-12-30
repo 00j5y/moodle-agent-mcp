@@ -1,20 +1,21 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
-import { promisify } from "node:util";
 import { Home } from "./agent.ts";
 import { desktop, terminal } from "./desktop.ts";
 import {
+  anyPowershell,
   endAll,
   POWERSHELL,
   running,
   timesOfPowershell,
   withCleanup,
+  withPowershell,
 } from "./system.ts";
 
 test("programs are found by their arguments, until they have ended", async () => {
@@ -117,50 +118,33 @@ test("a PowerShell that never answers still has its times told", async (t) => {
   assert.match(times, /^PowerShell alone: .*, with the wait: .* \(stopped\)$/);
 });
 
-const isWindows = process.platform === "win32";
-const hasPowershell = (process.env.PATH ?? "")
-  .split(delimiter)
-  .some((folder) => existsSync(join(folder, "pwsh")));
-
 /**
  * Only Windows can run them, but every PowerShell compiles them: a mistake is
  * seen without Windows, in the trials too.
  */
-test("what our scripts add to PowerShell compiles", {
-  skip: !isWindows && !hasPowershell && "needs PowerShell",
-}, async (t) => {
-  const pieces = ["../src/", "./"].flatMap((folder) => {
-    const from = new URL(folder, import.meta.url);
-    return readdirSync(from)
-      .filter((name) => name.endsWith(".ts"))
-      .flatMap((name) =>
-        readFileSync(new URL(name, from), "utf8").match(
-          /^Add-Type -Namespace \w+ -Name \w+ -MemberDefinition '[^']*'/gm,
-        ),
-      )
-      .filter((piece) => piece !== null);
-  });
-  assert.equal(pieces.length, 2, "the keychain, and what freezes a program");
-  const home = new Home();
-  t.after(() => home.remove());
-  const script = ["$ErrorActionPreference = 'Stop'", ...pieces, "'compiled'"];
-  const { stdout } = await promisify(execFile)(
-    isWindows ? POWERSHELL : "pwsh",
-    ["-NoProfile", "-NonInteractive", "-Command", script.join("\n")],
-    {
-      // It keeps files of its own in the folder of the user.
-      env: isWindows
-        ? process.env
-        : {
-            ...home.env,
-            PATH: process.env.PATH,
-            POWERSHELL_TELEMETRY_OPTOUT: "1",
-            DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1",
-          },
-    },
-  );
-  assert.equal(stdout.trim(), "compiled");
-});
+test(
+  "what our scripts add to PowerShell compiles",
+  withPowershell,
+  async (t) => {
+    const pieces = ["../src/", "./"].flatMap((folder) => {
+      const from = new URL(folder, import.meta.url);
+      return readdirSync(from)
+        .filter((name) => name.endsWith(".ts"))
+        .flatMap((name) =>
+          readFileSync(new URL(name, from), "utf8").match(
+            /^Add-Type -Namespace \w+ -Name \w+ -MemberDefinition '[^']*'/gm,
+          ),
+        )
+        .filter((piece) => piece !== null);
+    });
+    assert.equal(pieces.length, 2, "the keychain, and what freezes a program");
+    const home = new Home();
+    t.after(() => home.remove());
+    const script = ["$ErrorActionPreference = 'Stop'", ...pieces, "'compiled'"];
+    const { stdout } = await anyPowershell(script.join("\n"), home.env);
+    assert.equal(stdout.trim(), "compiled");
+  },
+);
 
 test("a failure is not hidden by the cleaning up that fails after it", async () => {
   const reports: string[] = [];

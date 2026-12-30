@@ -53,6 +53,7 @@ export async function autostart(context: Context): Promise<void> {
   if (action !== "off") throw new Problem("badUsage");
   const stop = await turnOff(context);
   if (stop === "unsure") throw new Problem("autostartUnsure");
+  if (stop === "other") return say(messages.autostartNotOurs);
   say(stop === "done" ? messages.autostartOff : messages.autostartWasOff);
 }
 
@@ -90,10 +91,10 @@ export async function turnOn(context: Context): Promise<void> {
 async function startAnew(context: Context): Promise<LastPass> {
   const { messages, paths } = context;
   const startup = systemStartup(paths);
-  // The one of another copy of this program, or of an older Node.js. Even when
-  // it is not of our folder, there is only one. A system that does not answer
-  // says so below.
-  if ((await turnOff(context, startup)) === "none") await startup.uninstall();
+  // The one of an older Node.js, or of another copy of this program: ours takes
+  // its place, since there is only one. A system that does not answer says so
+  // below.
+  await turnOff(context, startup, true);
   const file = paths.autostartFile;
   const autostart = describeThis(messages.locale.startsWith("fr"));
   try {
@@ -138,16 +139,20 @@ async function firstPass(
   }
 }
 
-/** Unsure when the system does not say whether it still starts it. */
-export type Stop = "done" | "none" | "unsure";
+/**
+ * Other when the system starts the reminders of another installation: they are
+ * left as they are. Unsure when it does not say whether it still starts ours.
+ */
+export type Stop = "done" | "none" | "other" | "unsure";
 
 export async function turnOff(
   { messages, paths, say }: Pick<Context, "messages" | "paths" | "say">,
   startup: Startup = systemStartup(paths),
+  takesPlace = false,
 ): Promise<Stop> {
   const file = paths.autostartFile;
-  const isOurs = readText(file) !== null;
-  if (isOurs) {
+  const wasOn = readText(file) !== null;
+  if (wasOn) {
     // From here on, what runs stops by itself, and nothing can start again,
     // even if the system refuses the rest.
     const { node = "", program = "" } = readAutostart(file) ?? {};
@@ -155,17 +160,21 @@ export async function turnOff(
   }
   const slow = setTimeout(() => say(messages.autostartEnds), QUICK_STOP_MS);
   try {
-    // Our file may have been deleted by hand: the system does not know that.
-    const isKnown = isOurs || (await startup.isKnown());
-    const hasAnswered = isKnown ? await startup.uninstall() : isKnown !== null;
+    // Our file proves nothing: it may have been deleted by hand, or another
+    // installation may have taken our place since.
+    const owner = takesPlace ? "ours" : await startup.owner();
+    const hasAnswered =
+      owner === "ours" ? await startup.uninstall() : owner !== null;
     const deadline = Date.now() + STOP_MS;
     while (isRunning(file)) {
       if (Date.now() > deadline) throw new Problem("storeBusy", file);
       await sleep(200);
     }
+    startup.forget();
     removeAutostart(file);
     if (!hasAnswered) return "unsure";
-    return isKnown ? "done" : "none";
+    if (owner === "other") return "other";
+    return wasOn || owner === "ours" ? "done" : "none";
   } finally {
     clearTimeout(slow);
   }

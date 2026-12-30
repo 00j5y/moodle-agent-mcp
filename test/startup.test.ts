@@ -9,7 +9,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { turnOff } from "../src/autostart.ts";
+import { writeAutostart } from "../src/autostart-files.ts";
 import type { Result } from "../src/keychain.ts";
+import { messagesFor } from "../src/messages.ts";
 import { Problem } from "../src/problem.ts";
 import { readPaths } from "../src/settings.ts";
 import { type Startup, systemStartup } from "../src/startup.ts";
@@ -116,6 +119,7 @@ test(
   "on Linux, links to a file that is gone are found and removed",
   withLinks,
   async () => {
+    const { folder: data } = readPaths(home.env);
     // The system may not have our variables: it then reads the usual folder.
     for (const folder of [
       process.env.XDG_CONFIG_HOME ?? "",
@@ -123,12 +127,13 @@ test(
     ]) {
       const wants = join(folder, "systemd", "user", "default.target.wants");
       mkdirSync(wants, { recursive: true });
-      const ours = ["..", "."].map((part) =>
-        join(wants, part, "moodle-agent-mcp.service"),
-      );
-      const other = join(wants, "moodle-agent-mcp-2.service");
-      for (const link of [...ours, other]) symlinkSync("/gone/service", link);
-      assert.equal(await on("linux").isKnown(), true);
+      const unit = join(data, "moodle-agent-mcp.service");
+      symlinkSync(unit, join(wants, "..", "moodle-agent-mcp.service"));
+      // Some versions make this one lead to the first.
+      const next = "../moodle-agent-mcp.service";
+      symlinkSync(next, join(wants, "moodle-agent-mcp.service"));
+      symlinkSync(unit, join(wants, "moodle-agent-mcp-2.service"));
+      assert.equal(await on("linux").owner(), "ours");
       // What the true one says once the file is gone.
       answer = ({ args }) =>
         args.includes("is-enabled")
@@ -137,40 +142,83 @@ test(
       calls = [];
       assert.equal(await on("linux").uninstall(), true);
       assert.ok(said().includes("--user stop moodle-agent-mcp.service"));
-      assert.equal(await on("linux").isKnown(), false);
+      assert.equal(await on("linux").owner(), "none");
       assert.deepEqual(readdirSync(wants), ["moodle-agent-mcp-2.service"]);
     }
   },
 );
 
-test("what the system still knows is asked to the system", async () => {
-  const { autostartFile } = readPaths(home.env);
-  for (const [stdout, known] of [
-    ["ours\r\n", true],
-    ["other\r\n", false],
-    ["none\r\n", false],
-  ] as const) {
-    answer = () => ({ stdout });
-    assert.equal(await on("win32").isKnown(), known, stdout);
-    assert.deepEqual(JSON.parse(calls.at(-1)?.input ?? ""), {
-      file: autostartFile,
-    });
+test("whose reminders start is asked to the system", async () => {
+  const { autostartFile, folder } = readPaths(home.env);
+  for (const owner of ["ours", "other", "none"] as const) {
+    answer = () => ({ stdout: `${owner}\r\n` });
+    assert.equal(await on("win32").owner(), owner);
+    const { args, input } = calls.at(-1) ?? { args: [], input: "" };
+    assert.deepEqual(JSON.parse(input), { file: `"${autostartFile}"` });
+    // Run for true by `scheduled-task.test.ts`, where there is a PowerShell.
+    assert.match(
+      args.at(-1) ?? "",
+      /IndexOf\(\$given\.file, \[StringComparison\]::OrdinalIgnoreCase\)\nif \(\$found -ge 0\) \{ 'ours' \} else \{ 'other' \}$/,
+    );
   }
-  assert.equal(await on("darwin").isKnown(), false);
+  assert.equal(await on("darwin").owner(), "none");
+  await on("darwin").install({ ...STARTED, file: autostartFile });
+  assert.equal(await on("darwin").owner(), "ours");
   await on("darwin").install(STARTED);
-  assert.equal(await on("darwin").isKnown(), true);
+  assert.equal(await on("darwin").owner(), "other");
+  // It reads a folder that we do not know.
+  for (const [path, owner] of [
+    [join(folder, "moodle-agent-mcp.service"), "ours"],
+    ["/data/other/moodle-agent-mcp.service", "other"],
+    ["", "none"],
+  ] as const) {
+    answer = () => ({ stdout: `${path}\n` });
+    assert.equal(await on("linux").owner(), owner);
+  }
   // Without an answer, nothing is sure.
   for (const silent of [null, { code: null }] as const) {
     answer = () => silent;
-    assert.equal(await on("win32").isKnown(), null);
+    assert.equal(await on("win32").owner(), null);
     for (const platform of ["win32", "darwin"] as const) {
       assert.equal(await on(platform).uninstall(), false, platform);
     }
   }
   answer = () => ({ code: 1, stderr: "Failed to connect to bus: No medium" });
   assert.equal(await on("linux").uninstall(), false);
+  assert.equal(await on("linux").owner(), "none", "it was never asked to");
   answer = () => null;
   assert.equal(await on("linux").uninstall(), true, "no systemd, no start");
+});
+
+test("a stop leaves the reminders of another installation", async () => {
+  const paths = readPaths(home.env);
+  const stop = (platform: NodeJS.Platform, takesPlace = false) => {
+    // What our own start left here, before the other one took its place.
+    writeAutostart(paths.autostartFile, { id: "1", ...STARTED, env: {} });
+    calls = [];
+    const messages = messagesFor("en", (name) => name);
+    const context = { messages, paths, say: () => {} };
+    return turnOff(context, on(platform), takesPlace);
+  };
+  const removal = /bootout|Unregister|disable|stop/;
+  for (const platform of ["darwin", "win32", "linux"] as const) {
+    answer = ({ args }) => {
+      if (args[0] === "print") return { code: 113 };
+      const isAsked = !removal.test(args.join(" "));
+      return isAsked
+        ? { stdout: platform === "linux" ? "/data/other.service" : "other" }
+        : {};
+    };
+    if (platform === "darwin") await on(platform).install(STARTED);
+    const before = home.files().filter((path) => path.endsWith(".plist"));
+    assert.equal(await stop(platform), "other", platform);
+    assert.doesNotMatch(said().join("\n"), removal, platform);
+    assert.deepEqual(home.files(), before, "ours alone is erased");
+    // To start ours, it has to go.
+    await stop(platform, true);
+    assert.match(said().join("\n"), removal, platform);
+    assert.deepEqual(home.files(), [], platform);
+  }
 });
 
 test("on macOS, an agent of this user holds the exact paths", async () => {

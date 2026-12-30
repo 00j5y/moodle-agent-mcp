@@ -116,6 +116,9 @@ if (action === "enable") {
 } else if (action === "is-enabled") {
   console.info(known ? "enabled" : "not-found");
   process.exit(known ? 0 : 4);
+} else if (action === "show") {
+  // Only its file is asked for: where it found it, and not where that leads.
+  console.info(known);
 } else if (action === "login") {
   // Not in the true one: the user opens a session.
   if (known) start(known);

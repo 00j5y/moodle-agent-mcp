@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { readdirSync, readFileSync, readlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { LIST } from "../src/programs.ts";
@@ -79,6 +79,43 @@ export const POWERSHELL = join(
   process.env.SystemRoot ?? "C:\\Windows",
   "System32\\WindowsPowerShell\\v1.0\\powershell.exe",
 );
+
+const isWindows = process.platform === "win32";
+
+/** For what every PowerShell can run, even that of another system. */
+export const withPowershell = {
+  skip:
+    !isWindows &&
+    !(process.env.PATH ?? "")
+      .split(delimiter)
+      .some((folder) => existsSync(join(folder, "pwsh"))) &&
+    "needs PowerShell",
+};
+
+/** Runs it there, or in the one of Windows. Outside, it writes in this home. */
+export function anyPowershell(
+  script: string,
+  home: NodeJS.ProcessEnv,
+  input = "",
+): Promise<{ stdout: string }> {
+  const given = execute(
+    isWindows ? POWERSHELL : "pwsh",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    {
+      windowsHide: true,
+      env: isWindows
+        ? process.env
+        : {
+            ...home,
+            PATH: process.env.PATH,
+            POWERSHELL_TELEMETRY_OPTOUT: "1",
+            DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1",
+          },
+    },
+  );
+  given.child.stdin?.end(input);
+  return given;
+}
 
 /**
  * How long PowerShell takes to start, then to start and do this, for a program

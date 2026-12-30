@@ -111,6 +111,7 @@ async function signout(context: Context): Promise<void> {
     say(messages.keyLeft);
   }
   if (startup.status === "rejected") throw startup.reason;
+  if (startup.value === "other") say(messages.autostartNotOurs);
   if (startup.value === "unsure") throw new Problem("autostartUnsure");
   if (profiles.status === "fulfilled" && profiles.value.length > 0) {
     throw new Problem("profileLeft", profiles.value.join(", "));

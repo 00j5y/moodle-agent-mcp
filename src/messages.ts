@@ -431,6 +431,8 @@ destination: one answer on each line, in the order of the questions.`,
   autostartOff:
     "Stopped, and removed from what this computer starts. Reminders no longer leave by themselves.",
   autostartWasOff: "Reminders did not start by themselves: nothing to stop.",
+  autostartNotOurs:
+    "This computer starts the reminders of another installation of this program: they were left as they are. Here, nothing starts by itself any more.",
   autostartIsOff: `Automatic start: off. To send reminders without a window left open: ${run("autostart on")}`,
   autostartRuns: "Automatic start: on, and running.",
   autostartStopped: `Automatic start: on, but not running now. It starts when you log in to this computer. To start it now: ${run("autostart on")}`,
@@ -1006,6 +1008,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     "Arrêté, et enlevé de ce que cet ordinateur démarre. Les rappels ne partent plus tout seuls.",
   autostartWasOff:
     "Les rappels ne démarraient pas tout seuls : rien à arrêter.",
+  autostartNotOurs:
+    "Cet ordinateur démarre les rappels d'une autre installation de ce programme : ils n'ont pas été touchés. Ici, plus rien ne démarre tout seul.",
   autostartIsOff: `Démarrage automatique : désactivé. Pour envoyer les rappels sans fenêtre ouverte : ${run("autostart on")}`,
   autostartRuns: "Démarrage automatique : activé, et en marche.",
   autostartStopped: `Démarrage automatique : activé, mais pas en marche. Il démarre à l'ouverture de votre session sur cet ordinateur. Pour le démarrer maintenant : ${run("autostart on")}`,

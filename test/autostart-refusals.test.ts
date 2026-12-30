@@ -16,23 +16,9 @@ import {
   status,
   systemd,
 } from "./autostart-home.ts";
-import { preloaded } from "./fast-clock.ts";
+import { HURRIED, preloaded } from "./fast-clock.ts";
 import { home } from "./reminder-home.ts";
 import { until } from "./system.ts";
-
-/** Loaded before the command: a wait for something else lasts no time. */
-const HURRIED = `
-import timers from "node:timers/promises";
-import { syncBuiltinESMExports } from "node:module";
-const now = Date.now;
-const sleep = timers.setTimeout;
-let skipped = 0;
-Date.now = () => now() + skipped;
-timers.setTimeout = (ms, ...rest) => {
-  if (ms === 200) skipped += 10_000;
-  return sleep(ms, ...rest);
-};
-syncBuiltinESMExports();`;
 
 test("nothing starts before there is something to send", onLinux, async () => {
   assert.match(await home.fail(["autostart", "on"]), /calendar/);

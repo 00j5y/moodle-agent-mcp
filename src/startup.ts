@@ -1,8 +1,14 @@
-import { existsSync, lstatSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { POWERSHELL, type Result, type Run, runProgram } from "./keychain.ts";
-import { createPrivately, fileProblem } from "./private-file.ts";
+import { createPrivately, fileProblem, readText } from "./private-file.ts";
 import { Problem } from "./problem.ts";
 import { configFolder, homeFolder, type Paths } from "./settings.ts";
 
@@ -19,6 +25,12 @@ export interface Started {
 }
 
 /**
+ * Whose reminders the system starts. There is only one of them for a user, who
+ * may have our program in several places, or with other folders.
+ */
+export type Owner = "ours" | "other" | "none";
+
+/**
  * What starts a program when this user logs in to the computer. It never needs
  * the rights of an administrator, and never sees a secret.
  */
@@ -26,15 +38,17 @@ export interface Startup {
   /** Starts it now too. */
   install(started: Started): Promise<void>;
   /**
-   * Whether the system would start it, even when our own files are gone. Null
-   * when it does not answer.
+   * Ours is what leads to our folder, even when our own files are gone. Null
+   * when the system does not answer.
    */
-  isKnown(): Promise<boolean | null>;
+  owner(): Promise<Owner | null>;
   /**
-   * Stops it too, where the system can. Does nothing when it is not there.
-   * Returns false when the system does not answer.
+   * Stops it too, where the system can, whoever its owner is. Does nothing when
+   * it is not there. Returns false when the system does not answer.
    */
   uninstall(): Promise<boolean>;
+  /** Erases what is of our folder alone, without a word to the system. */
+  forget(): void;
 }
 
 export function systemStartup(
@@ -42,7 +56,7 @@ export function systemStartup(
   platform: NodeJS.Platform = process.platform,
   run: Run = runProgram,
 ): Startup {
-  if (platform === "darwin") return launchAgent(run);
+  if (platform === "darwin") return launchAgent(autostartFile, run);
   if (platform === "win32") return scheduledTask(autostartFile, run);
   return systemdService(join(folder, `${NAME}.service`), run);
 }
@@ -61,6 +75,7 @@ function systemdService(unit: string, run: Run): Startup {
         join(folder, "systemd", "user", part, service),
       ),
   );
+  const isOurs = (path: string) => endOf(path) === unit;
   return {
     async install({ node, program, file }) {
       // Its `:` keeps every `$` as it is. Through a shell, since systemd takes no
@@ -89,7 +104,20 @@ WantedBy=default.target
       }
       accept("systemctl", result);
     },
-    isKnown: async () => links.some(isThere),
+    async owner() {
+      const known = links.filter(isThere);
+      if (known.length > 0) return known.every(isOurs) ? "ours" : "other";
+      // It may read another folder than the ones that we know.
+      const property = ["--property=FragmentPath", "--value"];
+      const result = await systemctl("show", ...property, service);
+      if (result?.code === 0) {
+        const path = result.stdout.trim();
+        if (!path) return "none";
+        return isOurs(path) ? "ours" : "other";
+      }
+      // Without systemd, nothing starts. Nor when it was never asked to.
+      return result && existsSync(unit) ? null : "none";
+    },
     async uninstall() {
       let hasAnswered = true;
       const result = await systemctl("disable", "--now", service);
@@ -108,6 +136,11 @@ WantedBy=default.target
       await systemctl("reset-failed", service);
       return hasAnswered;
     },
+    forget() {
+      for (const path of [...links.filter(isOurs), unit]) {
+        rmSync(path, { force: true });
+      }
+    },
   };
 }
 
@@ -116,12 +149,22 @@ function isThere(path: string): boolean {
   return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
+/** Where links lead, even when nothing is there any more. */
+function endOf(path: string, left = 5): string {
+  try {
+    const next = resolve(dirname(path), readlinkSync(path));
+    return left > 0 ? endOf(next, left - 1) : next;
+  } catch {
+    return path;
+  }
+}
+
 /** `%` has a meaning of its own there. */
 function asUnitWord(word: string): string {
   return JSON.stringify(word).replaceAll("%", "%%");
 }
 
-function launchAgent(run: Run): Startup {
+function launchAgent(ours: string, run: Run): Startup {
   const folder = join(homeFolder(process.env), "Library", "LaunchAgents");
   const plist = join(folder, `${LABEL}.plist`);
   const domain = `gui/${process.getuid?.()}`;
@@ -139,7 +182,7 @@ function launchAgent(run: Run): Startup {
   <key>Label</key><string>${LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-${words.map((word) => `    <string>${asXml(word)}</string>`).join("\n")}
+${words.map((word) => `    ${asXml(word)}`).join("\n")}
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
@@ -160,7 +203,11 @@ ${words.map((word) => `    <string>${asXml(word)}</string>`).join("\n")}
       accept("launchctl", result);
     },
     // It is read at each login: without it, nothing starts.
-    isKnown: async () => existsSync(plist),
+    async owner() {
+      const text = readText(plist);
+      if (text === null) return "none";
+      return text.includes(asXml(ours)) ? "ours" : "other";
+    },
     async uninstall() {
       const result = await launchctl("bootout", service);
       const deadline = Date.now() + FORGET_MS;
@@ -174,14 +221,16 @@ ${words.map((word) => `    <string>${asXml(word)}</string>`).join("\n")}
         await sleep(200);
       }
     },
+    forget() {},
   };
 }
 
-function asXml(text: string): string {
-  return text
+function asXml(word: string): string {
+  const text = word
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
+  return `<string>${text}</string>`;
 }
 
 /** What it needs comes from standard input: nothing to escape in the script. */
@@ -203,9 +252,11 @@ try {
   'none'
   exit 0
 }`;
-const KNOWN_TASK = `${FIND_TASK}
+/** Windows takes capital letters and small ones for the same folder. */
+const OWNER_OF_TASK = `${FIND_TASK}
 $given = [Console]::In.ReadToEnd() | ConvertFrom-Json
-if ("$($task.Actions.Arguments)".Contains($given.file)) { 'ours' } else { 'other' }`;
+$found = "$($task.Actions.Arguments)".IndexOf($given.file, [StringComparison]::OrdinalIgnoreCase)
+if ($found -ge 0) { 'ours' } else { 'other' }`;
 const UNINSTALL_TASK = `${FIND_TASK}
 Unregister-ScheduledTask -TaskPath '\\' -TaskName '${NAME}' -Confirm:$false`;
 
@@ -224,15 +275,17 @@ function scheduledTask(ours: string, run: Run): Startup {
       const words = [program, "autostart", "start", file];
       const given = {
         command: node,
-        arguments: words.map((word) => `"${word}"`).join(" "),
+        arguments: words.map(asTaskWord).join(" "),
       };
       const result = await call(INSTALL_TASK, given);
       if (!result) throw new Problem("autostartMissing");
       accept("Register-ScheduledTask", result);
     },
-    async isKnown() {
-      const result = await call(KNOWN_TASK, { file: ours });
-      return result?.code === 0 ? result.stdout.trim() === "ours" : null;
+    async owner() {
+      const result = await call(OWNER_OF_TASK, { file: asTaskWord(ours) });
+      if (result?.code !== 0) return null;
+      const said = result.stdout.trim();
+      return said === "ours" || said === "none" ? said : "other";
     },
     async uninstall() {
       const result = await call(UNINSTALL_TASK);
@@ -240,7 +293,13 @@ function scheduledTask(ours: string, run: Run): Startup {
       accept("Unregister-ScheduledTask", result);
       return true;
     },
+    forget() {},
   };
+}
+
+/** No quote can be in a path of Windows. */
+function asTaskWord(word: string): string {
+  return `"${word}"`;
 }
 
 /** PowerShell reads its input with the letters of an older time. */
