@@ -1,5 +1,6 @@
 import type { CalendarLink } from "./calendar-link.ts";
 import type { Connections } from "./connections.ts";
+import { setAside } from "./engine.ts";
 import type { Messages } from "./messages.ts";
 import { Presentation } from "./presentation.ts";
 import { Problem } from "./problem.ts";
@@ -89,15 +90,24 @@ export async function connectionStatus(
 }
 
 function reminderStatus(
-  { store, id, present }: Calendar,
+  calendar: Calendar,
   { settingsFile }: Settings,
   messages: Messages,
 ): string[] {
+  const { store, id, present, now } = calendar;
   try {
     const reminders = readReminderSettings(settingsFile);
     const states = reminders.destinations
       .filter((name) => name !== AGENTS)
-      .map((name) => present.destination(name, store.deliveries.state(name)));
+      .flatMap((name) => {
+        const refused = setAside(calendar, reminders, name, now);
+        return [
+          present.destination(name, store.deliveries.state(name)),
+          ...(refused.length > 0
+            ? [present.refused(name, refused, false)]
+            : []),
+        ];
+      });
     const done = store.deliveries.done(id).size;
     return [
       present.reminders(reminders),

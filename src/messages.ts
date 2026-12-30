@@ -364,6 +364,11 @@ destination: one answer on each line, in the order of the questions.`,
   watchBack: "Reminders work again.",
   watchResumed:
     "That problem is over. The next reminder leaves when it is due.",
+  refused: (name: string, which: string) =>
+    `${name}: refused by the service, so not sent: ${which}.`,
+  andMore: (count: number) => `and ${count} more`,
+  refusedNext: (name: string) =>
+    `Each is tried again with its next reminder, or if it changes. To try again before: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
   worksAgain: (name: string) => `${name}: reminders work again.`,
   tryAgain: (name: string) =>
     `Once it is repaired, to try again: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
@@ -523,7 +528,7 @@ destination: one answer on each line, in the order of the questions.`,
     templateRefused: (detail) =>
       `${serviceIn(detail, "Mail")} refuses the template: it must be approved by Meta, with this name, this language and one single variable in its body. To correct it: ${run(`destination add ${nameIn(detail)}`)}`,
     messageRefused: (detail) =>
-      `${serviceIn(detail, "The mail server")} refuses this message, and would refuse it again. The next one may pass. If not, report this number to the project, without any address or token.`,
+      `${serviceIn(detail, "The mail server")} refuses this message. If it refuses them all, set it up again: ${run(`destination add ${nameIn(detail)}`)}. If that changes nothing, report this number to the project, without any address or token.`,
     mailNotEncrypted: (detail) =>
       `${serviceIn(detail, "The mail server")} did not offer a safe connection, so nothing was sent, not even the password. Check its name and its port, often 465 or 587: ${run("destination add mail")}`,
     serviceFailed: (detail) =>
@@ -813,6 +818,11 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   watchBack: "Les rappels fonctionnent de nouveau.",
   watchResumed:
     "Ce problème est terminé. Le prochain rappel partira le moment venu.",
+  refused: (name, which) =>
+    `${name} : refusé par le service, donc pas envoyé : ${which}.`,
+  andMore: (count) => `et ${count} de plus`,
+  refusedNext: (name) =>
+    `Chaque échéance est réessayée à son prochain rappel, ou si elle change. Pour réessayer avant : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,
   worksAgain: (name) => `${name} : les rappels fonctionnent de nouveau.`,
   tryAgain: (name) =>
     `Une fois la panne réparée, pour réessayer : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,
@@ -973,7 +983,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     templateRefused: (detail) =>
       `${serviceIn(detail, "Mail")} refuse le modèle : il doit être approuvé par Meta, avec ce nom, cette langue et une seule variable dans son texte. Pour corriger : ${run(`destination add ${nameIn(detail)}`)}`,
     messageRefused: (detail) =>
-      `${serviceIn(detail, "Le serveur de mail")} refuse ce message, et le refuserait encore. Le prochain passera peut-être. Sinon, signaler ce numéro au projet, sans aucune adresse ni jeton.`,
+      `${serviceIn(detail, "Le serveur de mail")} refuse ce message. S'il les refuse tous, refaire son réglage : ${run(`destination add ${nameIn(detail)}`)}. Si rien ne change, signaler ce numéro au projet, sans aucune adresse ni jeton.`,
     mailNotEncrypted: (detail) =>
       `${serviceIn(detail, "Le serveur de mail")} n'a pas proposé de connexion sûre : rien n'a été envoyé, pas même le mot de passe. Vérifier son nom et son port, souvent 465 ou 587 : ${run("destination add mail")}`,
     serviceFailed: (detail) =>

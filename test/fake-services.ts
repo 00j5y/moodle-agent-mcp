@@ -71,6 +71,7 @@ export class FakeServices {
   /** For the commands that a test starts. */
   readonly env: NodeJS.ProcessEnv;
   readonly #troubles = new Map<Posted, Trouble[]>();
+  readonly #disliked = new Map<Posted, string>();
   readonly #close: () => Promise<void>;
 
   static async start(): Promise<FakeServices> {
@@ -105,6 +106,11 @@ export class FakeServices {
     this.#troubles.set(service, troubles);
   }
 
+  /** From now on, it refuses each message in which this is written. */
+  dislike(service: Posted, text: string): void {
+    this.#disliked.set(service, text);
+  }
+
   /** What came since the last time. */
   take(): Received[] {
     return this.received.splice(0);
@@ -122,6 +128,10 @@ export class FakeServices {
       (name) => SERVICES[name].host === host,
     );
     if (!service) return send(res, { status: 418 });
+    const disliked = this.#disliked.get(service);
+    if (disliked && body.includes(disliked)) {
+      return send(res, { status: 400, body: { message: "Blocked", code: 20 } });
+    }
     const trouble =
       this.#troubles.get(service)?.shift() ??
       SERVICES[service].answer(received);

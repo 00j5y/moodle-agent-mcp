@@ -5,7 +5,12 @@ import { removeProfiles } from "./browser.ts";
 import { CalendarLink } from "./calendar-link.ts";
 import { Connections, healthy } from "./connections.ts";
 import { destinationsFor, serviceNamed } from "./destinations.ts";
-import { type Report, remind as sendAll, sendInTime } from "./engine.ts";
+import {
+  type Refusal,
+  type Report,
+  remind as sendAll,
+  sendInTime,
+} from "./engine.ts";
 import { parseCalendar } from "./ical.ts";
 import { type Messages, messagesFor } from "./messages.ts";
 import { checkKey } from "./moodle-key.ts";
@@ -370,8 +375,16 @@ async function remind({ messages, given, say }: Context): Promise<void> {
   }
   const waiting = reports.filter(({ held }) => held);
   for (const report of waiting) console.error(whatWaits(report, messages));
-  if (waiting.length > 0) process.exitCode = 1;
-  else if (reports.every(({ sent }) => sent === 0)) say(messages.nothingToSend);
+  const refusing = reports.filter(({ refused }) => refused.length > 0);
+  for (const { name, refused } of refusing) {
+    console.error(whatIsRefused(name, refused, messages));
+  }
+  // What was refused earlier was already told: this pass went well.
+  const isAnyNew = reports.some(({ refused }) => refused.some((r) => r.isNew));
+  if (waiting.length > 0 || isAnyNew) process.exitCode = 1;
+  else if (refusing.length === 0 && reports.every(({ sent }) => sent === 0)) {
+    say(messages.nothingToSend);
+  }
 }
 
 /** Goes on whatever happens: what is wrong now may be over at the next pass. */
@@ -425,6 +438,8 @@ class Troubles {
   #stopped = "";
   /** What was said of each destination that failed. */
   readonly #failing = new Map<string, string>();
+  /** The deadlines whose refusal was said, by destination. */
+  readonly #refused = new Map<string, Set<string>>();
 
   constructor(messages: Messages) {
     this.#messages = messages;
@@ -459,11 +474,27 @@ class Troubles {
       } else if (sent > 0 && failing.delete(name)) {
         console.error(worksAgain(name));
       }
+      this.#lookAtRefused(report, wasStopped);
     }
     if (wasStopped && failing.size === 0) {
       const isBack = reports.some(({ sent }) => sent > 0);
-      console.error(isBack ? watchBack : watchResumed);
+      const isRefused = reports.some(({ refused }) => refused.length > 0);
+      if (isBack) console.error(watchBack);
+      else if (!isRefused) console.error(watchResumed);
     }
+  }
+
+  #lookAtRefused({ name, refused }: Report, wasStopped: boolean): void {
+    const said = this.#refused.get(name);
+    const news = refused.filter(
+      ({ isNew, notice }) =>
+        wasStopped || isNew || !said?.has(notice.event.uid),
+    );
+    if (news.length > 0) {
+      console.error(whatIsRefused(name, news, this.#messages));
+    }
+    const uids = refused.map(({ notice }) => notice.event.uid);
+    this.#refused.set(name, new Set(uids));
   }
 }
 
@@ -481,6 +512,19 @@ function whatWaits({ name, held }: Report, messages: Messages): string {
     // A refusal already says how to correct it.
     ...(next || isFinal(problem) ? [] : [messages.tryAgain(name)]),
   ].join(" ");
+}
+
+function whatIsRefused(
+  name: string,
+  refusals: Refusal[],
+  messages: Messages,
+): string {
+  const zone = readTimeZone(process.env);
+  return new Presentation(messages, zone, Date.now()).refused(
+    name,
+    refusals,
+    true,
+  );
 }
 
 async function signout(context: Context): Promise<void> {

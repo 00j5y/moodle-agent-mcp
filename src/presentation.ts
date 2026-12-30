@@ -3,10 +3,11 @@ import type { CalendarLink } from "./calendar-link.ts";
 import type { KnownEvent } from "./changes.ts";
 import { clean, cleanLine, isCut } from "./cleaning.ts";
 import { type DestinationState, nextTry } from "./deliveries.ts";
+import type { Refusal } from "./engine.ts";
 import type { CalendarEvent } from "./ical.ts";
 import type { Messages } from "./messages.ts";
 import type { ProblemCode } from "./problem.ts";
-import type { Message, MessageItem } from "./reminder-message.ts";
+import { type Message, type MessageItem, quote } from "./reminder-message.ts";
 import type { ReminderSettings } from "./reminder-settings.ts";
 import type { Notice } from "./reminders.ts";
 import type { CalendarState, DetectedChange } from "./store.ts";
@@ -24,6 +25,7 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const UNITS = { d: "day", h: "hour", m: "minute" } as const;
 const MAX_ITEMS = 50;
+const MAX_REFUSED = 5;
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 500;
 
@@ -175,6 +177,30 @@ export class Presentation {
       items,
       notes: notes.filter((note) => note !== undefined),
     };
+  }
+
+  /** Titles come from Moodle: only for the screen of the user. */
+  refused(name: string, refusals: Refusal[], hasTitles: boolean): string {
+    const text = this.#messages;
+    const which = refusals.slice(0, MAX_REFUSED).map(({ notice }) => {
+      const { event } = notice;
+      const when = this.#period(event);
+      return hasTitles
+        ? `${quote(cleanLine(event.title, MAX_TITLE))} (${when})`
+        : when;
+    });
+    const more = refusals.length - which.length;
+    const reasons = refusals.map(({ problem }) =>
+      text.problems[problem.code](problem.detail),
+    );
+    return [
+      text.refused(
+        name,
+        [...which, ...(more > 0 ? [text.andMore(more)] : [])].join("; "),
+      ),
+      ...new Set(reasons),
+      text.refusedNext(name),
+    ].join(" ");
   }
 
   date(instant: number): string {

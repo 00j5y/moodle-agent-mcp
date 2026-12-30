@@ -146,6 +146,54 @@ test("mail is set up and tried in the same way", async () => {
   }
 });
 
+test("a mail server that refuses the sender loses no reminder", async () => {
+  const server = await FakeMail.start();
+  try {
+    server.login = { user: "camille@example.org", password: "un mot de passe" };
+    const authority = join(home.folder, "authority.pem");
+    writeFileSync(authority, server.certificate.cert);
+    home.env.NODE_EXTRA_CA_CERTS = authority;
+    const { user, password } = server.login;
+    const answers = [`localhost:${server.port}`, user, "", password, ""];
+    const setUp = () =>
+      home.run(
+        ["destination", "add", "mail", "--key-file"],
+        `${answers.join("\n")}\n`,
+      );
+    await setUp();
+    await home.run(["settings", "destinations", "mail"]);
+    event("TP1", 2 * DAY - HOUR);
+    event("TP2", 2 * DAY - HOUR);
+
+    for (const repair of [
+      setUp,
+      () => home.run(["destination", "test", "mail"]),
+    ]) {
+      server.troubles.MAIL = `553 ${user} is not yours`;
+      const refused = await home.fail(["remind"]);
+      assert.match(refused, /^mail: refused by the service.*“TP1”.*“TP2”/m);
+      assert.match(refused, /\(553\).*destination add mail/);
+      assert.deepEqual(leaked([user, password], refused), []);
+      assert.doesNotMatch(refused, /messages sent/);
+      await home.fail(["destination", "test", "mail"]);
+      delete server.troubles.MAIL;
+      assert.match(await home.run(["remind"]), /^mail: refused/);
+      assert.deepEqual(server.messages, []);
+      await repair();
+      server.messages.length = 0;
+      assert.equal(await home.run(["remind"]), "mail: messages sent: 1.\n");
+      const [, body = ""] = server.messages.join().split("\r\n\r\n");
+      assert.match(Buffer.from(body, "base64").toString(), /“TP1”.*“TP2”/s);
+      server.messages.length = 0;
+      const db = new DatabaseSync(home.file("calendar.db"));
+      db.exec("DELETE FROM told");
+      db.close();
+    }
+  } finally {
+    await server.close();
+  }
+});
+
 test("a reminder reaches its service once, and only what was told leaves", async () => {
   await add("discord");
   await home.run(["settings", "destinations", "discord"]);
