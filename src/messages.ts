@@ -413,6 +413,8 @@ destination: one answer on each line, in the order of the questions.`,
       `Other users of this computer can open the local data file, and the system refused to change that. Nothing was written to it. Give access to your user account only, or move it elsewhere: ${path}`,
     storeUnavailable: (path) =>
       `The local data file cannot be used. Check the free space and the access rights: ${path}`,
+    tooManyFiles: () =>
+      "Too many files are open on this computer, so the local data file could not be opened. Nothing was lost. Try again in a moment.",
     storeBusy: () =>
       "Another moodle-agent-mcp command is using the data. Try again in a moment. If this lasts, finish that command.",
     interrupted: () =>
@@ -875,6 +877,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
       `D'autres utilisateurs de cet ordinateur peuvent ouvrir le fichier de données local, et le système a refusé de changer cela. Rien n'y a été écrit. Réserver l'accès à son propre compte, ou le déplacer ailleurs : ${path}`,
     storeUnavailable: (path) =>
       `Le fichier de données local est inutilisable. Vérifier la place libre et les droits d'accès : ${path}`,
+    tooManyFiles: () =>
+      "Trop de fichiers sont ouverts sur cet ordinateur : le fichier de données local n'a pas pu être ouvert. Rien n'est perdu. Réessayer dans un moment.",
     storeBusy: () =>
       "Une autre commande moodle-agent-mcp utilise les données. Réessayer dans un instant. Si cela dure, terminer cette commande.",
     interrupted: () =>

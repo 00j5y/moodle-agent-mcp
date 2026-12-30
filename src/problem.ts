@@ -19,6 +19,7 @@ export type ProblemCode =
   | "storeNotPrivate"
   | "storeUnavailable"
   | "storeBusy"
+  | "tooManyFiles"
   | "interrupted"
   | "keychainMissing"
   | "keychainRefused"

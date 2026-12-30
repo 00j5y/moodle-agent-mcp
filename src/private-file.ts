@@ -1,4 +1,13 @@
-import { chmodSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  mkdirSync,
+  openSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { devNull } from "node:os";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,6 +17,9 @@ const INSIST_EVERY_MS = 250;
 const SQLITE_BUSY = 5;
 const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
+const SQLITE_CANTOPEN = 14;
+/** What SQLite opens for one write, at most. */
+const SQLITE_NEEDS = 4;
 
 export interface Schema {
   version: number;
@@ -155,10 +167,26 @@ export function fileProblem(error: unknown, path: string): unknown {
   if (code === "ERR_SQLITE_ERROR") {
     const reason = (errcode ?? 0) & 0xff;
     if (isBusy(error)) return new Problem("storeBusy", path);
+    if (reason === SQLITE_CANTOPEN && areFilesShort()) {
+      return new Problem("tooManyFiles");
+    }
     const damaged = [SQLITE_CORRUPT, SQLITE_NOTADB].includes(reason);
     return new Problem(damaged ? "storeUnreadable" : "storeUnavailable", path);
   }
   return syscall ? new Problem("storeUnavailable", path) : error;
+}
+
+/** SQLite does not say why it cannot open a file. */
+function areFilesShort(): boolean {
+  const files: number[] = [];
+  try {
+    while (files.length < SQLITE_NEEDS) files.push(openSync(devNull, "r"));
+    return false;
+  } catch {
+    return true;
+  } finally {
+    for (const file of files) closeSync(file);
+  }
 }
 
 /** Nothing in this file can be erased separately: only the whole of it. */

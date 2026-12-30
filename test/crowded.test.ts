@@ -37,7 +37,14 @@ test("without a free file descriptor, a start fails alone and the next one works
     read: { pages: ["Bonjour"], numbered: false, total: 1, isCut: false },
     run: { code: 0, stdout: "42\n", stderr: "" },
   };
-  assert.deepEqual(JSON.parse(stdout), [
+  const said = JSON.parse(stdout);
+  // Between the two, it depends on what the system needs.
+  const { store } = said.pop();
+  const isLimited = process.platform !== "win32";
+  assert.equal(store[0], isLimited ? "tooManyFiles" : "written");
+  assert.equal(store.at(-1), "written");
+  for (const result of store) assert.match(result, /^(tooManyFiles|written)$/);
+  assert.deepEqual(said, [
     none,
     both,
     none,
