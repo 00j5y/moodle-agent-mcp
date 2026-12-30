@@ -6,7 +6,7 @@ import { type DestinationState, nextTry } from "./deliveries.ts";
 import type { Refusal } from "./engine.ts";
 import type { CalendarEvent } from "./ical.ts";
 import type { Messages } from "./messages.ts";
-import type { ProblemCode } from "./problem.ts";
+import { isFinal, type ProblemCode } from "./problem.ts";
 import { type Message, type MessageItem, quote } from "./reminder-message.ts";
 import type { ReminderSettings } from "./reminder-settings.ts";
 import type { Notice } from "./reminders.ts";
@@ -272,6 +272,8 @@ export class Presentation {
               ? text.noMoreTries
               : text.nextTry(this.#readable(next)),
             text.sendingFails(failures, explain(problem.detail)),
+            // A refusal already says how to correct it.
+            ...(next !== null || isFinal(problem) ? [] : [text.tryAgain(name)]),
           ]
         : []),
     ].join(" ");

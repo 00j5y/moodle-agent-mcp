@@ -369,13 +369,15 @@ test("a failure is tried again less and less, then only for something new", asyn
   assert.deepEqual(tries, [0, 1, 6, 21, 81, 321, 801, 1521]);
   assert.match(
     await told(),
-    /^inbox: nothing sent yet\. .* No other try until .*\. Failures in a row: 8\. It could not be sent\.$/,
+    /^inbox: nothing sent yet\. .* No other try until .*\. Failures in a row: 8\. It could not be sent\. Once it is repaired, .*destination test inbox, then .*remind\.$/,
   );
 
   add("Quiz", 20 * DAY);
   await pass(HOUR);
   assert.equal(tries.length, 9);
-  assert.match(await told(), / Next try from .*Failures in a row: 1\. /);
+  const soon = await told();
+  assert.match(soon, / Next try from .*Failures in a row: 1\. /);
+  assert.doesNotMatch(soon, /Once it is repaired/, "it goes on by itself");
   inbox.act = () => {};
   assert.deepEqual(await pass(MINUTE), [
     ["TP1: In 6 days", "Quiz: New in the calendar, in 20 days"],
@@ -437,7 +439,9 @@ test("a refusal is not tried again before there is something new", async () => {
     await pass();
     await watch(HOUR, 6 * HOUR);
     assert.deepEqual(tries, [0], code);
-    assert.match(await told(), / No other try until .*Failures in a row: 1\./);
+    const said = await told();
+    assert.match(said, / No other try until .*Failures in a row: 1\./);
+    assert.doesNotMatch(said, /Once it is repaired/, "how is already told");
   }
   now += HOUR;
   add("Quiz", 7 * DAY);
