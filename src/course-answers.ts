@@ -13,8 +13,17 @@ const PART_LENGTH = 400;
 /** For the line that gives the number of a page. */
 const MARK_LENGTH = 40;
 const MAX_DATES = 10;
-const MAX_NAME = 200;
+const MAX_DATE = 200;
+/** As many as Moodle itself can keep: no real name is cut. */
+const MAX_NAME = 1333;
+/** For a text beside others. When it is longer, the answer says so. */
 const MAX_TEXT = 500;
+/** For a piece of a text given whole. JSON can write it twice as long. */
+const MAX_PIECE = 4000;
+
+/** What teachers write beside a name, and that can be long. */
+const TEXTS = ["restriction", "summary", "text"] as const;
+type Texts = { [field in (typeof TEXTS)[number]]?: string | undefined };
 
 /** Turns what Moodle says about courses into what an agent reads. */
 export class CourseAnswers {
@@ -73,7 +82,7 @@ export class CourseAnswers {
     course: number,
     part = 1,
   ): string {
-    const { emptyCourse, askSection } = this.#messages;
+    const { emptyCourse, askSection, textsCut } = this.#messages;
     const header = {
       course,
       address: site.page(`/course/view.php?id=${course}`).href,
@@ -84,6 +93,7 @@ export class CourseAnswers {
       const outline = {
         ...this.#section(section),
         summary: undefined,
+        cut: undefined,
         itemsNotShown: isLoaded ? items.length : undefined,
         next: askSection(number),
       };
@@ -96,7 +106,9 @@ export class CourseAnswers {
     const shown = chosen.map(({ section, outline, length }) => {
       if (!section.isLoaded || left <= 0) return outline;
       const items = section.items.map((item) => this.#item(item));
-      const whole = { ...this.#section(section), items };
+      const outside = this.#section(section);
+      const cut = items.some(isCut) ? textsCut(section.number) : outside.cut;
+      const whole = { ...outside, cut, items };
       const longer = lengthOf(whole) - length;
       // Once one is left out, the next ones are too: the order stays clear.
       left = longer <= left ? left - longer : 0;
@@ -116,41 +128,74 @@ export class CourseAnswers {
     part: number,
   ): string {
     const section = sections.find((section) => section.number === number);
+    const inside = sections.filter(({ parent }) => parent === number);
+    const shown = section && this.#section(section);
+    const pieces = [
+      ...(section ? this.#whole({ section: number }, section, shown) : []),
+      ...(section?.items ?? []).flatMap((source) => {
+        const item = this.#item(source);
+        return [{ item }, ...this.#whole({ item: item.id }, source, item)];
+      }),
+      ...inside.map((section) => ({ inside: this.#section(section) })),
+    ];
+    const isAnyCut = pieces.some((piece) => "long" in piece);
     const header = {
       course,
       address: site.page(`/course/view.php?id=${course}`).href,
-      ...(section && this.#section(section)),
+      ...shown,
+      cut: isAnyCut ? this.#messages.textsWhole : undefined,
     };
-    const items = (section?.items ?? []).map((item) => this.#item(item));
-    const inside = sections
-      .filter(({ parent }) => parent === number)
-      .map((section) => this.#section(section));
-    const pieces = [
-      ...items.map((item) => ({ item, inside: null })),
-      ...inside.map((inside) => ({ item: null, inside })),
-    ];
     const parts = packed(
       pieces,
-      ({ item, inside }) => lengthOf(item ?? inside),
+      (piece) => Math.max(...Object.values(piece).map(lengthOf)),
       this.#room(header),
     );
     const chosen = parts[part - 1] ?? [];
     return this.#json({
       ...header,
       ...this.#parts(part, parts.length),
-      items: chosen.flatMap(({ item }) => item ?? []),
-      sectionsInside: chosen.flatMap(({ inside }) => inside ?? []),
+      items: chosen.flatMap((piece) => ("item" in piece ? piece.item : [])),
+      longTexts: isAnyCut
+        ? chosen.flatMap((piece) => ("long" in piece ? piece.long : []))
+        : undefined,
+      sectionsInside: chosen.flatMap((piece) =>
+        "inside" in piece ? piece.inside : [],
+      ),
+    });
+  }
+
+  /** Every text of a section or an item that is cut beside the others. */
+  #whole(owner: object, source: Texts, shown: Texts = {}) {
+    return TEXTS.flatMap((field) => {
+      if (!isCut({ [field]: shown[field] })) return [];
+      const text = this.#hide(cleanLines(source[field] ?? ""));
+      const pieces = cut(text, MAX_PIECE);
+      const count = pieces.length > 1 ? pieces.length : undefined;
+      return pieces.map((text, index) => ({
+        long: {
+          ...owner,
+          field,
+          piece: count && index + 1,
+          pieces: count,
+          text,
+        },
+      }));
     });
   }
 
   #section(section: Section) {
+    const texts = {
+      restriction: this.#clean(section.restriction, MAX_TEXT) || undefined,
+      summary: this.#clean(section.summary, MAX_TEXT) || undefined,
+    };
+    const { textsCut } = this.#messages;
     return {
       section: section.number,
       name: this.#clean(section.name, MAX_NAME),
       insideSection: section.parent ?? undefined,
       hidden: section.isHidden || undefined,
-      restriction: this.#clean(section.restriction, MAX_TEXT) || undefined,
-      summary: this.#clean(section.summary, MAX_TEXT) || undefined,
+      ...texts,
+      cut: isCut(texts) ? textsCut(section.number) : undefined,
     };
   }
 
@@ -182,6 +227,7 @@ export class CourseAnswers {
     const { item, opened, file, document, unread } = answer;
     const { documentNotice, documentCut, noInstructions, askFile } =
       this.#messages;
+    const restriction = this.#clean(item.restriction, MAX_TEXT) || undefined;
     const mark = randomBytes(8).toString("hex");
     const pages = (
       document?.pages ?? (file || unread ? [] : [opened?.text ?? ""])
@@ -205,7 +251,8 @@ export class CourseAnswers {
         : !file && !hasText && files.length === 0
           ? noInstructions
           : undefined,
-      restriction: this.#clean(item.restriction, MAX_TEXT) || undefined,
+      restriction,
+      cut: isCut({ restriction }) ? this.#messages.restrictionCut : undefined,
       dates: this.#dates(opened?.dates ?? []),
       pages: isNumbered ? document.total : undefined,
       pagesWithoutText:
@@ -263,8 +310,8 @@ export class CourseAnswers {
   #dates(dates: ItemDate[]): string[] | undefined {
     if (dates.length === 0) return undefined;
     return dates.slice(0, MAX_DATES).map((date) => {
-      if (typeof date === "string") return this.#clean(date, MAX_NAME);
-      return `${this.#clean(date.label, MAX_NAME)} ${this.#zone.toIso(date.at)}`;
+      if (typeof date === "string") return this.#clean(date, MAX_DATE);
+      return `${this.#clean(date.label, MAX_DATE)} ${this.#zone.toIso(date.at)}`;
     });
   }
 
@@ -284,6 +331,11 @@ export class CourseAnswers {
   #json(content: object, notice = this.#messages.dataNotice): string {
     return JSON.stringify({ notice, ...content }, null, 1);
   }
+}
+
+/** Among the texts shown, tells one that was cut: its "…" is one too many. */
+function isCut(shown: Texts): boolean {
+  return TEXTS.some((field) => [...(shown[field] ?? "")].length > MAX_TEXT);
 }
 
 /** Of an element of a list, with its indentation: every line has some. */

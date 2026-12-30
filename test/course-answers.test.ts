@@ -226,6 +226,95 @@ test("no answer is longer than an agent can read, and all of it can be asked", (
   );
 });
 
+test("a long text of a teacher says it is cut, and the section gives it whole", () => {
+  // The date comes after any limit, in the last piece of a text in several.
+  const long = (name: string) =>
+    `${name}\n${'Un "mot" 😀\n'.repeat(1500)}${name} : le 3 mars à 14 h.`;
+  const long1 = `${"x".repeat(495)} le 3 mars à 14 h.`;
+  const items = [
+    item({ id: 10, type: "quiz", text: long("test"), restriction: long1 }),
+    item({ id: 11, text: "Une phrase." }),
+    item({ id: 12, type: "label", isOpen: false, restriction: long("accès") }),
+  ];
+  const answer = [
+    section(1, items, { summary: long("semaine"), restriction: long1 }),
+    section(2, [item({ id: 13, text: long1 })]),
+    section(3, [item({ id: 14, text: "y".repeat(500) })]),
+    section(4, [], { summary: long1, parent: 1 }),
+  ];
+  const { sections } = JSON.parse(answers.course({ site, answer }, 2));
+  assert.deepEqual(
+    sections.map(({ cut }: { cut?: string }) => cut),
+    [1, 2, undefined, 4].map((n) => n && messages.textsCut(n)),
+  );
+  assert.ok(sections[0].summary.endsWith("…"));
+  assert.ok(sections[0].items[0].text.endsWith("…"));
+  assert.equal(sections[2].items[0].text.length, 500);
+
+  // A course too long for its texts still says where they are.
+  const many = Array.from({ length: 200 }, (_, index) => item({ id: index }));
+  const full = [section(0, many), ...answer];
+  const outline = JSON.parse(answers.course({ site, answer: full }, 2));
+  assert.equal(outline.sections[1].summary, undefined);
+  assert.equal(outline.sections[1].next, messages.askSection(1));
+
+  const parts = everyPart((part) => [
+    answers.section({ site, answer }, 2, 1, part),
+  ]);
+  assert.ok(parts.length > 2);
+  for (const { cut } of parts) assert.equal(cut, messages.textsWhole);
+  const whole = new Map<string, string>();
+  for (const { item, section, field, text } of parts.flatMap(
+    ({ longTexts }) => longTexts,
+  )) {
+    const key = `${item ?? `section ${section}`} ${field}`;
+    whole.set(key, (whole.get(key) ?? "") + text);
+  }
+  assert.deepEqual(Object.fromEntries(whole), {
+    "section 1 restriction": long1,
+    "section 1 summary": long("semaine"),
+    "10 restriction": long1,
+    "10 text": long("test"),
+    "12 restriction": long("accès"),
+  });
+  const [inside] = parts.flatMap(({ sectionsInside }) => sectionsInside);
+  assert.equal(inside.cut, messages.textsCut(4));
+
+  const short = JSON.parse(answers.section({ site, answer }, 2, 3, 1));
+  assert.equal(short.cut, undefined);
+  assert.equal(short.longTexts, undefined);
+
+  // This tool only has the restriction of the item: it says where it is whole.
+  for (const [restriction, cut] of [
+    [long1, messages.restrictionCut],
+    ["Pas avant lundi.", undefined],
+  ] as const) {
+    const closed = { item: item({ restriction }), unread: "restricted" };
+    const { header } = read(reading([], { ...closed } as never));
+    assert.equal(header.cut, cut);
+  }
+});
+
+test("the longest name that Moodle can keep is not cut", () => {
+  const name = `${"n".repeat(1310)} avant le 3 mars à 14 h`;
+  assert.equal(name.length, 1333);
+  const course = { id: 1, name, shortName: "", isHidden: false };
+  const list = [{ ...course, start: null, end: null }];
+  const found = [section(1, [item({ name })], { name })];
+  for (const text of [
+    answers.courses({ site, answer: list }),
+    answers.course({ site, answer: found }, 2),
+    answers.section({ site, answer: found }, 2, 1, 1),
+    answers.reading(
+      { site, answer: reading([], { item: item({ name }) }) },
+      2,
+      1,
+    )[0],
+  ]) {
+    assert.ok(text?.includes(`"${name}"`));
+  }
+});
+
 test("a secret is taken out before a text is cut", () => {
   const secret = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
   const hide = (text: string) => withoutSecret(text, secret);
@@ -241,8 +330,8 @@ test("a secret is taken out before a text is cut", () => {
     while (starts(length).every((piece) => !text.includes(piece))) length -= 1;
     return length;
   };
-  // Wherever the limit falls, for a name, a summary and a part.
-  for (const max of [200, 500]) {
+  // Wherever the limit falls, for a name, a summary, a whole text and a part.
+  for (const max of [200, 500, 1333, 4000]) {
     for (const shift of [1, 8, 16, 31]) {
       const long = `${"x".repeat(max - shift)}${secret} suite`;
       const given = [
@@ -255,7 +344,9 @@ test("a secret is taken out before a text is cut", () => {
       const found = { site, answer: given };
       for (const text of [
         answers.course(found, 2),
-        answers.section(found, 2, 1, 1),
+        JSON.stringify(
+          everyPart((part) => [answers.section(found, 2, 1, part)]),
+        ),
       ]) {
         assert.ok(seen(text) < 8, `${max - shift}: ${seen(text)}`);
       }
