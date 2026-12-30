@@ -57,6 +57,7 @@ test("the packed package runs with npx from an empty folder", async () => {
     "dist/key-content.js",
     "dist/key-way.js",
     "dist/keychain.js",
+    "dist/mail.js",
     "dist/memory.js",
     "dist/messages.js",
     "dist/moodle-file.js",
