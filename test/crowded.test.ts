@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Home } from "./agent.ts";
+import { terminal } from "./desktop.ts";
 
 /** Few enough to use them all at once. */
 const MAX_FILES = 128;
@@ -12,7 +13,7 @@ test("without a free file descriptor, a start fails alone and the next one works
   t.after(() => home.remove());
   const program = [join(import.meta.dirname, "crowded.ts"), home.folder];
   const env = {
-    ...home.env,
+    ...terminal(home),
     MOODLE_AGENT_BROWSER: process.execPath,
     DISPLAY: ":0",
   };

@@ -64,23 +64,31 @@ export function environmentForOthers(): NodeJS.ProcessEnv {
   return Object.fromEntries(others);
 }
 
+/**
+ * The one of the environment we are given, like the other folders: a test has
+ * its own, and must never write in the one of whoever runs it.
+ */
+function homeFolder({ HOME, USERPROFILE }: NodeJS.ProcessEnv): string {
+  return (process.platform === "win32" ? USERPROFILE : HOME) || homedir();
+}
+
 /** Where each system keeps the data of the user's applications. */
 function dataFolder(env: NodeJS.ProcessEnv): string {
   if (process.platform === "win32") {
-    return env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+    return env.LOCALAPPDATA || join(homeFolder(env), "AppData", "Local");
   }
   if (process.platform === "darwin") {
-    return join(homedir(), "Library", "Application Support");
+    return join(homeFolder(env), "Library", "Application Support");
   }
   const folder = env.XDG_DATA_HOME ?? "";
-  return isAbsolute(folder) ? folder : join(homedir(), ".local", "share");
+  return isAbsolute(folder) ? folder : join(homeFolder(env), ".local", "share");
 }
 
 /** Where each system keeps settings. On macOS, a hidden folder of the user. */
 function configFolder(env: NodeJS.ProcessEnv): string {
   if (process.platform === "win32") {
-    return env.APPDATA || join(homedir(), "AppData", "Roaming");
+    return env.APPDATA || join(homeFolder(env), "AppData", "Roaming");
   }
   const folder = env.XDG_CONFIG_HOME ?? "";
-  return isAbsolute(folder) ? folder : join(homedir(), ".config");
+  return isAbsolute(folder) ? folder : join(homeFolder(env), ".config");
 }

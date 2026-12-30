@@ -81,5 +81,7 @@ const opening = asked.catch((error) => error);
 await turn();
 giveBack();
 const { code } = await opening;
-said.push({ browser: code, profiles: readdirSync(folder) });
+// Other programs can leave their own files there, as PowerShell does.
+const profiles = readdirSync(folder).filter((name) => /^browser-/.test(name));
+said.push({ browser: code, profiles });
 console.log(JSON.stringify(said));
