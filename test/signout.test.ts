@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -25,7 +26,7 @@ const DEAD = 99_999_999;
 const HOLD = `$ErrorActionPreference = "Stop"
 $file = [IO.File]::Open($env:HELD, "Open", "Read", "None")
 "held"
-Start-Sleep 60
+Start-Sleep 600
 $file.Close()`;
 
 /** Writes in the profile it was given, as a browser does at its very end. */
@@ -105,14 +106,18 @@ test("signing out erases everything here, and asks Moodle nothing", async () => 
 test("signing out names the browser profile it could not erase", async (t) => {
   await home.run(["calendar", "--key-file"], moodle.calendarUrl);
   const folder = dirname(home.file("vault.db"));
+  // Not a name that other tests, on the same computer, look for or use.
+  const mark = randomUUID();
   const leave = (pid: number) => {
-    const profile = join(folder, `browser-${pid}-left`);
+    const profile = join(folder, `browser-${pid}-${mark}`);
     mkdirSync(join(profile, "Default"), { recursive: true });
     writeFileSync(join(profile, "Default", "Visited"), "");
     return profile;
   };
   const refused = async (profile: string) => {
+    const asked = Date.now();
     const said = await home.fail(["signout"]);
+    assert.ok(Date.now() - asked < 20_000, "does not insist for minutes");
     assert.match(said, /^Erased .*Not everything .*signout.* by hand: /s);
     assert.ok(said.includes(profile), said);
     assert.ok(existsSync(join(profile, "Default", "Visited")));
@@ -130,8 +135,10 @@ test("signing out names the browser profile it could not erase", async (t) => {
     const holder = spawn(POWERSHELL, ["-NoProfile", "-Command", HOLD], {
       env: { ...process.env, HELD: visited },
     });
+    t.after(() => holder.kill());
     await once(holder.stdout, "data");
     await refused(alone);
+    assert.equal(holder.exitCode, null, "it still had the file");
     holder.kill();
     await once(holder, "close");
   } else {

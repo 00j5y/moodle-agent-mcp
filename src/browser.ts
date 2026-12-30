@@ -18,6 +18,7 @@ import { environmentForOthers } from "./settings.ts";
 
 const ANSWER_MS = 30_000;
 const CLOSING_MS = 5_000;
+const HELD_MS = 3_000;
 const PROFILE = /^browser-(\d+)-/;
 
 export interface Page {
@@ -290,12 +291,13 @@ function newProfile(folder: string): string {
  */
 async function eraseOnceUnused(profile: string): Promise<boolean> {
   const limit = Date.now() + CLOSING_MS;
-  while (await isInUse(basename(profile))) {
-    if (Date.now() > limit) return false;
+  while (true) {
+    // Looking can be long too: what it saw may be over when it answers.
+    const isLast = Date.now() > limit;
+    if (!(await isInUse(basename(profile)))) return removeProfile(profile);
+    if (isLast) return false;
     await sleep(100);
   }
-  await removeProfile(profile).catch(() => {});
-  return !existsSync(profile);
 }
 
 /**
@@ -316,8 +318,7 @@ export async function removeProfiles(folder: string): Promise<string[]> {
     const isOpen =
       programs.some((program) => program && isAlive(program)) ||
       (await isInUse(name));
-    if (!isOpen) await removeProfile(profile).catch(() => {});
-    if (existsSync(profile)) left.push(profile);
+    if (isOpen || !(await removeProfile(profile))) left.push(profile);
   }
   return left;
 }
@@ -333,13 +334,18 @@ function browserOf(profile: string): number | null {
   }
 }
 
-async function removeProfile(path: string): Promise<void> {
-  try {
-    // The last processes of the browser can still hold a file for a moment.
-    const options = { recursive: true, force: true, maxRetries: 10 };
-    await rm(path, { ...options, retryDelay: 100 });
-  } catch (error) {
-    throw fileProblem(error, path);
+/**
+ * False when it stays. Another program, such as an antivirus, can hold a file
+ * for a moment. `maxRetries` would start again for the file, for its folder and
+ * for the profile, each time in full: eleven minutes for one file.
+ */
+async function removeProfile(path: string): Promise<boolean> {
+  const limit = Date.now() + HELD_MS;
+  while (true) {
+    await rm(path, { recursive: true, force: true }).catch(() => {});
+    if (!existsSync(path)) return true;
+    if (Date.now() > limit) return false;
+    await sleep(100);
   }
 }
 
