@@ -1,8 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Search } from "./deliveries.ts";
-import type { Destination, Message } from "./destinations.ts";
+import type { Destination } from "./destinations.ts";
 import { insist } from "./private-file.ts";
 import { Problem } from "./problem.ts";
+import type { Message } from "./reminder-message.ts";
 import { delayOf, type ReminderSettings } from "./reminder-settings.ts";
 import { type Notice, noticesDue, quietUntil } from "./reminders.ts";
 import type { Calendar } from "./status.ts";
