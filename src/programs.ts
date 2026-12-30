@@ -4,11 +4,16 @@ import { POWERSHELL, type Run, runProgram } from "./keychain.ts";
 /** The module is named, as in the script of the keychain, not searched for. */
 export const LIST = `Import-Module "$PSHOME\\Modules\\CimCmdlets" -ErrorAction SilentlyContinue
 $ErrorActionPreference = 'Stop'
-Get-CimInstance Win32_Process -Property ProcessId, CreationDate, CommandLine | ForEach-Object { "$($_.ProcessId) $(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks }) $($_.CommandLine -replace '\\s', ' ')" }`;
+Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate, CommandLine | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks }) $($_.CommandLine -replace '\\s', ' ')" }`;
 
 /** A program that is running, as the list shows it. */
 export interface Program {
   pid: number;
+  /**
+   * The one that started it, or the one that took it over since. On Windows, its
+   * number stays there once it has ended, and can then be that of another one.
+   */
+  parent: number;
   /** When it started. Only Windows tells it. */
   startedAt: string;
   /** Its path and its arguments. Linux has a `\0` between them. */
@@ -16,8 +21,8 @@ export interface Program {
 }
 
 /**
- * Every program that is running, one on each line: its number, then its path and
- * its arguments. Null when the system does not tell. It takes seconds on
+ * Every program that is running, one on each line: its number, that of the one
+ * that started it, then its path and its arguments. Null when the system does not tell. It takes seconds on
  * Windows: ask once for several names.
  */
 export async function listPrograms(
@@ -29,7 +34,7 @@ export async function listPrograms(
     if (platform === "linux") return listProc() || null;
     const list = await (platform === "win32"
       ? run(POWERSHELL, powershell(LIST), "", timeoutMs)
-      : run("/bin/ps", ["-Aww", "-o", "pid=,command="], "", timeoutMs));
+      : run("/bin/ps", ["-Aww", "-o", "pid=,ppid=,command="], "", timeoutMs));
     return list?.code === 0 && list.stdout.trim() ? list.stdout : null;
   } catch {
     return null;
@@ -45,13 +50,13 @@ export function isInUse(name: string, programs: string | null): boolean {
   return programs === null || programs.includes(name);
 }
 
-/** Those whose arguments hold this name. */
+/** Those whose arguments hold this name: all of them when it is empty. */
 export function programsWith(name: string, programs: string): Program[] {
   return programs.split(/\r?\n/).flatMap((line) => {
-    const [, pid, startedAt = "", command = ""] =
-      /^ *(\d+) (?:(\d+) )?(.*)$/.exec(line) ?? [];
-    return command.includes(name)
-      ? [{ pid: Number(pid), startedAt, command }]
+    const [, pid, parent, startedAt = "", command = ""] =
+      /^ *(\d+) +(\d+) (?:(\d+) )?(.*)$/.exec(line) ?? [];
+    return pid && command.includes(name)
+      ? [{ pid: Number(pid), parent: Number(parent), startedAt, command }]
       : [];
   });
 }
@@ -131,9 +136,20 @@ function listProc(): string {
     .filter((pid) => /^\d+$/.test(pid))
     .flatMap((pid) => {
       const command = commandOf(Number(pid));
-      return command ? [`${pid} ${command}`] : [];
+      return command ? [`${pid} ${parentOf(pid)} ${command}`] : [];
     })
     .join("\n");
+}
+
+/** Zero when the system does not tell. The name before it can hold anything. */
+function parentOf(pid: string): number {
+  try {
+    const state = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const [, parent] = /.*\) \S (\d+) /s.exec(state) ?? [];
+    return Number(parent ?? 0);
+  } catch {
+    return 0;
+  }
 }
 
 /** Empty when it has ended. A program of the system itself has none. */
