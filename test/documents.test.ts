@@ -115,6 +115,13 @@ test("reads text files whatever their encoding", async () => {
   assert.deepEqual(await pagesOf(Buffer.from("été", "latin1"), "text"), [
     "été",
   ]);
+  // Saved by an old program on Windows: "l’œuvre – 3 € “cœur”…"
+  const windows = Buffer.from(
+    "l\x92\x9cuvre \x96 3 \x80 \x93c\x9cur\x94\x85",
+    "latin1",
+  );
+  assert.deepEqual(await pagesOf(windows, "text"), ["l’œuvre – 3 € “cœur”…"]);
+  assert.deepEqual(await pagesOf(windows, "html"), ["l’œuvre – 3 € “cœur”…"]);
   assert.deepEqual(await pagesOf(Buffer.from("\ufeffété", "utf16le"), "text"), [
     "été",
   ]);
