@@ -440,6 +440,8 @@ destination: one answer on each line, in the order of the questions.`,
   autostartLast: (date: string) => `Its last pass: ${date}.`,
   autostartUnknown: (problem: string) =>
     `Automatic start: state unknown. ${problem}`,
+  inCache:
+    "npx runs this program from a folder that npm can empty at any time: what starts it from there would then stop working. Get it in a folder that you will keep, as its README explains, and run this again from there.",
   connectWith: (name: string, command: string) =>
     `${AGENT_TITLES[name]}, in ${process.platform === "win32" ? "PowerShell" : "a terminal"}:\n  ${command}`,
   connectOpenBot: (
@@ -1013,6 +1015,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   autostartLast: (date) => `Son dernier passage : ${date}.`,
   autostartUnknown: (problem) =>
     `Démarrage automatique : état inconnu. ${problem}`,
+  inCache:
+    "npx lance ce programme depuis un dossier que npm peut vider à tout moment : ce qui le démarre de là ne marcherait plus. L'installer dans un dossier que vous garderez, comme l'explique son README, puis relancer ceci de là.",
   connectWith: (name, command) =>
     `${AGENT_TITLES[name]}, dans ${process.platform === "win32" ? "PowerShell" : "un terminal"} :\n  ${command}`,
   connectOpenBot: (name, command, args, variables) =>

@@ -14,7 +14,7 @@ import {
   writeAutostart,
   writeLastPass,
 } from "./autostart-files.ts";
-import { type Context, commandLine } from "./context.ts";
+import { type Context, commandLine, sayIfInCache } from "./context.ts";
 import { hasServices } from "./destinations.ts";
 import { nodePath, settingsToGive } from "./launch.ts";
 import { messagesFor } from "./messages.ts";
@@ -68,6 +68,7 @@ export async function turnOn(context: Context): Promise<void> {
   if (calendar === undefined) throw new Problem("calendarNotSet");
   if (!hasServices(readReminderSettings(paths.settingsFile).destinations))
     throw new Problem("nothingToStart");
+  sayIfInCache(context);
   const free = takeSwitch(paths.autostartFile);
   if (!free) throw new Problem("autostartBusy");
   try {

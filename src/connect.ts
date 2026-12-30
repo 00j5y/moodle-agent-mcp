@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { Context } from "./context.ts";
+import { type Context, sayIfInCache } from "./context.ts";
 import { runProgram } from "./keychain.ts";
 import { asTyped, findProgram, type Launch, launch } from "./launch.ts";
 import {
@@ -48,6 +48,7 @@ export async function connect(context: Context): Promise<void> {
     }
   }
   const { messages, say } = context;
+  sayIfInCache(context);
   for (const name of AGENT_NAMES) {
     say(
       `${name === "openbot" ? forOpenBot(context) : commandFor(context, name)}\n`,
@@ -66,7 +67,10 @@ export async function connectAgent(
   name: AgentName,
 ): Promise<void> {
   const { messages, say } = context;
-  if (name === "openbot") return say(forOpenBot(context));
+  if (name === "openbot") {
+    sayIfInCache(context);
+    return say(forOpenBot(context));
+  }
   const agent = agents(process.env)[name];
   const ours = launchFor(context);
   const program = findProgram(name);
@@ -76,6 +80,7 @@ export async function connectAgent(
     const removal = asTyped([name, ...agent.remove]);
     throw new Problem("agentHasAnother", `${name} ${removal}`);
   }
+  sayIfInCache(context);
   say(commandFor(context, name));
   // Its command is a script on some computers, or it is not installed.
   if (!program) return say(messages.runItYourself(name));

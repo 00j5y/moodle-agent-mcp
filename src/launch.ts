@@ -42,6 +42,11 @@ export function launch(isFrench: boolean): Launch {
   };
 }
 
+/** Where npx puts what it runs, until npm empties it. */
+export function isInCache(program = process.argv[1] ?? ""): boolean {
+  return /[\\/]_npx[\\/]/.test(program);
+}
+
 /**
  * The path that still works once Node.js is updated, when there is one: that of
  * Homebrew or of a Linux distribution is a link to the current version.

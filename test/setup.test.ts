@@ -111,6 +111,7 @@ async function setUp(
     options = ["--key-file"],
     language = "en" as Language,
     env = {},
+    program = cli,
     // Before each answer.
     meanwhile = (_name: Name) => {},
   } = {},
@@ -119,7 +120,7 @@ async function setUp(
   const left = structuredClone(answers);
   const child = spawn(
     process.execPath,
-    [cli, "setup", "--lang", language, ...options],
+    [program, "setup", "--lang", language, ...options],
     { env: { ...home.env, ...env }, timeout: 60_000 },
   );
   const asked: Name[] = [];
@@ -466,6 +467,32 @@ test(
     assert.deepEqual([saved, none], [moodle.calendarUrl, undefined]);
   },
 );
+
+test("run by npx, it warns before each yes that its path may go", {
+  skip: process.platform === "win32" && "a link takes an administrator there",
+}, async () => {
+  const home = newHome();
+  const program = join(home.folder, "_npx/0a1b/moodle-agent-mcp");
+  mkdirSync(dirname(program), { recursive: true });
+  symlinkSync(cli, program);
+  const { askAutostart, inCache } = messagesFor("en", (name) => name);
+  const agent = messagesFor("en", (name) => name).connectOpenBot(
+    "",
+    "",
+    [],
+    [],
+  );
+  const [openbot = ""] = agent.split(":");
+  for (const [answers, question] of [
+    [{ ...everything(), agent: "" }, askAutostart],
+    [{ ...everything(), destination: "", agent: ["openbot", ""] }, openbot],
+  ] satisfies [Partial<Record<Name, string | string[]>>, string][]) {
+    const { code, output } = await setUp(home, answers, { program });
+    assert.equal(code, 0, output);
+    assert.equal(output.split(inCache).length, 2, "said once");
+    assert.ok(output.indexOf(inCache) < output.indexOf(question), output);
+  }
+});
 
 test("a secret given in the command is refused", async () => {
   const home = newHome();

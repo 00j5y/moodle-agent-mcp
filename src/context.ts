@@ -1,5 +1,5 @@
 import type { Connections } from "./connections.ts";
-import { asTyped } from "./launch.ts";
+import { asTyped, isInCache } from "./launch.ts";
 import type { Messages } from "./messages.ts";
 import type { Asker } from "./prompt.ts";
 import type { Paths } from "./settings.ts";
@@ -17,11 +17,19 @@ export interface Context {
   say: (text: string) => void;
   /** Once is enough, for a command that saves several secrets. */
   isKeyPlaceTold?: boolean;
+  isCacheTold?: boolean;
 }
 
 /** The command to copy: this very program, never a name to look up on npm. */
 export function commandLine(name: string): string {
   return `${asTyped(["node", process.argv[1] ?? ""])} ${name}`;
+}
+
+/** Before something else keeps the path of this program, to start it later. */
+export function sayIfInCache(context: Context): void {
+  if (context.isCacheTold || !isInCache()) return;
+  context.say(context.messages.inCache);
+  context.isCacheTold = true;
 }
 
 type Change = (secrets: Secrets) => void;

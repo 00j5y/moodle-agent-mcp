@@ -1,7 +1,7 @@
 import { isAtWork, turnOn } from "./autostart.ts";
 import { AGENT_NAMES, agentNamed, connectAgent } from "./connect.ts";
 import { Connections } from "./connections.ts";
-import type { Context } from "./context.ts";
+import { type Context, sayIfInCache } from "./context.ts";
 import { addDestination, tryOut } from "./destination-commands.ts";
 import { hasServices, serviceNamed } from "./destinations.ts";
 import { calendar, key, signin } from "./moodle-commands.ts";
@@ -163,6 +163,7 @@ class Guide {
     const { destinations } = readReminderSettings(paths.settingsFile);
     if (!hasServices(destinations)) return;
     if (isAtWork(paths)) return say(messages.autostartRuns);
+    sayIfInCache(this.#context);
     if (!(await this.#agrees(messages.askAutostart, true))) return;
     await this.#goOn(() => turnOn(this.#context));
   }

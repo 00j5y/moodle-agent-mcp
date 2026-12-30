@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -152,7 +152,8 @@ test("the packed package runs with npx from an empty folder", async () => {
       encoding: "utf8",
     } as const;
     const told = [...npx, "connect", "openbot"];
-    const said = execFileSync(process.execPath, told, options);
+    const { stdout: said, stderr } = spawnSync(process.execPath, told, options);
+    assert.match(said + stderr, /npm can empty at any time/);
     const [, program = ""] = /Arguments:\n {4}(.+)\n/.exec(said) ?? [];
     const real = realpathSync.native(program);
     assert.ok(real.startsWith(realpathSync.native(work)), said);
