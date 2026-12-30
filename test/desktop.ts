@@ -80,22 +80,21 @@ export function onDesktop(
   run: (moodle: FakeMoodle, home: Home) => Promise<void>,
 ): Promise<void> {
   return trial(t, async (moodle, home) => {
-    home.env = desktop(home, isWindows ? ["LOCALAPPDATA"] : undefined);
+    home.env = desktop(home);
     await run(moodle, home);
   });
 }
 
 /**
- * The environment of the user, with some of their folders replaced. On Linux,
- * the temporary files of the browser are searched too: elsewhere, the path
- * would be too long.
+ * The environment of the user, with their folders replaced. Not USERPROFILE on
+ * Windows: without the real one, Chrome opens an empty window and never answers
+ * what drives it. Our data only needs LOCALAPPDATA there. On Linux, the
+ * temporary files of the browser are searched too: elsewhere, the path would be
+ * too long.
  */
-export function desktop(
-  home: Home,
-  replaced = Object.keys(home.env),
-): NodeJS.ProcessEnv {
-  const folders = Object.entries(home.env).filter(([name]) =>
-    replaced.includes(name),
+function desktop(home: Home): NodeJS.ProcessEnv {
+  const folders = Object.entries(home.env).filter(
+    ([name]) => !isWindows || name === "LOCALAPPDATA",
   );
   return {
     ...process.env,
