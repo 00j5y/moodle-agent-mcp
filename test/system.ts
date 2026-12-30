@@ -137,15 +137,38 @@ export async function freeze(programs: Running[]): Promise<void> {
     for (const { pid } of programs) process.kill(pid, "SIGSTOP");
     return;
   }
-  const pids = programs.map(({ pid }) => pid).join(",");
-  await powershell(`$ErrorActionPreference = 'Stop'
-Add-Type -Namespace Trial -Name System -MemberDefinition '
+  const frozen = await powershell(freezeScript(programs));
+  if (Number(frozen) === 0) throw new Error("none was left to freeze");
+}
+
+/**
+ * Tells how many it froze. Some can have ended since they were listed: their
+ * number leads to nothing (87), or to what is left of them (-1073741558). Asks
+ * for the only right it needs (0x0800), not for all of them. A class named as
+ * one of .NET, such as `System`, would hide it.
+ */
+export function freezeScript(programs: Running[]): string {
+  return `$ErrorActionPreference = 'Stop'
+Add-Type -Namespace Trial -Name Freezer -MemberDefinition '
+[DllImport("kernel32.dll", SetLastError = true)]
+static extern IntPtr OpenProcess(uint access, bool inherited, int id);
+[DllImport("kernel32.dll")]
+static extern bool CloseHandle(IntPtr process);
 [DllImport("ntdll.dll")]
-public static extern int NtSuspendProcess(System.IntPtr process);'
-Get-Process -Id ${pids} | ForEach-Object {
-  $result = [Trial.System]::NtSuspendProcess($_.Handle)
-  if ($result -ne 0) { throw "not suspended: $result" }
-}`);
+static extern int NtSuspendProcess(IntPtr process);
+public static int Freeze(int id) {
+  IntPtr process = OpenProcess(0x0800, false, id);
+  if (process == IntPtr.Zero) return Marshal.GetLastWin32Error();
+  try { return NtSuspendProcess(process); }
+  finally { CloseHandle(process); }
+}'
+$frozen = 0
+foreach ($id in ${programs.map(({ pid }) => pid).join(", ")}) {
+  $result = [Trial.Freezer]::Freeze($id)
+  if ($result -eq 0) { $frozen += 1 }
+  elseif ($result -notin 87, -1073741558) { throw "not frozen: $result" }
+}
+$frozen`;
 }
 
 /** Stops the programs whose arguments hold one of these, and sees them end. */
