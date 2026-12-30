@@ -14,11 +14,13 @@ Only the latest version gets fixes.
 
 ## What is kept, and where
 
-Everything is on your computer, in one folder of your account. [The list of files](README.md#what-stays-on-your-computer) says which are encrypted.
+Everything is on your computer, in two folders of your account, plus what tells your system to start the reminders. [The list of files](README.md#what-stays-on-your-computer) says which are encrypted, and what stays if you delete them by hand.
 
 - **Encrypted with AES-256-GCM:** the calendar link, the Moodle session, the Moodle key and what gives access to your destinations.
-- **The encryption key** is in the keychain of your system. With `--key-file`, it is in a file next to the rest: this protects less.
+- **The encryption key** is in the keychain of your system. With `--key-file`, it is in the file `vault.key`: this protects less, since whoever can read your files can read everything.
 - **Not encrypted:** what your calendar says, your settings, and the paths that the automatic start needs.
+- **Exact places:** `vault.key` and `settings.json` are in `~/.config/moodle-agent-mcp` on Linux and macOS, or under `$XDG_CONFIG_HOME`, and in `%APPDATA%\moodle-agent-mcp` on Windows. The rest is in `~/.local/share/moodle-agent-mcp` on Linux, or under `$XDG_DATA_HOME`, in `~/Library/Application Support/moodle-agent-mcp` on macOS, and in `%LOCALAPPDATA%\moodle-agent-mcp` on Windows.
+- **Deleted by hand:** without these two folders, the key in the keychain, the automatic start and the entries of your agents stay. None of them gives access to your Moodle, unless you wrote `MOODLE_AGENT_CALENDAR_URL` in the settings of an agent: they hold the calendar link then. `signout` removes the automatic start even then.
 - **Never kept:** your password, course documents, and the cookies of any site other than your Moodle.
 
 ## What leaves your computer

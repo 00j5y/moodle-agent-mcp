@@ -93,7 +93,7 @@ It asks, in this order, for:
 | `status`          | Shows the state of everything, and what to do                                                                      |
 | `signout`         | Erases everything from this computer, stops the automatic start, and tells you how to remove the entry of an agent |
 
-Each one is written after `node dist/cli.js`, for example `node dist/cli.js status`. `node dist/cli.js help` lists everything, and `--lang fr` answers in French.
+Each one is written after `node dist/cli.js`, for example `node dist/cli.js status`. `node dist/cli.js help` lists everything, and `--lang fr` answers in French. On Windows, the commands that it shows are for PowerShell, not for the older Command Prompt.
 
 To get the export link yourself: on Moodle, open the calendar, then **Import or export calendars**, then **Export calendar**. Choose **All events** and **Recent and next 60 days**, then **Get calendar URL**.
 
@@ -126,7 +126,7 @@ node dist/cli.js autostart on
 
 The last line is only for those who use the automatic start: it goes on with the new version.
 
-To remove it, run `node dist/cli.js signout`, then the commands it gives for your agents, then delete the folder.
+To remove it, run `node dist/cli.js signout`, then the commands it gives for your agents, then delete the folder. In that order: [what stays otherwise](#what-stays-on-your-computer).
 
 </details>
 
@@ -369,17 +369,17 @@ No code here submits an assignment, answers a quiz, sends a message or joins a c
 
 ## What stays on your computer
 
-| Kept                                      | Where                                                   | Protection                                                     |
-| ----------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------- |
-| Calendar link, Moodle session, Moodle key | `vault.db`                                              | Encrypted. A changed file is refused                           |
-| What gives access to your destinations    | `vault.db`                                              | The same                                                       |
-| Encryption key                            | Your system keychain                                    | That of your session. In `vault.key` if you chose `--key-file` |
-| Dates, changes, reminders already given   | `calendar.db`                                           | Not encrypted                                                  |
-| How you want to be reminded               | `settings.json`                                         | Not encrypted. Holds no secret. `settings` says where it is    |
-| When Moodle can be asked again            | `requests.db`                                           | Not encrypted. Holds no course and no name                     |
-| Automatic start, and its last pass        | `autostart.json`, `autostart-last.json`, `autostart.db` | Not encrypted. Holds paths, no secret                          |
-| Courses and documents                     | Nowhere                                                 | In memory, 15 minutes at most                                  |
-| Password, cookies of the sign-on service  | Nowhere                                                 |                                                                |
+| Kept                                      | Where                                        | Protection                                                     |
+| ----------------------------------------- | -------------------------------------------- | -------------------------------------------------------------- |
+| Calendar link, Moodle session, Moodle key | `vault.db`                                   | Encrypted. A changed file is refused                           |
+| What gives access to your destinations    | `vault.db`                                   | The same                                                       |
+| Encryption key                            | Your system keychain                         | That of your session. In `vault.key` if you chose `--key-file` |
+| Dates, changes, reminders already given   | `calendar.db`                                | Not encrypted                                                  |
+| How you want to be reminded               | `settings.json`                              | Not encrypted. Holds no secret. `settings` says where it is    |
+| When Moodle can be asked again            | `requests.db`                                | Not encrypted. Holds no course and no name                     |
+| Automatic start, and its last pass        | The files whose name starts with `autostart` | Not encrypted. Holds paths, no secret                          |
+| Courses and documents                     | Nowhere                                      | In memory, 15 minutes at most                                  |
+| Password, cookies of the sign-on service  | Nowhere                                      |                                                                |
 
 On Linux and macOS, these files are closed to the other users of the computer before anything is written to them. On Windows, they are in your own user folder. All your agents share them.
 
@@ -396,13 +396,22 @@ Courses are read one request at a time, at least one second apart, for all the a
 
 Each connection is checked at most once every 15 minutes, or one minute after a failure, and only when an agent asks a question, when you run `status`, or when reminders are looked for. `calendar`, `signin` and `key` check what you give them once, right away.
 
-| System  | Folder                                                       | What the automatic start adds                                   |
-| ------- | ------------------------------------------------------------ | --------------------------------------------------------------- |
-| Linux   | `~/.local/share/moodle-agent-mcp`, or under `$XDG_DATA_HOME` | The user service `moodle-agent-mcp.service`, in this folder     |
-| macOS   | `~/Library/Application Support/moodle-agent-mcp`             | `~/Library/LaunchAgents/io.github.00j5y.moodle-agent-mcp.plist` |
-| Windows | `%LOCALAPPDATA%\moodle-agent-mcp`                            | The task `moodle-agent-mcp`, in the Task Scheduler              |
+They are in two folders, and the automatic start adds one thing outside of them:
 
-To forget everything, run `node dist/cli.js signout`: it removes the automatic start too. If you delete this folder by hand, the encryption key stays in the keychain. Alone, it opens nothing.
+| System  | The files above                                              | `settings.json`, and `vault.key` if there is one          | Automatic start                                                                                                                       |
+| ------- | ------------------------------------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux   | `~/.local/share/moodle-agent-mcp`, or under `$XDG_DATA_HOME` | `~/.config/moodle-agent-mcp`, or under `$XDG_CONFIG_HOME` | `moodle-agent-mcp.service` in the first folder, and two links to it under `~/.config/systemd/user` or `$XDG_CONFIG_HOME/systemd/user` |
+| macOS   | `~/Library/Application Support/moodle-agent-mcp`             | `~/.config/moodle-agent-mcp`, or under `$XDG_CONFIG_HOME` | `~/Library/LaunchAgents/io.github.00j5y.moodle-agent-mcp.plist`                                                                       |
+| Windows | `%LOCALAPPDATA%\moodle-agent-mcp`                            | `%APPDATA%\moodle-agent-mcp`                              | The task `moodle-agent-mcp`, in the Task Scheduler                                                                                    |
+
+To forget everything, run `node dist/cli.js signout` before you delete anything: it removes the automatic start too.
+
+If you deleted the first folder by hand, this stays:
+
+- **The automatic start.** It sends nothing any more, but your system still knows it. `signout` or `autostart off` still removes it, as long as you have the program.
+- **The second folder**, with `settings.json` and, if you chose `--key-file`, `vault.key`. `signout` erases both files.
+- **The encryption key in the keychain**, under the name `moodle-agent-mcp`. Alone, it opens nothing. Only you can remove it then, in the keychain.
+- **The entries of your agents.** `signout` gives the commands that remove them. If you wrote `MOODLE_AGENT_CALENDAR_URL` in one, it holds the calendar link.
 
 ## When something goes wrong
 

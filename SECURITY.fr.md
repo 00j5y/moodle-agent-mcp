@@ -14,11 +14,13 @@ Seule la dernière version est corrigée.
 
 ## Ce qui est gardé, et où
 
-Tout est sur ton ordinateur, dans un dossier de ton compte. [La liste des fichiers](README.fr.md#ce-qui-reste-sur-ton-ordinateur) dit lesquels sont chiffrés.
+Tout est sur ton ordinateur, dans deux dossiers de ton compte, plus ce qui dit à ton système de démarrer les rappels. [La liste des fichiers](README.fr.md#ce-qui-reste-sur-ton-ordinateur) dit lesquels sont chiffrés, et ce qui reste si tu les supprimes à la main.
 
 - **Chiffrés avec AES-256-GCM :** le lien du calendrier, la session Moodle, la clé Moodle et ce qui donne accès à tes destinations.
-- **La clé de chiffrement** est dans le trousseau de ton système. Avec `--key-file`, elle est dans un fichier à côté du reste : cela protège moins.
+- **La clé de chiffrement** est dans le trousseau de ton système. Avec `--key-file`, elle est dans le fichier `vault.key` : cela protège moins, car qui peut lire tes fichiers peut tout lire.
 - **Non chiffrés :** ce que dit ton calendrier, tes réglages, et les chemins dont le démarrage automatique a besoin.
+- **Lieux exacts :** `vault.key` et `settings.json` sont dans `~/.config/moodle-agent-mcp` sous Linux et macOS, ou sous `$XDG_CONFIG_HOME`, et dans `%APPDATA%\moodle-agent-mcp` sous Windows. Le reste est dans `~/.local/share/moodle-agent-mcp` sous Linux, ou sous `$XDG_DATA_HOME`, dans `~/Library/Application Support/moodle-agent-mcp` sous macOS, et dans `%LOCALAPPDATA%\moodle-agent-mcp` sous Windows.
+- **Supprimés à la main :** sans ces deux dossiers, il reste la clé dans le trousseau, le démarrage automatique et les entrées de tes agents. Rien de cela ne donne accès à ton Moodle, sauf si tu as écrit `MOODLE_AGENT_CALENDAR_URL` dans les réglages d'un agent : ils contiennent alors le lien du calendrier. `signout` enlève le démarrage automatique même dans ce cas.
 - **Jamais gardés :** ton mot de passe, les documents de cours, et les cookies de tout autre site que ton Moodle.
 
 ## Ce qui sort de ton ordinateur

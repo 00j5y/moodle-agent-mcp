@@ -93,7 +93,7 @@ Elle demande, dans cet ordre :
 | `status`          | Montre l'état de tout, et quoi faire                                                                          |
 | `signout`         | Efface tout de cet ordinateur, arrête le démarrage automatique, et te dit comment enlever l'entrée d'un agent |
 
-Chacune s'écrit après `node dist/cli.js`, par exemple `node dist/cli.js status --lang fr`. `node dist/cli.js help --lang fr` donne la liste complète. Avec `MOODLE_AGENT_LANG=fr`, `--lang fr` devient inutile.
+Chacune s'écrit après `node dist/cli.js`, par exemple `node dist/cli.js status --lang fr`. `node dist/cli.js help --lang fr` donne la liste complète. Avec `MOODLE_AGENT_LANG=fr`, `--lang fr` devient inutile. Sous Windows, les commandes affichées sont pour PowerShell, pas pour l'ancienne invite de commandes.
 
 Pour prendre toi-même le lien d'export : sur Moodle, ouvre le calendrier, puis **Importer ou exporter des calendriers**, puis **Exporter le calendrier**. Choisis **Tous les événements** et **Les 60 prochains jours**, puis **URL du calendrier**.
 
@@ -126,7 +126,7 @@ node dist/cli.js autostart on --lang fr
 
 La dernière ligne ne concerne que le démarrage automatique : il continue avec la nouvelle version.
 
-Pour l'enlever, lance `node dist/cli.js signout --lang fr`, puis les commandes qu'il donne pour tes agents, puis supprime le dossier.
+Pour l'enlever, lance `node dist/cli.js signout --lang fr`, puis les commandes qu'il donne pour tes agents, puis supprime le dossier. Dans cet ordre : [ce qui reste sinon](#ce-qui-reste-sur-ton-ordinateur).
 
 </details>
 
@@ -370,17 +370,17 @@ Aucun code ici ne rend un devoir, ne répond à un quiz, n'envoie de message ni 
 
 ## Ce qui reste sur ton ordinateur
 
-| Gardé                                          | Où                                                      | Protection                                                         |
-| ---------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------ |
-| Lien du calendrier, session Moodle, clé Moodle | `vault.db`                                              | Chiffrés. Un fichier modifié est refusé                            |
-| Ce qui donne accès à tes destinations          | `vault.db`                                              | La même                                                            |
-| Clé de chiffrement                             | Le trousseau du système                                 | Celle de ta session. Dans `vault.key` si tu as choisi `--key-file` |
-| Dates, changements, rappels déjà donnés        | `calendar.db`                                           | Non chiffrés                                                       |
-| Comment tu veux être prévenu                   | `settings.json`                                         | Non chiffré. Ne contient aucun secret. `settings` dit où il est    |
-| Le moment où Moodle peut être redemandé        | `requests.db`                                           | Non chiffré. Ne contient ni cours ni nom                           |
-| Démarrage automatique, et son dernier passage  | `autostart.json`, `autostart-last.json`, `autostart.db` | Non chiffrés. Contiennent des chemins, aucun secret                |
-| Cours et documents                             | Nulle part                                              | En mémoire, 15 minutes au plus                                     |
-| Mot de passe, cookies du service de connexion  | Nulle part                                              |                                                                    |
+| Gardé                                          | Où                                                | Protection                                                         |
+| ---------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------ |
+| Lien du calendrier, session Moodle, clé Moodle | `vault.db`                                        | Chiffrés. Un fichier modifié est refusé                            |
+| Ce qui donne accès à tes destinations          | `vault.db`                                        | La même                                                            |
+| Clé de chiffrement                             | Le trousseau du système                           | Celle de ta session. Dans `vault.key` si tu as choisi `--key-file` |
+| Dates, changements, rappels déjà donnés        | `calendar.db`                                     | Non chiffrés                                                       |
+| Comment tu veux être prévenu                   | `settings.json`                                   | Non chiffré. Ne contient aucun secret. `settings` dit où il est    |
+| Le moment où Moodle peut être redemandé        | `requests.db`                                     | Non chiffré. Ne contient ni cours ni nom                           |
+| Démarrage automatique, et son dernier passage  | Les fichiers dont le nom commence par `autostart` | Non chiffrés. Contiennent des chemins, aucun secret                |
+| Cours et documents                             | Nulle part                                        | En mémoire, 15 minutes au plus                                     |
+| Mot de passe, cookies du service de connexion  | Nulle part                                        |                                                                    |
 
 Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordinateur avant toute écriture. Sous Windows, ils sont dans ton dossier personnel. Tous tes agents les partagent.
 
@@ -397,13 +397,22 @@ Les cours sont lus une requête à la fois, à une seconde d'écart au moins, po
 
 Chaque connexion est vérifiée au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question, quand tu lances `status`, ou quand des rappels sont cherchés. `calendar`, `signin` et `key` vérifient une fois, tout de suite, ce que tu leur donnes.
 
-| Système | Dossier                                                     | Ce que le démarrage automatique ajoute                             |
-| ------- | ----------------------------------------------------------- | ------------------------------------------------------------------ |
-| Linux   | `~/.local/share/moodle-agent-mcp`, ou sous `$XDG_DATA_HOME` | Le service utilisateur `moodle-agent-mcp.service`, dans ce dossier |
-| macOS   | `~/Library/Application Support/moodle-agent-mcp`            | `~/Library/LaunchAgents/io.github.00j5y.moodle-agent-mcp.plist`    |
-| Windows | `%LOCALAPPDATA%\moodle-agent-mcp`                           | La tâche `moodle-agent-mcp`, dans le Planificateur de tâches       |
+Ils sont dans deux dossiers, et le démarrage automatique ajoute une chose en dehors :
 
-Pour tout oublier, lance `node dist/cli.js signout` : il enlève aussi le démarrage automatique. Si tu supprimes ce dossier à la main, la clé de chiffrement reste dans le trousseau. Seule, elle n'ouvre rien.
+| Système | Les fichiers ci-dessus                                      | `settings.json`, et `vault.key` s'il existe              | Démarrage automatique                                                                                                                       |
+| ------- | ----------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux   | `~/.local/share/moodle-agent-mcp`, ou sous `$XDG_DATA_HOME` | `~/.config/moodle-agent-mcp`, ou sous `$XDG_CONFIG_HOME` | `moodle-agent-mcp.service` dans le premier dossier, et deux liens vers lui sous `~/.config/systemd/user` ou `$XDG_CONFIG_HOME/systemd/user` |
+| macOS   | `~/Library/Application Support/moodle-agent-mcp`            | `~/.config/moodle-agent-mcp`, ou sous `$XDG_CONFIG_HOME` | `~/Library/LaunchAgents/io.github.00j5y.moodle-agent-mcp.plist`                                                                             |
+| Windows | `%LOCALAPPDATA%\moodle-agent-mcp`                           | `%APPDATA%\moodle-agent-mcp`                             | La tâche `moodle-agent-mcp`, dans le Planificateur de tâches                                                                                |
+
+Pour tout oublier, lance `node dist/cli.js signout` avant de supprimer quoi que ce soit : il enlève aussi le démarrage automatique.
+
+Si tu as supprimé le premier dossier à la main, il reste :
+
+- **Le démarrage automatique.** Il n'envoie plus rien, mais ton système le connaît encore. `signout` ou `autostart off` l'enlève toujours, tant que tu as le programme.
+- **Le second dossier**, avec `settings.json` et, si tu as choisi `--key-file`, `vault.key`. `signout` efface ces deux fichiers.
+- **La clé de chiffrement dans le trousseau**, sous le nom `moodle-agent-mcp`. Seule, elle n'ouvre rien. Toi seul peux alors l'enlever, dans le trousseau.
+- **Les entrées de tes agents.** `signout` donne les commandes qui les enlèvent. Si tu as écrit `MOODLE_AGENT_CALENDAR_URL` dans l'une d'elles, elle contient le lien du calendrier.
 
 ## Quand quelque chose ne va pas
 
