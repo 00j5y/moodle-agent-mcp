@@ -42,6 +42,7 @@ test("the packed package runs with npx from an empty folder", async () => {
     "dist/presentation.js",
     "dist/private-file.js",
     "dist/problem.js",
+    "dist/programs.js",
     "dist/reading.js",
     "dist/server.js",
     "dist/session.js",
