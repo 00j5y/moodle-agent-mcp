@@ -24,6 +24,7 @@ import {
   programsWith,
   stopPrograms,
 } from "../src/programs.ts";
+import { Vault } from "../src/vault.ts";
 import { cli, type Home } from "./agent.ts";
 import {
   browserGone,
@@ -44,6 +45,9 @@ const fake = fileURLToPath(new URL("fake-browser.ts", import.meta.url));
 const onUnix = {
   skip: process.platform === "win32" && "Windows cannot start a fake browser",
 };
+
+const vaultOf = (home: Home) =>
+  new Vault(home.file("vault.db"), home.file("vault.key"));
 
 /**
  * Signs in with the fake browser. Once the command says this, sends it a signal:
@@ -221,6 +225,7 @@ test("a profile is erased for good, however the sign-in ends", {
           FAKE_STUCK: "1",
           FAKE_DEAF: "1",
         };
+        let erased: ReturnType<Vault["erase"]> | undefined;
         let signedOut: ReturnType<Home["try"]> | undefined;
         const { code, said } = await signIn(
           moodle,
@@ -228,9 +233,13 @@ test("a profile is erased for good, however the sign-in ends", {
           env,
           /slow to close/,
           () => {
+            // A slow computer can take longer to start a command than this
+            // browser to end: what the command does first is done at once.
+            erased = vaultOf(home).erase();
             signedOut = home.try(["signout"]);
           },
         );
+        assert.equal(await erased, null);
         assert.ok(await signedOut);
         assert.equal(code, 1, said);
         assert.match(said, /Not signed in: another command erased/);
