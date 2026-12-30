@@ -16,6 +16,8 @@ const NAME = "moodle-agent-mcp";
 const LABEL = `io.github.00j5y.${NAME}`;
 /** How long macOS takes to forget a program that it stops. */
 const FORGET_MS = 20_000;
+/** Whoever asks for the state waits for this answer: systemd gives it at once. */
+const OWNER_MS = 10_000;
 
 /** What the system starts: `node program autostart run file`. */
 export interface Started {
@@ -109,7 +111,8 @@ WantedBy=default.target
       if (known.length > 0) return known.every(isOurs) ? "ours" : "other";
       // It may read another folder than the ones that we know.
       const property = ["--property=FragmentPath", "--value"];
-      const result = await systemctl("show", ...property, service);
+      const args = ["--user", "show", ...property, service];
+      const result = await run("systemctl", args, "", OWNER_MS);
       if (result?.code === 0) {
         const path = result.stdout.trim();
         if (!path) return "none";

@@ -32,6 +32,7 @@ interface Call {
   command: string;
   args: string[];
   input: string;
+  timeoutMs: number | undefined;
 }
 
 const withLinks = {
@@ -64,8 +65,8 @@ function on(platform: NodeJS.Platform): Startup {
   return systemStartup(
     readPaths(home.env),
     platform,
-    async (command, args, input = "") => {
-      const call = { command, args, input };
+    async (command, args, input = "", timeoutMs) => {
+      const call = { command, args, input, timeoutMs };
       calls.push(call);
       const given = answer(call);
       return given && { code: 0, stdout: "", stderr: "", ...given };
@@ -188,6 +189,17 @@ test("whose reminders start is asked to the system", async () => {
   assert.equal(await on("linux").owner(), "none", "it was never asked to");
   answer = () => null;
   assert.equal(await on("linux").uninstall(), true, "no systemd, no start");
+});
+
+test("on Linux, a silent system does not keep the state waiting", async () => {
+  await on("linux").install(STARTED);
+  calls = [];
+  answer = () => ({ code: null });
+  assert.equal(await on("linux").owner(), null);
+  assert.deepEqual(
+    calls.map(({ args: [, action], timeoutMs }) => [action, timeoutMs]),
+    [["show", 10_000]],
+  );
 });
 
 test("a stop leaves the reminders of another installation", async () => {
