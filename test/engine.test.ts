@@ -324,6 +324,23 @@ test("one that fails, then hangs, does not hold the others back", async () => {
   assert.deepEqual(inbox.take(), []);
 });
 
+test("one that breaks the engine lets the others note what they sent", async () => {
+  add("TP1", 7 * DAY);
+  add("Quiz", 7 * DAY);
+  const broken: Destination = {
+    name: "broken",
+    fits: () => {
+      throw new Error("a mistake in our code");
+    },
+    send: () => Promise.reject(new Error("nothing should leave")),
+  };
+  inbox.act = () => sleep(100);
+  await assert.rejects(passOf(setting, [broken, inbox]), /a mistake/);
+  // Already there: nobody is still sending with a closed file.
+  assert.deepEqual(inbox.take(), [["TP1: In 7 days", "Quiz: In 7 days"]]);
+  assert.deepEqual(await pass(HOUR), [], "noted, so not sent twice");
+});
+
 /** What `status` says of the destination. */
 function told(): Promise<string> {
   return withDates(setting, ({ store, present }) =>
