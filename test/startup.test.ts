@@ -132,6 +132,12 @@ test("on macOS, an agent of this user holds the exact paths", async () => {
     STARTED.file,
   ]);
   assert.doesNotMatch(text, /&(?!amp;|lt;|gt;)/);
+  // Now and at each login, and again after a crash, but not once it has ended.
+  assert.match(text, /<key>RunAtLoad<\/key><true\/>/);
+  assert.match(
+    text,
+    /<key>KeepAlive<\/key><dict><key>SuccessfulExit<\/key><false\/><\/dict>/,
+  );
   if (process.platform !== "win32") {
     assert.equal(statSync(plist).mode & 0o077, 0, "for this user only");
   }
@@ -140,6 +146,19 @@ test("on macOS, an agent of this user holds the exact paths", async () => {
   assert.equal(said()[0], `bootout ${domain}/${name}`);
   assert.equal(said().filter((call) => call.startsWith("print")).length, 3);
   assert.equal(existsSync(plist), false);
+});
+
+test("on macOS, an agent that never stops is told, and can be tried again", async (t) => {
+  await on("darwin").install(STARTED);
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  answer = ({ args }) => {
+    if (args[0] === "bootout") return { code: 5 };
+    t.mock.timers.tick(9_000);
+    assert.ok(Date.now() < 60_000, "it does not wait for ever");
+    return {};
+  };
+  await assert.rejects(on("darwin").uninstall(), refusal("autostartRefused"));
+  assert.notEqual(home.file(".plist"), "");
 });
 
 test("on Windows, a task of this user receives the exact paths", async () => {

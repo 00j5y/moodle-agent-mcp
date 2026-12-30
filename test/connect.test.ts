@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -11,10 +12,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { asTyped } from "../src/launch.ts";
+import { asTyped, findProgram } from "../src/launch.ts";
 import { cli, Home } from "./agent.ts";
 
 /** There, a program is not a script: only what is shown is tested. */
@@ -55,6 +56,8 @@ function settle(name: Name): string {
       : '# mine\nmodel = "x"\n#entry {"name":"other","transport":{"command":"x"}}\n';
   mkdirSync(dirname(fileOf(name)), { recursive: true });
   writeFileSync(fileOf(name), text);
+  // Other users can read it, but not the copy.
+  chmodSync(fileOf(name), 0o644);
   return text;
 }
 
@@ -190,6 +193,10 @@ for (const name of NAMES) {
       assert.doesNotMatch(said, /SECRET-OF-THE-AGENT/);
       assert.equal(readFileSync(fileOf(name), "utf8"), before);
       assert.deepEqual(copies(), []);
+      if (name === "codex") {
+        // Without its answer, nobody knows what would be replaced.
+        assert.doesNotMatch(calls(), /"add"/);
+      }
     },
   );
 
@@ -210,6 +217,51 @@ test(
     writeFileSync(join(folder, "idle"), "");
     const said = await home.fail(["connect", "claude"], "y\n");
     assert.match(said, /did not do what was asked/);
+  },
+);
+
+test(
+  "a failure after a change is told, with where the copy is",
+  withPrograms,
+  async () => {
+    const before = settle("claude");
+    writeFileSync(join(folder, "failing"), "");
+    const said = await home.fail(["connect", "claude"], "y\n");
+    assert.match(said, /did not do what was asked/);
+    const [copy = ""] = copies();
+    assert.equal(readFileSync(copy, "utf8"), before);
+    assert.ok(said.includes(copy));
+  },
+);
+
+test(
+  "only the Node.js that runs is given, and by a lasting path",
+  withPrograms,
+  async () => {
+    const command = async () =>
+      /Command: (.*)/.exec(await home.run(["connect", "openbot"]))?.[1];
+    const path = home.env.PATH;
+    const first = join(home.folder, "bin");
+    mkdirSync(first);
+    symlinkSync("/bin/sh", join(first, "node"));
+    home.env.PATH = [first, path].join(delimiter);
+    assert.equal(await command(), process.execPath);
+    rmSync(join(first, "node"));
+    symlinkSync(process.execPath, join(first, "node"));
+    assert.equal(await command(), join(first, "node"));
+  },
+);
+
+test(
+  "a program of the current folder is not taken for an agent",
+  withPrograms,
+  () => {
+    const here = relative(process.cwd(), folder);
+    for (const path of [here, `:${here}`, `${here}:/nowhere`]) {
+      assert.equal(findProgram("claude", { PATH: path }), null, path);
+    }
+    const both = findProgram("claude", { PATH: `${here}:${folder}` });
+    assert.equal(both, join(folder, "claude"));
   },
 );
 

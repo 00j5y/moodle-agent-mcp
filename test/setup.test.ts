@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { AGENT_NAMES } from "../src/connect.ts";
 import { Connections } from "../src/connections.ts";
@@ -334,6 +334,22 @@ test("a test that fails is told, and the rest goes on", async () => {
   const { code, output } = await setUp(newHome(), everything());
   assert.equal(code, 0, output);
   assert.match(output, /503.*Done\./s);
+});
+
+test("an agent that cannot be connected does not stop the rest", async () => {
+  const home = newHome();
+  const settings = join(home.folder, ".claude.json");
+  writeFileSync(settings, "{ broken");
+  const { code, output, asked } = await setUp(home, {
+    ...everything(),
+    destination: "",
+    agent: ["claude", "openbot", ""],
+  });
+  assert.equal(code, 0, output);
+  assert.match(output, /cannot be read, so nothing was changed.*Done\./s);
+  assert.equal(readFileSync(settings, "utf8"), "{ broken");
+  // Agents show the reminders by themselves: there is nothing to start.
+  assert.deepEqual(asked.slice(-4), ["destination", "agent", "agent", "agent"]);
 });
 
 test("without a keychain, a file is used after a clear yes only", {

@@ -22,6 +22,8 @@ const name = basename(process.argv[1] ?? "");
 const folder = process.env.FAKE_AGENTS ?? "";
 const home = process.env.HOME ?? "";
 const [mcp, action, ...given] = process.argv.slice(2);
+/** It does what is asked, then says that it failed. */
+if (existsSync(join(folder, "failing"))) process.exitCode = 1;
 const words = JSON.stringify(process.argv.slice(2));
 appendFileSync(join(folder, "calls"), `${name} ${words}\n`);
 

@@ -12,7 +12,10 @@ import {
 import { basename, delimiter, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
+import { isAtWork } from "../src/autostart.ts";
+import { takeTurn, writeAutostart } from "../src/autostart-files.ts";
 import { messagesFor } from "../src/messages.ts";
+import { readPaths } from "../src/settings.ts";
 import { cli } from "./agent.ts";
 import { ACCESS, FakeServices, SECRETS } from "./fake-services.ts";
 import { fastClock, preloaded } from "./fast-clock.ts";
@@ -413,9 +416,8 @@ test("what the system and our files hold has no secret", onLinux, async () => {
   home.env.PATH = [odd, home.env.PATH].join(delimiter);
   await ready();
   add("TP1", 5 * HOUR);
-  const said = await home.run(["autostart", "on"], "", {
+  const said = await home.run(["autostart", "on", "--lang", "fr"], "", {
     MOODLE_AGENT_CALENDAR_URL: moodle.calendarUrl,
-    MOODLE_AGENT_LANG: "fr",
     MOODLE_AGENT_TIMEZONE: "Asia/Tokyo",
   });
   assert.match(said, /Terminé : les rappels partent sans fenêtre/);
@@ -426,6 +428,7 @@ test("what the system and our files hold has no secret", onLinux, async () => {
   const { env, node } = JSON.parse(record ?? "");
   assert.equal(node, join(odd, "node"), "the path that stays after an update");
   assert.equal(env.MOODLE_AGENT_LANG, "fr");
+  assert.equal(env.HOME, home.env.HOME, "the system may give another one");
   assert.equal(env.MOODLE_AGENT_TIMEZONE, "Asia/Tokyo");
   assert.equal(env.MOODLE_AGENT_CALENDAR_URL, undefined);
   const last = readFileSync(home.file("autostart-last.json"), "utf8");
@@ -436,6 +439,20 @@ test("what the system and our files hold has no secret", onLinux, async () => {
   );
   await off();
   assertNothingLeft();
+});
+
+test("another copy of this program at work is not this one", () => {
+  const paths = readPaths(home.env);
+  const { autostartFile } = paths;
+  const autostart = { id: "1", node: process.execPath, env: {} };
+  const program = process.argv[1] ?? "";
+  writeAutostart(autostartFile, { ...autostart, program });
+  assert.equal(isAtWork(paths), false, "nothing runs");
+  const turn = takeTurn(autostartFile);
+  assert.equal(isAtWork(paths), true);
+  writeAutostart(autostartFile, { ...autostart, program: "/other/cli.js" });
+  assert.equal(isAtWork(paths), false);
+  turn?.close();
 });
 
 test("signing out stops it, and says what agents keep", onLinux, async () => {
