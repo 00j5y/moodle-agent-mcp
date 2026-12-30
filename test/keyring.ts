@@ -18,6 +18,7 @@ const STATES = [
   "unreadable",
   "closing",
   "taken",
+  "asking",
 ] as const;
 
 /** A keyring for one test, on Linux. The other systems cannot be fooled. */
@@ -41,8 +42,9 @@ export class Keyring {
   /**
    * "locked" as by its user, "absent" as on a server, "forgetful" when it keeps
    * nothing, "slow" to erase, "unreadable" when it only gives nothing back,
-   * "closing" when it locks after a write, or "taken" when somebody else writes
-   * there at the same time.
+   * "closing" when it locks after a write, "taken" when somebody else writes
+   * there at the same time, or "asking" while its user has a question to answer
+   * before it gives anything back.
    */
   set(state: "open" | (typeof STATES)[number]): void {
     for (const other of STATES) {

@@ -143,14 +143,18 @@ export class Vault {
    * if the vault is new. Never takes another place for the key by itself.
    */
   async prepare(place?: KeyPlaceName): Promise<boolean> {
-    return this.#use((db) =>
-      whileLocked(db, async () => {
+    const check = async (row: VaultRow) => {
+      this.#decrypt(row, await this.#keyOf(row));
+      if (place && place !== row.key_place) throw new Problem("keyPlace");
+      return false;
+    };
+    return this.#use(async (db) => {
+      // The keychain may ask the user: no agent must wait for that.
+      const known = this.#row(db);
+      if (known) return check(known);
+      return whileLocked(db, async () => {
         const row = this.#row(db);
-        if (row) {
-          this.#decrypt(row, await this.#keyOf(row));
-          if (place && place !== row.key_place) throw new Problem("keyPlace");
-          return false;
-        }
+        if (row) return check(row);
         const chosen = place ?? "keychain";
         const key = randomBytes(32);
         const keeper = this.#place(chosen);
@@ -176,8 +180,8 @@ export class Vault {
         this.#save(db, {}, key, chosen);
         this.#keys.set(idOf(key), key);
         return true;
-      }),
-    );
+      });
+    });
   }
 
   /** Undoes `prepare`, unless something was put in the vault meanwhile. */
