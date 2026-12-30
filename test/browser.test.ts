@@ -187,6 +187,23 @@ test("a profile is erased for good, however the sign-in ends", {
       }),
     ),
 
+    t.test("the session is there before the browser has gone", (t) =>
+      trial(t, async (moodle, home) => {
+        const env = { ...(await session(moodle)), FAKE_STUCK: "1" };
+        const { said } = await signIn(
+          moodle,
+          home,
+          env,
+          /slow to close/,
+          "SIGKILL",
+        );
+        assert.doesNotMatch(said, /Signed in/);
+        assert.match(await home.ask("connection_status"), /session .*: active/);
+        await endAll(basename(home.folder));
+        await home.run(["signout"]);
+      }),
+    ),
+
     t.test("the one of another sign-in is left alone", (t) =>
       trial(t, async (moodle, home) => {
         const go = join(home.folder, "go");

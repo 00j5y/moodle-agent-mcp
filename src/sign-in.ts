@@ -18,6 +18,8 @@ const SETTLE_MS = 2_000;
 /** What happens meanwhile, for the user. */
 export interface Progress extends LeftBehind {
   opened(): void;
+  /** Saves the session, without waiting for the end of the browser. */
+  accepted?(cookies: Cookie[]): Promise<void>;
 }
 
 /**
@@ -53,7 +55,12 @@ export async function signIn(
       if (page && cookies.length > 0 && attempt !== tried) {
         tried = attempt;
         const { accepted, problems } = await tryEach(site, cookies, over);
-        if (accepted) return accepted;
+        if (accepted) {
+          // Nothing that happens to the browser from now on can lose it.
+          browser.close().catch(() => {});
+          await progress.accepted?.(accepted);
+          return accepted;
+        }
         if (over.aborted) stop();
         // A visitor, or somebody with one more step to go through.
         const failure = problems.find(
