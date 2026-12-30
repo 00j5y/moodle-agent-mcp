@@ -222,6 +222,26 @@ timers.setTimeout = (ms, ...rest) => {
 };
 syncBuiltinESMExports();`;
 
+/**
+ * On macOS, a standard stream takes one more file the first time it is used.
+ * With this, there is none left from the first request on.
+ */
+const NO_LATE_STREAM = `
+import net from "node:net";
+const { Socket } = net;
+const { fetch } = globalThis;
+let isLate = false;
+globalThis.fetch = (...args) => {
+  isLate = true;
+  return fetch(...args);
+};
+net.Socket = class extends Socket {
+  constructor(options) {
+    if (isLate && [1, 2].includes(options?.fd)) throw new Error("open EMFILE");
+    super(options);
+  }
+};`;
+
 test("a command left open sends each reminder when it is due", async () => {
   await home.run(["settings", "destinations", "terminal"]);
   add("TP1", 4 * HOUR);
@@ -246,6 +266,30 @@ test("a command left open sends each reminder when it is due", async () => {
   assert.ok(
     moodle.requests.every(({ path }) => path.includes("/calendar/export_")),
   );
+});
+
+test("a reminder leaves even when no file can be opened any more", async () => {
+  await home.run(["settings", "destinations", "terminal"]);
+  add("TP1", 5 * HOUR);
+  const output = await home.run(["remind"], "", {
+    NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(NO_LATE_STREAM)}`,
+  });
+  assert.match(output, /TP1/);
+});
+
+test("a command left open can still say what is wrong when no file can be opened", async () => {
+  await home.run(["settings", "destinations", "terminal"]);
+  add("TP1", 5 * HOUR);
+  moodle.addFault({
+    path: "/moodle/calendar/export_execute.php",
+    status: 503,
+    times: 1,
+  });
+  const preload = encodeURIComponent(fastClock(6) + NO_LATE_STREAM);
+  const output = await home.run(["watch"], "", {
+    NODE_OPTIONS: `--import=data:text/javascript,${preload}`,
+  });
+  assert.match(output, /503.*“TP1”.*Reminders work again.*Stopped/s);
 });
 
 for (const mode of ["legacy", "auto"] as const) {

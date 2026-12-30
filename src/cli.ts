@@ -11,6 +11,10 @@ process.on("warning", (warning) => {
   if (warning.name !== "ExperimentalWarning") show?.(warning);
 });
 
+// Opened now: on macOS this takes one more file, and there may be none left later,
+// when there is a reminder to show or a failure to tell.
+void [process.stdout, process.stderr];
+
 const args = process.argv.slice(2);
 if (args.length > 0) {
   const code = await runCommand(args);
