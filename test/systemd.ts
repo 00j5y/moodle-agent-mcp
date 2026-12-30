@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const STATES = ["absent", "refusing", "idle"] as const;
+const STATES = ["absent", "refusing", "holding", "idle"] as const;
 const TOOL = fileURLToPath(new URL("systemctl.ts", import.meta.url));
 
 /** What starts programs for one test, on Linux. */
@@ -28,8 +28,8 @@ export class Systemd {
   }
 
   /**
-   * "absent" as in a container, "refusing" everything, or "idle" when it
-   * accepts and starts nothing.
+   * "absent" as in a container, "refusing" everything, "holding" what it
+   * starts, or "idle" when it accepts and starts nothing.
    */
   set(state: "usual" | (typeof STATES)[number]): void {
     for (const other of STATES) {

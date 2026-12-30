@@ -81,6 +81,7 @@ if (action === "enable") {
   // What runs already is left as it is, even if its file changed.
   if (!is("idle") && !running()) start(unit);
 } else if (action === "disable") {
+  if (is("holding")) stop(1, "Access denied");
   const known = existsSync(link) ? readFileSync(link, "utf8") : "";
   if (basename(known) !== args[1]) stop(1, `Unit ${args[1]} does not exist.`);
   rmSync(link);

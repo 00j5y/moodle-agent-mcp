@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { AGENT_NAMES } from "../src/connect.ts";
 import { Connections } from "../src/connections.ts";
 import { messagesFor } from "../src/messages.ts";
@@ -46,6 +47,7 @@ type Language = "en" | "fr";
 function questionsIn(language: Language) {
   const messages = messagesFor(language, (name) => name);
   const { askField, askDestination, askAgent, askKeepCalendar } = messages;
+  const { askConnect } = messages;
 
   return {
     keepCalendar: askKeepCalendar(moodle.url),
@@ -66,6 +68,8 @@ function questionsIn(language: Language) {
     // Its beginning depends on what is already there: found by its end.
     destination: askDestination("", "").split("\n").at(-1) ?? "",
     autostart: messages.askAutostart,
+    // Its end only: the file of the agent is in the home of each test.
+    connect: askConnect("\n").split("\n").at(-1) ?? "",
   };
 }
 
@@ -107,6 +111,8 @@ async function setUp(
     options = ["--key-file"],
     language = "en" as Language,
     env = {},
+    // Before each answer.
+    meanwhile = (_name: Name) => {},
   } = {},
 ): Promise<Conversation> {
   const questions = Object.entries(questionsIn(language)) as [Name, string][];
@@ -136,6 +142,7 @@ async function setUp(
       if (!next) return;
       read = next.end;
       asked.push(next.name);
+      meanwhile(next.name);
       const known = left[next.name];
       const answer = Array.isArray(known) ? known.shift() : known;
       if (asked.length > leaveAt || answer === undefined) child.stdin.end();
@@ -350,6 +357,52 @@ test("an agent that cannot be connected does not stop the rest", async () => {
   assert.equal(readFileSync(settings, "utf8"), "{ broken");
   // Agents show the reminders by themselves: there is nothing to start.
   assert.deepEqual(asked.slice(-4), ["destination", "agent", "agent", "agent"]);
+});
+
+test("leaving while an agent is being connected asks nothing more", {
+  skip: process.platform === "win32" && "an agent cannot be imitated there",
+}, async () => {
+  const home = newHome();
+  const programs = join(home.folder, "programs");
+  mkdirSync(programs);
+  const tool = fileURLToPath(new URL("agent-program.ts", import.meta.url));
+  symlinkSync(tool, join(programs, "claude"));
+  const answers = { ...everything(), destination: "", agent: ["claude", ""] };
+  const { code, output, asked } = await setUp(home, answers, {
+    env: {
+      PATH: [programs, dirname(process.execPath)].join(delimiter),
+      FAKE_AGENTS: programs,
+    },
+  });
+  assert.equal(code, 1, output);
+  assert.deepEqual(asked.slice(-2), ["agent", "connect"]);
+  assert.match(output, /Stopped\. The finished steps are saved/);
+  assert.doesNotMatch(output, /Nothing was saved/);
+  assert.deepEqual(
+    home.files().filter((path) => path.includes(".claude.json")),
+    [],
+  );
+});
+
+test("a keychain that locks on the way ends it: no question can help", {
+  skip: process.platform !== "linux" && "no other keychain can be imitated",
+}, async () => {
+  const keyring = new Keyring();
+  try {
+    const home = newHome();
+    const { code, output, asked } = await setUp(home, everything(), {
+      options: [],
+      env: keyring.env,
+      meanwhile: (name) => name === "site" && keyring.set("locked"),
+    });
+    assert.equal(code, 1, output);
+    assert.deepEqual(asked, ["site"]);
+    assert.ok(home.isVaultEmpty());
+    keyring.set("open");
+    assert.deepEqual(keyring.entries, {});
+  } finally {
+    keyring.remove();
+  }
 });
 
 test("without a keychain, a file is used after a clear yes only", {

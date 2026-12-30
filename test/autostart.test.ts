@@ -472,3 +472,14 @@ test("signing out stops it, and says what agents keep", onLinux, async () => {
   assert.match(await off(), /nothing to stop/);
   assert.ok(!existsSync(home.env.XDG_DATA_HOME ?? ""), "nothing is written");
 });
+
+test("signing out tells a stop that the system refused", onLinux, async () => {
+  await ready();
+  await on();
+  const { pid } = systemd;
+  systemd.set("holding");
+  const said = await home.fail(["signout"]);
+  assert.match(said, /refused to change what it starts/);
+  assert.ok(home.isVaultEmpty(), "the rest is erased");
+  await until(() => !isThere(pid), "its end");
+});

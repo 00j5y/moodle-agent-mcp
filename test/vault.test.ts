@@ -305,6 +305,17 @@ test("a write starts from what another has just written, and holds it out", asyn
   assert.deepEqual(await open().read(), { calendar: LINK, key: KEY });
 });
 
+test("asking for a vault that is there waits for nobody", async () => {
+  await filled();
+  const other = new DatabaseSync(file);
+  other.exec("BEGIN IMMEDIATE");
+  try {
+    assert.equal(await open().prepare("file"), false);
+  } finally {
+    other.close();
+  }
+});
+
 test("two programs that write together lose nothing", {
   timeout: 120_000,
 }, async (t) => {
