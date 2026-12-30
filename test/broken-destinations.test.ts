@@ -171,3 +171,12 @@ test("a reminder that is not tried any more is not nothing either", async () => 
   await home.run(["destination", "test", "discord"]);
   assert.equal(await home.run(["remind"]), "discord: messages sent: 1.\n");
 });
+
+test("a pause asked during a test holds a reminder, and it is told", async () => {
+  const headers = { "retry-after": "600" };
+  services.trouble("discord", { status: 429, headers });
+  await home.fail(["destination", "test", "discord"]);
+  const output = await home.fail(["remind"]);
+  assert.match(output, /Discord asked to be left alone until .*\d\d:\d\d/);
+  assert.deepEqual(received(), { discord: 1, slack: 1 });
+});

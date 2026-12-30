@@ -350,7 +350,8 @@ async function tryOut(
   } catch (error) {
     const { waitMs } = error as Problem;
     if (waitMs > 0) {
-      await inStore(({ deliveries }) =>
+      // Even if nothing was ever kept: the next command must know.
+      await Store.use(dataFile, ({ deliveries }) =>
         deliveries.pause(name, Date.now(), waitMs),
       );
     }
