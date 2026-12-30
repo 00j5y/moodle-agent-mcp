@@ -16,6 +16,7 @@ import { messagesFor } from "../src/messages.ts";
 import { cli } from "./agent.ts";
 import { ACCESS, FakeServices, SECRETS } from "./fake-services.ts";
 import { fastClock, preloaded } from "./fast-clock.ts";
+import { Keyring } from "./keyring.ts";
 import { leaked } from "./leaks.ts";
 import { add, age, home, moodle } from "./reminder-home.ts";
 import { HOUR } from "./reminders.ts";
@@ -198,6 +199,56 @@ test("turned on again, it is replaced: only one runs", onLinux, async () => {
   assertNothingLeft();
 });
 
+test(
+  "without our file, what the system knows is replaced",
+  onLinux,
+  async () => {
+    await ready();
+    await on();
+    const { pid } = systemd;
+    rmSync(home.file("autostart.json"));
+    writeFileSync(
+      home.file("autostart-last.json"),
+      JSON.stringify({ id: "old", endedAt: Date.UTC(2020, 1), problem: null }),
+    );
+    assert.doesNotMatch(await on(), /2020/);
+    assert.equal(isThere(pid), false);
+    assert.ok(isThere(systemd.pid));
+    assert.match(await status(), /on, and running/);
+  },
+);
+
+test("a locked keychain is not asked at each pass", onLinux, async () => {
+  const keyring = new Keyring();
+  const { PATH = "", ...others } = keyring.env;
+  home.env.PATH = [PATH, home.env.PATH].join(delimiter);
+  Object.assign(home.env, others);
+  try {
+    await home.run(["calendar"], moodle.calendarUrl);
+    const { discordWebhook } = ACCESS.discord;
+    await home.run(["destination", "add", "discord"], discordWebhook);
+    // The system starts it without what gives access to the keychain.
+    assert.match(await on(), /Done: .*\n.*No keychain answers/);
+
+    systemd.user("logout");
+    keyring.set("locked");
+    systemd.give({
+      ...services.env,
+      ...keyring.env,
+      NODE_OPTIONS: `${services.env.NODE_OPTIONS} ${preloaded(fastClock(6))}`,
+    });
+    systemd.user("login");
+    await until(() => !isThere(systemd.pid), "its end");
+    const text = readFileSync(home.file("autostart-last.json"), "utf8");
+    const { endedAt, problem } = JSON.parse(text);
+    assert.equal(problem.code, "keychainRefused");
+    // Once more after 5 minutes, then every hour.
+    assert.equal(Math.round((endedAt - Date.now()) / HOUR), 4);
+  } finally {
+    keyring.remove();
+  }
+});
+
 test("nothing starts before there is something to send", onLinux, async () => {
   assert.match(await home.fail(["autostart", "on"]), /calendar/);
   await connected();
@@ -288,6 +339,18 @@ test("the state says why nothing leaves", onLinux, async () => {
     assert.match(said, /Automatic start: broken/);
     assert.ok(said.includes(gone), said);
   }
+  // Turned off, but the system still starts it: it leaves at once.
+  add("TP1", 5 * HOUR);
+  age();
+  systemd.user("logout");
+  writeFileSync(file, JSON.stringify({ ...known, id: "" }));
+  systemd.user("login");
+  await until(() => !isThere(systemd.pid), "its end");
+  assert.deepEqual(services.take(), []);
+  assert.match(
+    await status(),
+    /Automatic start: stopped, but the system may still know it/,
+  );
   await on();
   assert.match(await status(), /on, and running/);
 

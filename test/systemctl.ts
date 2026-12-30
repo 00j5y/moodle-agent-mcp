@@ -55,19 +55,20 @@ function start(unit: string): void {
   writeFileSync(pidFile, `${child.pid ?? ""}`);
 }
 
+function running(): number {
+  const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0;
+  try {
+    return pid > 0 && process.kill(pid, 0) ? pid : 0;
+  } catch {
+    return 0;
+  }
+}
+
 async function end(): Promise<void> {
-  if (!existsSync(pidFile)) return;
-  const pid = Number(readFileSync(pidFile, "utf8"));
-  rmSync(pidFile);
-  const isThere = () => {
-    try {
-      return pid > 0 && process.kill(pid, 0);
-    } catch {
-      return false;
-    }
-  };
-  if (isThere()) process.kill(pid, "SIGTERM");
-  while (isThere()) await new Promise((resolve) => setTimeout(resolve, 20));
+  const pid = running();
+  if (pid) process.kill(pid, "SIGTERM");
+  while (running()) await new Promise((resolve) => setTimeout(resolve, 20));
+  rmSync(pidFile, { force: true });
 }
 
 if (user !== "--user") stop(1, "Interactive authentication required.");
@@ -77,7 +78,8 @@ if (action === "enable") {
   const [now, unit = ""] = args;
   if (now !== "--now" || !existsSync(unit)) stop(1, "Unit does not exist.");
   writeFileSync(link, unit);
-  if (!is("idle")) start(unit);
+  // What runs already is left as it is, even if its file changed.
+  if (!is("idle") && !running()) start(unit);
 } else if (action === "disable") {
   const known = existsSync(link) ? readFileSync(link, "utf8") : "";
   if (basename(known) !== args[1]) stop(1, `Unit ${args[1]} does not exist.`);
