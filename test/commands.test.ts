@@ -36,9 +36,9 @@ test("explains the commands in both languages", async () => {
   assert.match(english, /your AI agents/);
   assert.match(french, /tes agents IA|vos agents IA/);
   const names =
-    /^ {2}(setup|calendar|signin \[site\]|key \[site\]|status|signout)$/gm;
+    /^ {2}(setup|calendar|signin \[site\]|key \[site\]|status|autostart on|autostart off|connect \[agent\]|signout)$/gm;
   for (const text of [english, french]) {
-    assert.equal(text.match(names)?.length, 6);
+    assert.equal(text.match(names)?.length, 9);
     assert.match(text, /--key-file/);
   }
   assert.deepEqual(home.files(), [], "nothing is written");
@@ -71,6 +71,11 @@ test("a command that is not understood does nothing", async () => {
     ["status", "now"],
     ["signout", "now"],
     ["signin", "https://moodle.example.org", "more"],
+    ["autostart"],
+    ["autostart", "maybe"],
+    ["autostart", "off", "now"],
+    ["autostart", "run"],
+    ["connect", "claude", "codex"],
     ["--unknown"],
     ["calendar", "--key-file=yes"],
   ]) {
@@ -224,11 +229,15 @@ test("every command the texts give exists", () => {
       "--help",
       language === "en" ? "<command>" : "<commande>",
       "calendar",
+      "destination add discord",
       "destination add mail",
       "key",
+      "remind",
       "setup",
       "signin",
       "signout",
+      "status",
+      "watch",
     ]);
   }
 });

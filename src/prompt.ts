@@ -53,6 +53,23 @@ export const alone: Asker = {
   },
 };
 
+/** An empty answer is the one that the question shows in capitals. */
+export async function agrees(
+  ask: Asker,
+  text: string,
+  usual: boolean,
+  explain: (refusal: Problem) => void,
+): Promise<boolean> {
+  const accept = (answer: string) =>
+    /^(y|yes|o|oui|n|no|non)?$/i.test(answer) ? answer : null;
+  const refusal = new Problem("badAnswer");
+  const [answer = ""] = await ask.each(
+    [{ text, isShown: true, accept, refusal }],
+    explain,
+  );
+  return answer === "" ? usual : !/^n/i.test(answer);
+}
+
 /** For a command that asks many questions, some of them after a refusal. */
 export class Interview implements Asker {
   /** How many answers were given. */

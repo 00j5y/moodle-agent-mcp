@@ -85,7 +85,15 @@ export type ProblemCode =
   | "serviceFailed"
   | "serviceUnreachable"
   | "serviceNotProven"
-  | "serviceRedirected";
+  | "serviceRedirected"
+  | "unknownAgent"
+  | "agentHasAnother"
+  | "agentRefused"
+  | "agentUnreadable"
+  | "nothingToStart"
+  | "autostartMissing"
+  | "autostartRefused"
+  | "autostartFailed";
 
 /** The answer may be another one in a while: what was given can be kept. */
 export function isPassing({ code, detail }: Problem): boolean {

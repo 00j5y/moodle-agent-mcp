@@ -1,5 +1,7 @@
 import { parseArgs } from "node:util";
+import { autostart, turnOff } from "./autostart.ts";
 import { removeProfiles } from "./browser.ts";
+import { connect, removals } from "./connect.ts";
 import { Connections } from "./connections.ts";
 import { type Context, commandLine } from "./context.ts";
 import { destination } from "./destination-commands.ts";
@@ -26,6 +28,8 @@ const COMMANDS: Record<string, (context: Context) => Promise<void>> = {
   destination,
   remind,
   watch,
+  autostart,
+  connect,
   signout,
 };
 
@@ -88,8 +92,9 @@ async function status({ messages, given, say }: Context): Promise<void> {
 async function signout(context: Context): Promise<void> {
   const { messages, connections, paths, given, say } = context;
   if (given.length > 0) throw new Problem("badUsage");
-  // What cannot be erased must not protect the rest. The link goes first: a
-  // reading that starts from now on finds none.
+  // What cannot be erased must not protect the rest. What runs by itself goes
+  // first, then the link: a reading that starts from now on finds none.
+  const [startup] = await Promise.allSettled([turnOff(paths)]);
   const [keyProblem] = await Promise.allSettled([connections.vault.erase()]);
   const [dates, profiles, settings] = await Promise.allSettled([
     Store.erase(paths.dataFile),
@@ -97,10 +102,11 @@ async function signout(context: Context): Promise<void> {
     removeReminderSettings(paths.settingsFile),
     (async () => removeDatabase(paths.paceFile))(),
   ]);
-  for (const result of [keyProblem, dates, profiles, settings]) {
+  for (const result of [startup, keyProblem, dates, profiles, settings]) {
     if (result.status === "rejected") throw result.reason;
   }
   say(messages.signedOut);
+  say(messages.agentsLeft(removals()));
   if (keyProblem.status === "fulfilled" && keyProblem.value) {
     say(messages.keyLeft);
   }

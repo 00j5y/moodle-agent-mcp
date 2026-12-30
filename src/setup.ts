@@ -1,10 +1,12 @@
+import { isAtWork, turnOn } from "./autostart.ts";
+import { AGENT_NAMES, agentNamed, connectAgent } from "./connect.ts";
 import { Connections } from "./connections.ts";
 import type { Context } from "./context.ts";
 import { addDestination, tryOut } from "./destination-commands.ts";
-import { serviceNamed } from "./destinations.ts";
+import { hasServices, serviceNamed } from "./destinations.ts";
 import { calendar, key, signin } from "./moodle-commands.ts";
 import { Problem } from "./problem.ts";
-import { Interview, type Question } from "./prompt.ts";
+import { agrees, Interview, type Question } from "./prompt.ts";
 import {
   changeReminderSettings,
   isAccepted,
@@ -34,6 +36,8 @@ export async function setup(context: Context): Promise<void> {
     await guide.connection();
     await guide.reminders();
     await guide.destinations();
+    await guide.agents();
+    await guide.autostart();
     const settings = readSettings(process.env);
     const connections = new Connections(settings);
     say(await connectionStatus(connections, settings, messages));
@@ -135,12 +139,41 @@ class Guide {
       if (!service) return;
       await addDestination(this.#context, service);
       if (await this.#agrees(messages.askTest, true)) {
-        try {
-          await tryOut(this.#context, service.name);
-        } catch (error) {
-          console.error(explain(messages, error));
-        }
+        await this.#goOn(() => tryOut(this.#context, service.name));
       }
+    }
+  }
+
+  async agents(): Promise<void> {
+    const { messages } = this.#context;
+    for (;;) {
+      const name = await this.#ask(
+        messages.askAgent(AGENT_NAMES.join(", ")),
+        "unknownAgent",
+        (answer) => (answer === "" ? "" : agentNamed(answer)),
+      );
+      const agent = agentNamed(name);
+      if (!agent) return;
+      await this.#goOn(() => connectAgent(this.#context, agent));
+    }
+  }
+
+  async autostart(): Promise<void> {
+    const { messages, paths, say } = this.#context;
+    const { destinations } = readReminderSettings(paths.settingsFile);
+    if (!hasServices(destinations)) return;
+    if (isAtWork(paths)) return say(messages.autostartRuns);
+    if (!(await this.#agrees(messages.askAutostart, true))) return;
+    await this.#goOn(() => turnOn(this.#context));
+  }
+
+  /** Tells what went wrong: the other steps do not need this one. */
+  async #goOn(run: () => Promise<unknown>): Promise<void> {
+    try {
+      await run();
+    } catch (error) {
+      if ((error as Partial<Problem>).code === "cancelled") throw error;
+      console.error(explain(this.#context.messages, error));
     }
   }
 
@@ -181,11 +214,10 @@ class Guide {
     }
   }
 
-  async #agrees(question: string, usual: boolean): Promise<boolean> {
-    const answer = await this.#ask(question, "badAnswer", (answer) =>
-      /^(y|yes|o|oui|n|no|non)?$/i.test(answer) ? answer : null,
+  #agrees(question: string, usual: boolean): Promise<boolean> {
+    return agrees(this.#interview, question, usual, (problem) =>
+      console.error(explain(this.#context.messages, problem)),
     );
-    return answer === "" ? usual : !/^n/i.test(answer);
   }
 
   async #ask(

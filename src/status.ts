@@ -1,5 +1,8 @@
+import { existsSync } from "node:fs";
+import { isRunning, readAutostart, readLastPass } from "./autostart-files.ts";
 import type { CalendarLink } from "./calendar-link.ts";
 import type { Connections } from "./connections.ts";
+import { hasServices } from "./destinations.ts";
 import { setAside } from "./engine.ts";
 import type { Messages } from "./messages.ts";
 import { Presentation } from "./presentation.ts";
@@ -86,7 +89,42 @@ export async function connectionStatus(
     const text = explain(messages, error);
     return isNotSet(error) ? text : messages.calendarFailing(text);
   });
-  return [calendar, ...(await others)].join("\n");
+  return [
+    calendar,
+    ...(await others),
+    ...autostartStatus(settings, messages, present),
+  ].join("\n");
+}
+
+/** What sends reminders without a terminal: whether it runs, and since when. */
+function autostartStatus(
+  { autostartFile: file, settingsFile }: Settings,
+  messages: Messages,
+  present: Presentation,
+): string[] {
+  try {
+    const known = readAutostart(file);
+    if (!known) {
+      const { destinations } = readReminderSettings(settingsFile);
+      return hasServices(destinations) ? [messages.autostartIsOff] : [];
+    }
+    if (!known.id) return [messages.autostartHalfOff];
+    const gone = [known.node, known.program].find((path) => !existsSync(path));
+    const last = readLastPass(file);
+    const { code, detail } = last?.problem ?? {};
+    const state = isRunning(file)
+      ? messages.autostartRuns
+      : messages.autostartStopped;
+    return [
+      [
+        gone === undefined ? state : messages.autostartGone(gone),
+        ...(last ? [messages.autostartLast(present.date(last.endedAt))] : []),
+        ...(code ? [explain(messages, new Problem(code, detail))] : []),
+      ].join(" "),
+    ];
+  } catch (error) {
+    return [messages.autostartUnknown(explain(messages, error))];
+  }
 }
 
 function reminderStatus(

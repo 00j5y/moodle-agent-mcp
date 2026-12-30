@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { AGENT_NAMES } from "../src/connect.ts";
 import { Connections } from "../src/connections.ts";
 import { messagesFor } from "../src/messages.ts";
 import { readReminderSettings } from "../src/reminder-settings.ts";
@@ -13,6 +14,7 @@ import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { ACCESS, FakeServices, SECRETS } from "./fake-services.ts";
 import { Keyring } from "./keyring.ts";
 import { leaked } from "./leaks.ts";
+import { Systemd } from "./systemd.ts";
 import { inTerminal, needsTerminal } from "./terminal.ts";
 
 let moodle: FakeMoodle;
@@ -43,7 +45,8 @@ type Language = "en" | "fr";
 /** What is asked, by a name of ours, in the order of a first time. */
 function questionsIn(language: Language) {
   const messages = messagesFor(language, (name) => name);
-  const { askField, askDestination, askKeepCalendar } = messages;
+  const { askField, askDestination, askAgent, askKeepCalendar } = messages;
+
   return {
     keepCalendar: askKeepCalendar(moodle.url),
     site: messages.askSite,
@@ -58,8 +61,11 @@ function questionsIn(language: Language) {
     chat: askField("telegramChat", true),
     test: messages.askTest,
     keyFile: messages.askKeyFile,
+    // Before the next one, that is only the last line of it.
+    agent: askAgent(AGENT_NAMES.join(", ")),
     // Its beginning depends on what is already there: found by its end.
     destination: askDestination("", "").split("\n").at(-1) ?? "",
+    autostart: messages.askAutostart,
   };
 }
 
@@ -81,6 +87,8 @@ function everything(): Partial<Record<Name, string | string[]>> {
     token: ACCESS.telegram.telegramToken,
     chat: ACCESS.telegram.telegramChat,
     test: "y",
+    agent: ["openbot", ""],
+    autostart: "n",
   };
 }
 
@@ -172,6 +180,9 @@ const FIRST_TIME: Name[] = [
   "chat",
   "test",
   "destination",
+  "agent",
+  "agent",
+  "autostart",
 ];
 
 test("one command sets everything up, and can be run again", async () => {
@@ -208,6 +219,8 @@ test("one command sets everything up, and can be run again", async () => {
     connection: "",
     keepReminders: "",
     destination: "",
+    agent: "",
+    autostart: "n",
   };
   const again = await setUp(home, enter, { options: [] });
   assert.equal(again.code, 0, again.output);
@@ -295,6 +308,8 @@ test("a wrong answer is explained and asked again", async () => {
     token: ["wrong", ACCESS.telegram.telegramToken],
     chat: ACCESS.telegram.telegramChat,
     test: "n",
+    agent: ["pigeon", "Codex", ""],
+    autostart: ["later", "n"],
   });
   assert.equal(code, 0, output);
   const count = (name: Name) => asked.filter((it) => it === name).length;
@@ -388,4 +403,40 @@ test("a secret given in the command is refused", async () => {
   const output = await home.fail(["setup", moodle.calendarUrl]);
   assert.deepEqual(secretsIn(output), []);
   assert.deepEqual(home.files(), []);
+});
+
+test("reminders start by themselves after a yes, and not twice", {
+  skip:
+    process.platform !== "linux" &&
+    "the program that starts the others cannot be imitated here",
+}, async () => {
+  const systemd = new Systemd();
+  systemd.give(services.env);
+  const trial = { env: systemd.env };
+  try {
+    const home = newHome();
+    const answers = { ...everything(), autostart: "" };
+    const { code, output, asked } = await setUp(home, answers, trial);
+    assert.equal(code, 0, output);
+    assert.deepEqual(asked, FIRST_TIME);
+    assert.match(output, /Done: reminders leave without a window/);
+    assert.match(output, /Automatic start: on, and running.*Done\./s);
+    const { pid } = systemd;
+
+    const again = await setUp(home, { ...answers, destination: "" }, trial);
+    assert.equal(again.code, 0, again.output);
+    assert.equal(again.asked.includes("autostart"), false, "already there");
+    assert.equal(systemd.pid, pid);
+    await home.run(["signout"], "", systemd.env);
+
+    // A system that refuses does not undo the rest.
+    systemd.set("absent");
+    const other = newHome();
+    const without = await setUp(other, answers, trial);
+    assert.equal(without.code, 0, without.output);
+    assert.match(without.output, /takes a session with systemd.*Done\./s);
+    assert.equal(other.file("autostart.json"), "");
+  } finally {
+    systemd.remove();
+  }
 });

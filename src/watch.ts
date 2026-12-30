@@ -7,11 +7,14 @@ import type { Messages } from "./messages.ts";
 import { Presentation } from "./presentation.ts";
 import { isFinal, Problem } from "./problem.ts";
 import { untilCancelled } from "./prompt.ts";
-import { readReminderSettings } from "./reminder-settings.ts";
+import {
+  type DestinationName,
+  readReminderSettings,
+} from "./reminder-settings.ts";
 import { readSettings, readTimeZone } from "./settings.ts";
 import { explain, withCalendar } from "./status.ts";
 
-const PASS_EVERY_MIN = 5;
+export const PASS_EVERY_MIN = 5;
 
 export async function remind({ messages, given, say }: Context): Promise<void> {
   if (given.length > 0) throw new Problem("badUsage");
@@ -58,15 +61,16 @@ export async function watch({ messages, given, say }: Context): Promise<void> {
  * each destination. Settings and connections may have changed since the last
  * time.
  */
-async function pass(
+export async function pass(
   messages: Messages,
   signal: AbortSignal,
+  isWanted: (name: DestinationName) => boolean = () => true,
 ): Promise<Report[]> {
   const settings = readSettings(process.env);
   const reminders = readReminderSettings(settings.settingsFile);
   const connections = new Connections(settings);
   const destinations = destinationsFor(
-    reminders.destinations,
+    reminders.destinations.filter(isWanted),
     connections.vault,
   );
   if (destinations.length === 0) return [];

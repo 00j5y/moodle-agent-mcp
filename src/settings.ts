@@ -15,6 +15,8 @@ export interface Paths {
   keyFile: string;
   /** How the user wants to be reminded. Holds no secret. */
   settingsFile: string;
+  /** Only exists while reminders start with the session of the user. */
+  autostartFile: string;
 }
 
 export interface Settings extends Paths {
@@ -53,6 +55,7 @@ export function readPaths(env: NodeJS.ProcessEnv): Paths {
     paceFile: join(folder, "requests.db"),
     keyFile: join(settings, "vault.key"),
     settingsFile: join(settings, "settings.json"),
+    autostartFile: join(folder, "autostart.json"),
   };
 }
 
@@ -68,7 +71,7 @@ export function environmentForOthers(): NodeJS.ProcessEnv {
  * The one of the environment we are given, like the other folders: a test has
  * its own, and must never write in the one of whoever runs it.
  */
-function homeFolder({ HOME, USERPROFILE }: NodeJS.ProcessEnv): string {
+export function homeFolder({ HOME, USERPROFILE }: NodeJS.ProcessEnv): string {
   const home = (process.platform === "win32" ? USERPROFILE : HOME) ?? "";
   // Anywhere else, the vault would land in the current folder, with its key.
   return isAbsolute(home) ? home : userInfo().homedir;
