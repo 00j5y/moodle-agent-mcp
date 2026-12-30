@@ -60,7 +60,6 @@ export interface Rules {
   zone: TimeZone;
   /** In milliseconds. */
   delays: number[];
-  alerts: boolean;
   /** When the current quiet hours end. Null outside of them. */
   quietUntil: number | null;
   /** The export drops dates that are still to come: absent is not removed. */
@@ -97,7 +96,7 @@ function noticeFor(
   event: KnownEvent,
   history: DetectedChange[],
   { told, sinceChange }: Knowledge,
-  { now, zone, delays, alerts, dropsFutureDates }: Rules,
+  { now, zone, delays, dropsFutureDates }: Rules,
 ): Notice | null {
   const last = told.get(event.uid);
   const seenChange = Math.max(sinceChange, last?.change ?? 0);
@@ -105,7 +104,7 @@ function noticeFor(
   const latest = news.at(-1);
   const isThere = event.missingSince === null || dropsFutureDates;
 
-  const alert = alerts ? alertFor(event, news, isThere) : null;
+  const alert = alertFor(event, news, isThere);
   const used = last?.start === event.start ? last.delay : null;
   const start = instantOf(event.start, zone);
   const delay = Math.min(...delays.filter((delay) => start - delay <= now));

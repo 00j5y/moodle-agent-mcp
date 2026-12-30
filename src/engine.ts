@@ -121,7 +121,6 @@ function searchIn(
         now,
         zone,
         delays: settings.before.map(delayOf),
-        alerts: settings.changes,
         quietUntil: quietUntil(quiet, zone, now),
         dropsFutureDates,
       },
