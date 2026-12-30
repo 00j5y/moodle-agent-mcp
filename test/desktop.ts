@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -60,13 +60,13 @@ export async function trial(
         over.abort();
       }
     },
-    async () => {
-      await endAll(basename(home.folder), moodle.url);
+    [
+      () => endAll(basename(home.folder), moodle.url),
       // Each trial has its own entry in the keychain.
-      if (isWindows && home.file("vault.db")) await home.run(["signout"]);
-      await moodle.close();
-      home.remove();
-    },
+      () => isWindows && home.file("vault.db") && home.run(["signout"]),
+      () => moodle.close(),
+      () => home.remove(),
+    ],
     (text) => t.diagnostic(text),
   );
 }
@@ -130,8 +130,6 @@ async function situation(moodle: FakeMoodle, home: Home): Promise<string> {
   const kinds = programs.map(
     ({ arguments: given }) => /--type=([\w-]+)/.exec(given)?.[1] ?? "main",
   );
-  const profile = profiles(home)[0]?.replace(/([\\/]browser-[^\\/]+).*/, "$1");
-  const started = profile && existsSync(profile) ? readdirSync(profile) : [];
   const requests = moodle.requests.map(
     ({ method, path, connector }) =>
       `${connector ? "connector" : "browser"} ${method} ${path}`,
@@ -140,7 +138,8 @@ async function situation(moodle: FakeMoodle, home: Home): Promise<string> {
     requests,
     programs: kinds,
     windows: await windowTitles(programs),
-    profile: started,
+    // An empty one is not the same as none.
+    profiles: profileFolders(home).map((folder) => readdirSync(folder)),
     files: home.files().length,
   });
 }

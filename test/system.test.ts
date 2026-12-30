@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { text } from "node:stream/consumers";
 import { test } from "node:test";
 import { endAll, running, withCleanup } from "./system.ts";
 
@@ -24,14 +26,39 @@ test("a failure is not hidden by the cleaning up that fails after it", async () 
     throw new Error(message);
   };
   const report = (text: string) => void reports.push(text);
+  let isClosed = false;
+  const close = () => {
+    isClosed = true;
+  };
   await assert.rejects(
-    withCleanup(fails("the cause"), fails("a consequence"), report),
+    withCleanup(fails("the cause"), [fails("a consequence")], report),
     /the cause/,
   );
   assert.deepEqual(reports, ["then, cleaning up: Error: a consequence"]);
   await assert.rejects(
-    withCleanup(async () => {}, fails("a consequence"), report),
+    withCleanup(async () => {}, [fails("a consequence"), close], report),
     /a consequence/,
     "alone, it is a failure too",
+  );
+  assert.ok(isClosed, "the next steps are done all the same");
+});
+
+test("a file of tests that cannot end is stopped, and says why", async () => {
+  const limit = new URL("limit.ts", import.meta.url).href;
+  const server = 'require("node:net").createServer().listen(0, "127.0.0.1")';
+  const env = { ...process.env, MOODLE_AGENT_TEST_LIMIT_MS: "300" };
+  const child = spawn(
+    process.execPath,
+    ["--import", limit, "-e", server, "some.test.ts"],
+    { env: { ...env, NODE_TEST_CONTEXT: "child-v8" } },
+  );
+  const [said, [code]] = await Promise.all([
+    text(child.stderr),
+    once(child, "exit"),
+  ]);
+  assert.equal(code, 1);
+  assert.match(
+    said,
+    /some\.test\.ts is not over after 0\.3 s\. .*TCPServerWrap/,
   );
 });
