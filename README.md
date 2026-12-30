@@ -5,7 +5,7 @@
 <h3>Your deadlines and courses, within your agent's reach.</h3>
 
 <p>An unofficial connector between Moodle and AI agents.<br>
-It reads the dates in your calendar, and the documents of your courses when you ask.<br>
+It reminds you of the dates in your calendar, and reads the documents of your courses when you ask.<br>
 It never submits or writes anything for you.</p>
 
 <p>
@@ -17,7 +17,7 @@ It never submits or writes anything for you.</p>
 
 <p><b>English</b> · <a href="README.fr.md"><b>Français</b></a></p>
 
-<p><a href="#read-only-by-design">Read only</a> · <a href="#connect-your-calendar">Calendar</a> · <a href="#sign-in-to-moodle">Sign-in</a> · <a href="#ask-about-a-course">Courses</a> · <a href="#what-stays-on-your-computer">Your data</a> · <a href="#build-it-yourself">Build</a> · <a href="#status">Status</a> · <a href="#license">License</a></p>
+<p><a href="#read-only-by-design">Read only</a> · <a href="#connect-your-calendar">Calendar</a> · <a href="#sign-in-to-moodle">Sign-in</a> · <a href="#ask-about-a-course">Courses</a> · <a href="#get-reminders">Reminders</a> · <a href="#what-stays-on-your-computer">Your data</a> · <a href="#build-it-yourself">Build</a> · <a href="#status">Status</a> · <a href="#license">License</a></p>
 
 </div>
 
@@ -87,12 +87,12 @@ node dist/cli.js signin https://moodle.example.org
 
 A window of your own browser opens on your institution's page. Sign in there as usual, and it closes by itself. The connector never reads your password. When the session is over, `connection_status` says so with the command to run again, and the calendar goes on.
 
-| Command   | What it does                                                                    |
-| --------- | ------------------------------------------------------------------------------- |
-| `signin`  | Opens the window. Needs Chrome, Edge, Brave or Chromium, but not from a Snap    |
-| `key`     | Sets a Moodle key instead, if your institution gives one. Asked for, and hidden |
-| `status`  | Shows the state of each connection                                              |
-| `signout` | Erases the link, the session, the key and the dates from this computer          |
+| Command   | What it does                                                                          |
+| --------- | ------------------------------------------------------------------------------------- |
+| `signin`  | Opens the window. Needs Chrome, Edge, Brave or Chromium, but not from a Snap          |
+| `key`     | Sets a Moodle key instead, if your institution gives one. Asked for, and hidden       |
+| `status`  | Shows the state of each connection                                                    |
+| `signout` | Erases the link, the session, the key, the dates and the reminders from this computer |
 
 `node dist/cli.js help` lists everything, and `--lang fr` answers in French.
 
@@ -145,13 +145,52 @@ What you read goes to your agent, so to the company that runs its model. Course 
 
 A document can also hold instructions meant to trick an agent. The connector marks where each text starts and ends, and tells the agent that it is data. This reduces the risk without removing it.
 
+## Get reminders
+
+By default, you are told 7 days, 2 days and 3 hours before each deadline, and when a date appears, moves or goes away.
+
+Claude, Codex and other agents cannot call you: they show your reminders when you open them. Two more tools do it:
+
+| Tool                | What it does                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------------- |
+| `pending_reminders` | Gives what this agent has not shown yet, once. Each agent has its own reminders                       |
+| `mark_as_done`      | Stops the reminders of a deadline you are done with, or brings them back. Noted on this computer only |
+
+To choose how you are reminded:
+
+```sh
+node dist/cli.js settings before 7d 2d 3h
+node dist/cli.js settings changes on
+node dist/cli.js settings quiet 22:00 07:00
+node dist/cli.js settings destinations agents terminal
+```
+
+`off` turns any of them off, and `settings` alone shows them all. During quiet hours, a reminder waits, unless its deadline would be over by then.
+
+| Command  | What it does                                       |
+| -------- | -------------------------------------------------- |
+| `remind` | Sends the reminders that are due, then stops       |
+| `watch`  | Stays open, and sends each reminder when it is due |
+
+For now, they can only send to `terminal`, the window they run in, to try reminders out. They use the saved link: one that is only in the settings of your agent is unknown to them.
+
+What to expect:
+
+- After a computer was off, you get one reminder for each deadline still to come, and none for those that are over. Several leave together, in one message.
+- When a date moves, the reminders follow it.
+- The first time, the dates already there are not announced as new.
+- When Moodle does not answer, the known dates are used, and the message says how old they are.
+- When a message does not leave, it is tried again 5 times over about 5 hours, then with the next piece of news. `status` says so.
+- If the computer stops right after a message left, before it was noted, the message leaves a second time. A rare double is better than a missed deadline.
+
 ## What stays on your computer
 
 | Kept                                      | Where                | Protection                                                     |
 | ----------------------------------------- | -------------------- | -------------------------------------------------------------- |
 | Calendar link, Moodle session, Moodle key | `vault.db`           | Encrypted. A changed file is refused                           |
 | Encryption key                            | Your system keychain | That of your session. In `vault.key` if you chose `--key-file` |
-| Dates and their changes                   | `calendar.db`        | Not encrypted                                                  |
+| Dates, changes, reminders already given   | `calendar.db`        | Not encrypted                                                  |
+| How you want to be reminded               | `settings.json`      | Not encrypted. Holds no secret. `settings` says where it is    |
 | When Moodle can be asked again            | `requests.db`        | Not encrypted. Holds no course and no name                     |
 | Courses and documents                     | Nowhere              | In memory, 15 minutes at most                                  |
 | Password, cookies of the sign-on service  | Nowhere              |                                                                |
@@ -169,7 +208,7 @@ What to know before you rely on it:
 
 Courses are read one request at a time, at least one second apart, for all the agents of the computer together. A question asked again within 15 minutes does not read Moodle again.
 
-Each connection is checked at most once every 15 minutes, or one minute after a failure, and only when an agent asks a question or you run `status`. `calendar`, `signin` and `key` check what you give them once, right away.
+Each connection is checked at most once every 15 minutes, or one minute after a failure, and only when an agent asks a question, when you run `status`, or when reminders are looked for. `calendar`, `signin` and `key` check what you give them once, right away.
 
 | System  | Folder                                                       |
 | ------- | ------------------------------------------------------------ |
@@ -211,9 +250,9 @@ After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST
 
 ## Status
 
-**Works today:** upcoming deadlines and changes, from a calendar export link. Courses and their documents, with a session or a key. Tried on Linux, with a fake Moodle and a test Moodle 4.5. Other themes and versions can have pages that the connector does not understand: it then says so.
+**Works today:** upcoming deadlines, changes and reminders, from a calendar export link. Courses and their documents, with a session or a key. Tried on Linux, with a fake Moodle and a test Moodle 4.5. Other themes and versions can have pages that the connector does not understand: it then says so.
 
-**Not there yet:** reminders.
+**Not there yet:** reminders by Discord, mail, Slack, Telegram, WhatsApp and OpenBot, and their start with the computer.
 
 ## License
 
