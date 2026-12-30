@@ -14,6 +14,18 @@ export const LIST = `${moduleOfWindows("CimCmdlets")}
 $ErrorActionPreference = 'Stop'
 Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate, CommandLine | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks }) $($_.CommandLine -replace '\\s', ' ' -creplace '[^ -~]', '?')" }`;
 
+/**
+ * What macOS uses. In the language that our other programs are given, it writes
+ * other letters in the place of an accent: no path with one would be found.
+ */
+const ps = (run: Run, args: string[], timeoutMs?: number) =>
+  run(
+    "/usr/bin/env",
+    ["LC_ALL=en_US.UTF-8", "/bin/ps", ...args],
+    "",
+    timeoutMs,
+  );
+
 /** A program that is running, as the list shows it. */
 export interface Program {
   pid: number;
@@ -42,7 +54,7 @@ export async function listPrograms(
     if (platform === "linux") return listProc() || null;
     const list = await (platform === "win32"
       ? run(POWERSHELL, powershell(LIST), "", timeoutMs)
-      : run("/bin/ps", ["-Aww", "-o", "pid=,ppid=,command="], "", timeoutMs));
+      : ps(run, ["-Aww", "-o", "pid=,ppid=,command="], timeoutMs));
     return list?.code === 0 && list.stdout.trim() ? list.stdout : null;
   } catch {
     return null;
@@ -96,10 +108,9 @@ export async function stopPrograms(
     const now =
       platform === "linux"
         ? commandOf(pid)
-        : await run(
-            "/bin/ps",
+        : await ps(
+            run,
             ["-ww", "-o", "command=", "-p", `${pid}`],
-            "",
             limit - asked,
           ).then((answer) => answer?.stdout);
     // macOS gives its numbers in turn: it takes far longer to come back to one.

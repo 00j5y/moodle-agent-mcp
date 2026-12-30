@@ -3,11 +3,12 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
 import { isHelper } from "../src/browser.ts";
-import { LIST, programsWith } from "../src/programs.ts";
+import { LIST, listPrograms, programsWith } from "../src/programs.ts";
 import { Home } from "./agent.ts";
 import { desktop, terminal } from "./desktop.ts";
 import {
@@ -68,6 +69,37 @@ test("on Windows, accents do not hide a program", withPowershell, async (t) => {
   assert.deepEqual([found?.pid, others], [12, []]);
   const helper = ["C:\\chrome.exe --type="];
   assert.ok(isHelper(found?.command ?? "", helper, [profile], "win32"));
+});
+
+test("on macOS, accents do not hide a program", async () => {
+  const profile = "/Users/Élève/p";
+  // As `ps` does there: each byte of an accent in letters, without a language.
+  const seen = await listPrograms("darwin", async (command, args) => {
+    const isTold = [command, ...args].join(" ").includes("LC_ALL=en_US.UTF-8");
+    const shown = isTold ? profile : "/Users/M-CM^Il\\M-CM-(ve/p";
+    const stdout = `12 1 /chrome --type=x --user-data-dir=${shown}\n`;
+    return { code: 0, stdout, stderr: "" };
+  });
+  const [found] = programsWith("chrome", seen ?? "");
+  const command = found?.command ?? "";
+  assert.ok(
+    isHelper(command, ["/chrome --type="], [profile], "darwin"),
+    command,
+  );
+});
+
+test("the list of this computer shows a path that has accents", async (t) => {
+  const profile = join(tmpdir(), `Élève d'été ${randomUUID()}`);
+  const args = ["-e", "setInterval(() => {}, 1000)", "--"];
+  const child = spawn(process.execPath, [
+    ...args,
+    `--user-data-dir=${profile}`,
+  ]);
+  t.after(() => child.kill("SIGKILL"));
+  await once(child, "spawn");
+  const list = programsWith("", (await listPrograms()) ?? "");
+  const command = list.find(({ pid }) => pid === child.pid)?.command ?? "";
+  assert.ok(isHelper(command, [process.execPath], [profile]), command);
 });
 
 test("on Windows, a trial leaves out the settings of whoever runs it", (t) => {
