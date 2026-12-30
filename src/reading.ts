@@ -67,7 +67,9 @@ async function readCalendar(
 ): Promise<void> {
   let calendar: Calendar;
   try {
-    calendar = parseCalendar(await link.download(), zone);
+    // People do paste the link of their calendar in a date of their own.
+    const hide = (text: string) => link.hideIn(text);
+    calendar = parseCalendar(await link.download(), zone, hide);
   } catch (error) {
     const problem =
       error instanceof Problem ? error : new Problem("unexpected");

@@ -321,6 +321,11 @@ test("the calendar link never gets out, even when everything fails", async () =>
     { drop: "before" },
     { drop: "midway" },
   ];
+  const [event] = moodle.events;
+  assert.ok(event);
+  event.summary += ` ${key}`;
+  event.description = `Mon calendrier : ${key}`;
+
   // Once without any earlier reading, then with one to fall back on.
   for (const fault of [...faults.slice(1), ...faults]) {
     moodle.addFault({ path: CALENDAR, ...fault });
