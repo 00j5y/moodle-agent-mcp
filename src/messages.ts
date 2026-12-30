@@ -655,6 +655,8 @@ destination: one answer on each line, in the order of the questions.`,
       `The system refused to change what it starts (${detail}). To see where things are: ${run("status")}`,
     autostartFailed: () =>
       `The system accepted, but nothing started: it was turned off again. To see what is wrong: ${run("remind")}`,
+    autostartBusy: () =>
+      `Another window is already turning it on, so nothing was changed. To see where things are: ${run("status")}`,
     autostartUnsure: () =>
       `The system did not answer: it may still start this program when you log in, to send nothing any more. To be sure, run this from a session opened on the screen of this computer: ${run("autostart off")}`,
   } as Record<ProblemCode, (detail: string) => string>,
@@ -1219,6 +1221,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
       `Le système a refusé de changer ce qu'il démarre (${detail}). Pour voir où en sont les choses : ${run("status")}`,
     autostartFailed: () =>
       `Le système a accepté, mais rien n'a démarré : tout a été désactivé. Pour voir ce qui ne va pas : ${run("remind")}`,
+    autostartBusy: () =>
+      `Une autre fenêtre est déjà en train de l'activer : rien n'a été changé. Pour voir où en sont les choses : ${run("status")}`,
     autostartUnsure: () =>
       `Le système n'a pas répondu : il démarre peut-être encore ce programme à l'ouverture de votre session, sans plus rien envoyer. Pour en être sûr, lancer ceci depuis une session ouverte sur l'écran de cet ordinateur : ${run("autostart off")}`,
   },

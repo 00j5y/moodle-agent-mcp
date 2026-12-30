@@ -95,6 +95,7 @@ export type ProblemCode =
   | "autostartMissing"
   | "autostartRefused"
   | "autostartFailed"
+  | "autostartBusy"
   | "autostartUnsure";
 
 /** The answer may be another one in a while: what was given can be kept. */

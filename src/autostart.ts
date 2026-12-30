@@ -9,6 +9,7 @@ import {
   readAutostart,
   readLastPass,
   removeAutostart,
+  takeSwitch,
   takeTurn,
   writeAutostart,
   writeLastPass,
@@ -65,14 +66,20 @@ export async function turnOn(context: Context): Promise<void> {
   if (calendar === undefined) throw new Problem("calendarNotSet");
   if (!hasServices(readReminderSettings(paths.settingsFile).destinations))
     throw new Problem("nothingToStart");
-  say(messages.autostartStarts);
-  const { endedAt, problem } = await startAnew(context);
-  const zone = readTimeZone(process.env);
-  const present = new Presentation(messages, zone, Date.now());
-  say(messages.autostartOn(present.date(endedAt)));
-  if (problem) {
-    const { code, detail } = problem;
-    console.error(explain(messages, new Problem(code, detail)));
+  const free = takeSwitch(paths.autostartFile);
+  if (!free) throw new Problem("autostartBusy");
+  try {
+    say(messages.autostartStarts);
+    const { endedAt, problem } = await startAnew(context);
+    const zone = readTimeZone(process.env);
+    const present = new Presentation(messages, zone, Date.now());
+    say(messages.autostartOn(present.date(endedAt)));
+    if (problem) {
+      const { code, detail } = problem;
+      console.error(explain(messages, new Problem(code, detail)));
+    }
+  } finally {
+    free();
   }
 }
 
