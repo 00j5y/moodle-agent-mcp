@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { basename } from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach } from "node:test";
+import { cli } from "./agent.ts";
 import { ACCESS, FakeServices } from "./fake-services.ts";
 import { home, moodle } from "./reminder-home.ts";
 import { Systemd } from "./systemd.ts";
@@ -45,6 +49,24 @@ export async function ready(): Promise<void> {
 export const on = () => home.run(["autostart", "on"]);
 export const off = () => home.run(["autostart", "off"]);
 export const status = () => home.run(["status"]);
+
+/** Starts a command, whose text can be read before its end. */
+export function begin(args: string[], program = cli) {
+  const child = spawn(process.execPath, [program, ...args], { env: home.env });
+  const begun = { said: "", code: once(child, "close").then(([code]) => code) };
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.setEncoding("utf8").on("data", (text) => {
+      begun.said += text;
+    });
+  }
+  return begun;
+}
+
+/** The system loses what tells it to start our program at the next login. */
+export function forget(): void {
+  const { XDG_CONFIG_HOME = "" } = home.env;
+  rmSync(join(XDG_CONFIG_HOME, "systemd"), { recursive: true });
+}
 
 /** The files that belong to the automatic start. */
 export const files = () =>
