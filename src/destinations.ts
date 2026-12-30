@@ -1,5 +1,18 @@
+import { discord } from "./discord.ts";
+import { mail } from "./mail.ts";
+import { openbot } from "./openbot.ts";
 import { asText, type Message } from "./reminder-message.ts";
-import { AGENTS, type DestinationName } from "./reminder-settings.ts";
+import {
+  AGENTS,
+  type DestinationName,
+  SERVICE_NAMES,
+  type ServiceName,
+} from "./reminder-settings.ts";
+import { checked, type Service } from "./service.ts";
+import { slack } from "./slack.ts";
+import { telegram } from "./telegram.ts";
+import type { Vault } from "./vault.ts";
+import { whatsapp } from "./whatsapp.ts";
 
 /** Where reminders are sent. */
 export interface Destination {
@@ -32,12 +45,43 @@ const terminal: Destination = {
     }),
 };
 
-const DESTINATIONS: Partial<Record<DestinationName, Destination>> = {
-  terminal,
+const SERVICES: Record<ServiceName, Service> = {
+  discord,
+  mail,
+  slack,
+  telegram,
+  whatsapp,
+  openbot,
 };
 
-export function destinationsFor(names: DestinationName[]): Destination[] {
+/** Null when there is none of this name. */
+export function serviceNamed(name: string): Service | null {
+  return SERVICE_NAMES.some((known) => known === name)
+    ? SERVICES[name as ServiceName]
+    : null;
+}
+
+/** What gives access to a service is only read when something leaves. */
+export function destinationsFor(
+  names: DestinationName[],
+  vault: Pick<Vault, "read">,
+): Destination[] {
   return names
     .filter((name) => name !== AGENTS)
-    .flatMap((name) => DESTINATIONS[name] ?? []);
+    .map((name) => (name === "terminal" ? terminal : over(name, vault)));
+}
+
+function over(name: ServiceName, vault: Pick<Vault, "read">): Destination {
+  const service = SERVICES[name];
+  const { pauseMs, fits = () => true } = service;
+  return {
+    name,
+    pauseMs,
+    fits,
+    async send(message, signal) {
+      const { destinations } = await vault.read();
+      const values = checked(service, destinations?.[name]);
+      await service.send(values, message, signal);
+    },
+  };
 }

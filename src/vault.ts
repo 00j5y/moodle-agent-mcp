@@ -75,11 +75,16 @@ const secrets = z.object({
   calendar: z.string().optional(),
   session: session.optional(),
   key: moodleKey.optional(),
+  // By service, then by field.
+  destinations: z
+    .record(z.string(), z.record(z.string(), z.string()))
+    .optional(),
 });
 export type Secrets = z.infer<typeof secrets>;
 
 /**
- * The calendar link, the session and the Moodle key, encrypted in one file.
+ * The calendar link, the session, the Moodle key and what gives access to the
+ * destinations of reminders, encrypted in one file.
  * The key that opens it is kept elsewhere, in the keychain of the system. The
  * encryption also proves that nobody changed the file.
  */

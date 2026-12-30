@@ -277,13 +277,14 @@ async function pass(
 ): Promise<Report[]> {
   const settings = readSettings(process.env);
   const reminders = readReminderSettings(settings.settingsFile);
-  const destinations = destinationsFor(reminders.destinations);
+  const connections = new Connections(settings);
+  const destinations = destinationsFor(
+    reminders.destinations,
+    connections.vault,
+  );
   if (destinations.length === 0) return [];
-  return withCalendar(
-    new Connections(settings),
-    settings,
-    messages,
-    (calendar) => sendAll(calendar, reminders, destinations, { signal }),
+  return withCalendar(connections, settings, messages, (calendar) =>
+    sendAll(calendar, reminders, destinations, { signal }),
   );
 }
 
