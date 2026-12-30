@@ -294,8 +294,6 @@ export function createServer(
         const agent = agentName(server, context);
         return withCalendar(connections, settings, messages, (calendar) => {
           const { store, id, state, present } = calendar;
-          // They could not be recorded: better later than twice.
-          store.checkWritable();
           recordGiven(store);
           const all = pending(calendar, reminders, agent);
           const notices = all.slice(0, MAX_NOTICES);

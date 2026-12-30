@@ -96,7 +96,10 @@ export class Deliveries {
     };
   }
 
-  /** What an agent has not shown yet. */
+  /**
+   * What an agent has not shown yet. Throws while another program holds the
+   * file: what is given could not be recorded, and better later than twice.
+   */
   look(
     name: string,
     calendar: string,

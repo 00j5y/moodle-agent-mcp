@@ -184,11 +184,6 @@ export class Store {
     }
   }
 
-  /** Throws when another program holds the file. */
-  checkWritable(): void {
-    atomically(this.#db, () => {});
-  }
-
   state(calendar: string): CalendarState | null {
     const row = this.#db
       .prepare("SELECT * FROM calendar WHERE id = ?")
