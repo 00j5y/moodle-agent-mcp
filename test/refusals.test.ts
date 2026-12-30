@@ -105,12 +105,18 @@ test("one title refused for 3 days holds nothing back", async () => {
   add("TP1", 3 * DAY + 2 * HOUR);
   const left: [number, string[]][] = [];
   const tried: number[] = [];
-  for (let hour = 0; hour < 72; hour++) {
+  // Twice a day, and a minute around the times when something is due.
+  const dues = [25, 26, 70, 71].map((hour) => hour * HOUR);
+  const times = dues.flatMap((due) => [due - MINUTE, due, due + MINUTE]);
+  for (let hour = 0; hour < 72; hour += 12) times.push(hour * HOUR);
+  times.push(10 * HOUR);
+  for (const time of times.sort((a, b) => a - b)) {
+    now = NOON + time;
+    const hour = time / HOUR;
     if (hour === 10) add("New", 5 * DAY);
     const { tries, accepted } = await pass();
     if (accepted.length > 0) left.push([hour, accepted]);
     if (tries.flat().includes("Refused")) tried.push(hour);
-    now += HOUR;
   }
   assert.deepEqual(left, [
     [0, ["TP1"]],
@@ -151,8 +157,9 @@ test("several refused ones end up aside, and the rest leaves", async () => {
   for (const title of titles) add(title, 5 * DAY);
   const accepted: string[] = [];
   const news: string[] = [];
-  for (let passes = 0; passes < 12; passes++) {
-    const report = await pass(5 * MINUTE);
+  // One hour: close together while something leaves, then far apart.
+  for (const minutes of [5, 5, 5, 5, 20, 20]) {
+    const report = await pass(minutes * MINUTE);
     assert.ok(report.tries.length <= MOST_TRIES, `${report.tries.length}`);
     const wasAnyRefused = report.tries.flat().length > report.accepted.length;
     assert.equal(report.news.length > 0, wasAnyRefused, "never left unsaid");
@@ -252,8 +259,10 @@ test("a service that refuses everything gets a few tries, then none", async () =
   const titles = numbered(30);
   for (const title of titles) add(title, 5 * DAY);
   let tries = 0;
-  for (let passes = 0; passes < 30; passes++) {
-    const report = await pass(5 * MINUTE);
+  // 150 minutes: close together while it is tried, then far apart.
+  const paces = [...Array(8).fill(5), ...Array(5).fill(22)];
+  for (const minutes of paces) {
+    const report = await pass(minutes * MINUTE);
     assert.ok(report.tries.length <= MOST_TRIES, `${report.tries.length}`);
     assert.equal(report.sent, 0);
     tries += report.tries.length;

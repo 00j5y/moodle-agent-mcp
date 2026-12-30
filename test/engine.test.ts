@@ -79,18 +79,37 @@ async function pass(
   return inbox.take();
 }
 
-/** Passes at a regular pace, and says when something left, and what. */
+/** `05-18T12:00`, in the year of these tests. */
+function at(time: string): number {
+  return Date.parse(`2027-${time}:00Z`);
+}
+
+/**
+ * Passes at a regular pace, and says when something left, and what. Around
+ * each time in `dues`, there is also one pass a minute before, one at that
+ * time, and one a minute after: the pace can be slow, and nothing leaves
+ * early, late or twice unseen.
+ */
 async function watch(
   everyMs: number,
   forMs: number,
+  dues: number[] = [],
   settings: Partial<ReminderSettings> = {},
 ): Promise<[string, string[]][]> {
-  const seen: [string, string[]][] = [];
-  for (const end = now + forMs; now < end; ) {
-    const messages = await pass(everyMs, settings);
-    const at = new Date(now).toISOString().slice(5, 16);
-    seen.push(...messages.map((items): [string, string[]] => [at, items]));
+  const start = now;
+  const times = new Set(
+    dues.flatMap((due) => [due - MINUTE, due, due + MINUTE]),
+  );
+  for (let after = everyMs; after <= forMs; after += everyMs) {
+    times.add(start + after);
   }
+  const seen: [string, string[]][] = [];
+  for (const time of [...times].sort((a, b) => a - b)) {
+    const messages = await pass(time - now, settings);
+    const when = new Date(now).toISOString().slice(5, 16);
+    seen.push(...messages.map((items): [string, string[]] => [when, items]));
+  }
+  assert.equal(now, start + forMs, "to the end, and no further");
   return seen;
 }
 
@@ -99,7 +118,8 @@ test("a deadline is told 7 days, 2 days and 3 hours before, once each", async ()
   assert.deepEqual(await pass(), [], "nothing is due, and nothing is new");
   assert.deepEqual(await pass(3 * DAY - MINUTE), []);
   assert.deepEqual(await pass(MINUTE), [["TP1: In 7 days"]]);
-  assert.deepEqual(await watch(3 * HOUR, 7.5 * DAY), [
+  const dues = [at("05-18T12:00"), at("05-20T09:00")];
+  assert.deepEqual(await watch(DAY / 2, 7.5 * DAY, dues), [
     ["05-18T12:00", ["TP1: In 2 days"]],
     ["05-20T09:00", ["TP1: In 3 hours"]],
   ]);
@@ -109,7 +129,8 @@ test("the delays are those the user chose", async () => {
   add("TP1", DAY);
   await pass(0, { before: ["30m", "10h"] });
   const before = ["10h", "30m"];
-  assert.deepEqual(await watch(HOUR / 2, DAY, { before }), [
+  const dues = [at("05-11T02:00"), at("05-11T11:30")];
+  assert.deepEqual(await watch(4 * HOUR, DAY, dues, { before }), [
     ["05-11T02:00", ["TP1: In 10 hours"]],
     ["05-11T11:30", ["TP1: In 30 minutes"]],
   ]);
@@ -158,7 +179,8 @@ test("a date that moves is told once, and takes its reminders with it", async ()
   assert.match(item?.when ?? "", /20 May 2027 at 14:00/);
   assert.match(item?.before ?? "", /^Date before: .*17 May/);
   assert.equal(inbox.take().length, 1);
-  assert.deepEqual(await watch(3 * HOUR, 10 * DAY), [
+  const dues = [at("05-13T12:00"), at("05-18T12:00"), at("05-20T09:00")];
+  assert.deepEqual(await watch(DAY, 10 * DAY, dues), [
     ["05-13T12:00", ["TP1: In 7 days"]],
     ["05-18T12:00", ["TP1: In 2 days"]],
     ["05-20T09:00", ["TP1: In 3 hours"]],
@@ -184,7 +206,8 @@ test("a date that goes away is told once, then again if it comes back", async ()
   assert.deepEqual(inbox.take(), [
     ["TP1: No longer visible in the calendar, in 7 days"],
   ]);
-  assert.deepEqual(await watch(6 * HOUR, 6 * DAY), [], "no more reminder");
+  const due = tp.start.getTime() - 2 * DAY;
+  assert.deepEqual(await watch(DAY, 6 * DAY, [due]), [], "no more reminder");
   moodle.events.push(tp);
   assert.deepEqual(await pass(HOUR), [
     ["TP1: Visible in the calendar again, in 23 hours"],
@@ -365,8 +388,10 @@ test("a failure is tried again less and less, then only for something new", asyn
   const tries = failWith(new Problem("sendFailed"));
   await pass();
   await pass(MINUTE);
-  await watch(5 * MINUTE, 30 * HOUR);
-  assert.deepEqual(tries, [0, 1, 6, 21, 81, 321, 801, 1521]);
+  const next = [6, 21, 81, 321, 801, 1521];
+  const dues = next.map((minutes) => NOON + minutes * MINUTE);
+  await watch(3 * HOUR, 30 * HOUR, dues);
+  assert.deepEqual(tries, [0, 1, ...next]);
   assert.match(
     await told(),
     /^inbox: nothing sent yet\. .* No other try until .*\. Failures in a row: 8\. It could not be sent\. Once it is repaired, .*destination test inbox, then .*remind\.$/,
@@ -437,7 +462,7 @@ test("a refusal is not tried again before there is something new", async () => {
     add(code, 7 * DAY);
     const tries = failWith(new Problem(code, "telegram 403"));
     await pass();
-    await watch(HOUR, 6 * HOUR);
+    await watch(3 * HOUR, 6 * HOUR);
     assert.deepEqual(tries, [0], code);
     const said = await told();
     assert.match(said, / No other try until .*Failures in a row: 1\./);
@@ -549,8 +574,9 @@ test("3 hours before stays right when the clocks change", async () => {
     rmSync(setting.file, { force: true });
     moodle.clearFaults();
     moodle.addFault({ path: CALENDAR, status: 200, body: day(date) });
-    now = Date.parse(`2027-${leaves}:00Z`) - 4 * HOUR;
-    const seen = await watch(HOUR / 2, 7 * HOUR, { before: ["3h"] });
+    const due = at(leaves);
+    now = due - 4 * HOUR;
+    const seen = await watch(3.5 * HOUR, 7 * HOUR, [due], { before: ["3h"] });
     assert.equal(seen.length, 1, date);
     assert.equal(seen[0]?.[0], leaves, date);
   }
@@ -585,8 +611,12 @@ test("quiet hours delay a message, but never past the deadline", async () => {
   remove(gone);
   remove(cancelled);
   add("New", 20 * DAY);
-  assert.deepEqual(await watch(HOUR / 2, DAY, settings), [
-    ["05-10T20:30", ["At 23:00: In 30 minutes", "At 1:00: In 3 hours"]],
+  // Their deadlines come before the end of the quiet hours: no delay.
+  assert.deepEqual(await pass(HOUR / 2, settings), [
+    ["At 23:00: In 30 minutes", "At 1:00: In 3 hours"],
+  ]);
+  const dues = [at("05-11T01:30"), at("05-11T05:00")];
+  assert.deepEqual(await watch(3 * HOUR, DAY, dues, settings), [
     ["05-11T01:30", ["At 6:30: In 3 hours"]],
     [
       "05-11T05:00",
