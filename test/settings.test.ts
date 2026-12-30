@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { homedir } from "node:os";
+import { userInfo } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import {
@@ -28,10 +28,12 @@ function dataFile(env: Record<string, string>): string {
 
 test("the data goes where each system keeps it", (t) => {
   const pretend = pretender(t);
+  // That of the account: `homedir` would follow the variables of the tests.
+  const { homedir } = userInfo();
   const usual = {
-    linux: join(homedir(), ".local", "share"),
-    darwin: join(homedir(), "Library", "Application Support"),
-    win32: join(homedir(), "AppData", "Local"),
+    linux: join(homedir, ".local", "share"),
+    darwin: join(homedir, "Library", "Application Support"),
+    win32: join(homedir, "AppData", "Local"),
   };
   const both = { XDG_DATA_HOME: chosen, LOCALAPPDATA: chosen };
   const asked = { linux: chosen, darwin: usual.darwin, win32: chosen };
