@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -184,6 +185,31 @@ test("a name is looked for in the arguments of every program", async (t) => {
   child.kill();
   await once(child, "close");
   assert.equal(isInUse(name, await listPrograms()), false);
+});
+
+test("a Linux that shows no program does not say that none is left", async (t) => {
+  const restore = () => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  };
+  t.after(restore);
+  const refuse = () => {
+    throw new Error("refused");
+  };
+  // Some computers hide the others, or give no access to `/proc` at all.
+  for (const [readFolder, readFile] of [
+    [() => [], refuse],
+    [() => ["self", "version"], refuse],
+    [() => ["1", "2"], refuse],
+    [() => ["1", "2"], () => ""],
+    [refuse, refuse],
+  ] as const) {
+    t.mock.method(fs, "readdirSync", readFolder);
+    t.mock.method(fs, "readFileSync", readFile);
+    syncBuiltinESMExports();
+    assert.ok(isInUse("browser-1-Ab12", await listPrograms("linux")));
+    restore();
+  }
 });
 
 test("one list of the programs is enough for all the profiles", async (t) => {
