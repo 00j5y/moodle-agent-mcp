@@ -308,6 +308,8 @@ test("a command that is shown reads the same in PowerShell", () => {
     ["C:\\Élodie M\\node.exe", "'C:\\Élodie M\\node.exe'"],
     ["--", "'--'"],
     ["", "''"],
+    // Bare, it makes a list of what is around it.
+    [",", "','"],
     ["$HOME", "'$HOME'"],
     ["$(id)", "'$(id)'"],
     ["a`nb", "'a`nb'"],
