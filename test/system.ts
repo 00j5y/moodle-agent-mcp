@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { moduleOfWindows } from "../src/keychain.ts";
 import { LIST } from "../src/programs.ts";
 
 const execute = promisify(execFile);
@@ -52,7 +53,8 @@ async function onUnix(): Promise<Running[]> {
  * What Windows PowerShell writes to a program has the letters of an older time,
  * and no accent could be found there: they are written as JSON can.
  */
-export const PROGRAMS = `$list = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CommandLine | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress
+export const PROGRAMS = `${["Microsoft.PowerShell.Utility", "CimCmdlets"].map(moduleOfWindows).join("\n")}
+$list = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CommandLine | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress
 [regex]::Replace($list, '[^ -~]', { param($one) '\\u{0:x4}' -f [int]$one.Value[0] })`;
 
 async function onWindows(): Promise<Running[]> {
