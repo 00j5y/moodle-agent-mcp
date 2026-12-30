@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import fs, {
   chmodSync,
   existsSync,
@@ -18,9 +16,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, afterEach, beforeEach, test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { Problem, type ProblemCode } from "../src/problem.ts";
 import { Store } from "../src/store.ts";
+import { tellLongest, type Writer, withWriters } from "./writers.ts";
 
 let folder: string;
 let file: string;
@@ -223,22 +221,30 @@ test("a place that cannot hold data is reported", async () => {
 
 test("two processes writing, then killed, leave whole readings", {
   timeout: 60_000,
-}, async () => {
-  const writer = join(import.meta.dirname, "store-writer.ts");
+}, async (t) => {
+  const names = ["a", "b"];
+  const times: Writer["longest"][] = [];
+  const cut: string[] = [];
   let last = 0;
-  for (let round = 0; round < 6; round++) {
-    const writers = ["a", "b"].map((name) =>
-      spawn(process.execPath, [writer, file, name], {
-        stdio: ["ignore", "pipe", "inherit"],
-      }),
+  // They never stop by themselves. Each in turn is stopped at some point of a
+  // write, and the other one with it. One more round if that came too late.
+  for (let round = 0; round < 6 || new Set(cut).size < 2; round++) {
+    assert.ok(round < 20, "each must be stopped during a write");
+    const target = round % 2;
+    const args = names.map((name) => [file, name]);
+    const longest = await withWriters(
+      t,
+      "store-writer.ts",
+      args,
+      async (writers) => {
+        await Promise.all(writers.map((writer) => writer.next("wrote")));
+        await writers[target]?.isWriting(((round >> 1) % 3) / 4 + 0.2);
+        for (const writer of writers) writer.stop();
+      },
     );
-    // Each says when it starts writing, and never stops by itself.
-    await Promise.all(writers.map(({ stdout }) => once(stdout, "data")));
-    await sleep(40 + round * 13);
-    for (const child of writers) {
-      child.kill("SIGKILL");
-      await once(child, "exit");
-    }
+    times.push(...longest);
+    // SQLite removes this file at the end of a write: this one was cut.
+    if (existsSync(`${file}-journal`)) cut.push(`${names[target]}`);
 
     await Store.use(file, (store) => {
       const events = store.events("shared");
@@ -255,4 +261,6 @@ test("two processes writing, then killed, leave whole readings", {
     assert.ok(Number(total) > last, "writing went on after the last crash");
     last = Number(total);
   }
+  tellLongest(t, times);
+  t.diagnostic(`stopped during a write: ${cut}`);
 });
