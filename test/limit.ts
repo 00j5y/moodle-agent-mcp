@@ -3,7 +3,8 @@ import { basename } from "node:path";
 /**
  * Loaded before each test file by `npm test`. Something left open, such as a
  * server, keeps a file from ending, and since Node 24 `--test-timeout` does
- * not stop it. The longest file takes less than a minute.
+ * not stop it. The longest files take less than half a minute alone on a quiet
+ * computer, and several times longer on a loaded one.
  */
 const limitMs = Number(process.env.MOODLE_AGENT_TEST_LIMIT_MS ?? 180_000);
 
