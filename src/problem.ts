@@ -55,6 +55,7 @@ export type ProblemCode =
   | "keyNotEnough"
   | "notAllowed"
   | "pageUnknown"
+  | "pageTooHeavy"
   | "unknownSection"
   | "unknownItem";
 

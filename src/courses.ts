@@ -11,8 +11,8 @@ import {
   type Section,
   type Way,
 } from "./course-model.ts";
+import type { Extracted, Refusal } from "./document-text.ts";
 import { extractText } from "./documents.ts";
-import type { Extracted, Refusal } from "./extraction.ts";
 import { formatOf } from "./formats.ts";
 import { KeyWay } from "./key-way.ts";
 import { Memory } from "./memory.ts";

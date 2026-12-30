@@ -285,6 +285,8 @@ A link or a key can also come from standard input, never from the command.`,
       "Moodle does not show this to this account: it is hidden, restricted, no longer there, or the account is not enrolled. Nothing was changed.",
     pageUnknown: () =>
       "Moodle answered, but its page could not be understood. This does not mean that it is empty. The user can open it in a browser.",
+    pageTooHeavy: () =>
+      "Moodle answered, but reading this page took too much time or memory, so it was left out. The rest of Moodle can still be read. The user can open this page in a browser.",
     unknownSection: () =>
       "This course has no section with this number. Call course_content without a section to see them all.",
     unknownItem: () =>
@@ -575,6 +577,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
       "Moodle ne montre pas cela à ce compte : c'est caché, restreint, supprimé, ou le compte n'est pas inscrit. Rien n'a été changé.",
     pageUnknown: () =>
       "Moodle a répondu, mais sa page n'a pas été comprise. Cela ne veut pas dire qu'elle est vide. L'utilisateur peut l'ouvrir dans un navigateur.",
+    pageTooHeavy: () =>
+      "Moodle a répondu, mais lire cette page demandait trop de temps ou de mémoire : elle a été laissée de côté. Le reste de Moodle peut encore être lu. L'utilisateur peut ouvrir cette page dans un navigateur.",
     unknownSection: () =>
       "Ce cours n'a pas de section avec ce numéro. Appeler course_content sans section pour les voir toutes.",
     unknownItem: () =>
