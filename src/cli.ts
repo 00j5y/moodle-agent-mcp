@@ -13,7 +13,9 @@ process.on("warning", (warning) => {
 
 const args = process.argv.slice(2);
 if (args.length > 0) {
-  process.exitCode = await runCommand(args);
+  const code = await runCommand(args);
+  // The command may have noted by itself that a part of it failed.
+  process.exitCode ||= code;
 } else {
   // Standard output belongs to the protocol: a stray console.log would corrupt it.
   globalThis.console = new Console(process.stderr, process.stderr);

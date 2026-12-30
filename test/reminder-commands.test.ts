@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
-import { Agent, Home } from "./agent.ts";
+import { Agent, cli, Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { DAY, HOUR } from "./reminders.ts";
 
@@ -142,6 +144,9 @@ test("reminders are sent once, even by several commands at the same time", async
   assert.equal(moodle.requests.length, 0, "nothing to send, nothing to read");
 
   await home.run(["settings", "destinations", "terminal"]);
+  // Now, it is for agents to say nothing.
+  assert.match(await home.ask("pending_reminders"), /chose not to be reminded/);
+  assert.equal(moodle.requests.length, 0);
   for (const title of ["TP1", "Quiz", "Exam"]) {
     add(title, 6 * DAY);
     if (title !== "TP1") age();
@@ -156,6 +161,23 @@ test("reminders are sent once, even by several commands at the same time", async
   const status = await home.run(["status"]);
   assert.match(status, /terminal: last sent on /);
   assert.doesNotMatch(status, /Failures/);
+});
+
+test("a reminder that could not be sent makes the command fail", async () => {
+  await home.run(["settings", "destinations", "terminal"]);
+  add("TP1", 5 * HOUR);
+  const child = spawn(process.execPath, [cli, "remind"], { env: home.env });
+  // The terminal was closed meanwhile.
+  child.stdout.destroy();
+  let said = "";
+  child.stderr.setEncoding("utf8").on("data", (text) => {
+    said += text;
+  });
+  const [code] = await once(child, "close");
+  assert.equal(code, 1);
+  assert.match(said, /^terminal: .*\n$/, "said in one line, not a crash");
+  const status = await home.run(["status"]);
+  assert.match(status, /terminal: .*Failures/s);
 });
 
 test("signing out also erases the reminders and their settings", async () => {

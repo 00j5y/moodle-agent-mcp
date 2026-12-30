@@ -39,9 +39,15 @@ const terminal: Destination = {
   name: "terminal",
   send: (message) =>
     new Promise((resolve, reject) => {
-      process.stdout.write(`${asText(message)}\n\n`, (error) =>
-        error ? reject(error) : resolve(),
-      );
+      const { stdout } = process;
+      // Without this, a closed terminal would stop the whole program.
+      const ignore = () => {};
+      stdout.once("error", ignore);
+      stdout.write(`${asText(message)}\n\n`, (error) => {
+        if (error) return reject(error);
+        stdout.off("error", ignore);
+        resolve();
+      });
     }),
 };
 
