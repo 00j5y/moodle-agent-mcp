@@ -141,9 +141,7 @@ function reminderStatus(
         const refused = setAside(calendar, reminders, name, now);
         return [
           present.destination(name, store.deliveries.state(name)),
-          ...(refused.length > 0
-            ? [present.refused(name, refused, false)]
-            : []),
+          ...present.refused(name, refused, false),
         ];
       });
     const done = store.deliveries.done(id).size;

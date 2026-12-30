@@ -250,6 +250,45 @@ test("one title that is refused is said, and the others leave", async () => {
   assert.match(inFrench, /discord : refusé par le service, donc pas envoyé/);
 });
 
+test("a refusal says whether a reminder is still to come", async () => {
+  moodle.events.length = 0;
+  services.dislike("discord", "Exam");
+  const commands = /destination test discord.*remind`?\.$/;
+  add("Exam A", 5 * HOUR);
+  add("Exam B", 2 * HOUR);
+  const lines = (text: string) =>
+    text.split("\n").filter((line) => /^discord ?: ref/.test(line));
+  const expected = [
+    { lang: "en", next: /next reminder/, last: /last reminder planned/ },
+    { lang: "fr", next: /prochain rappel/, last: /dernier rappel prévu/ },
+  ];
+  await home.fail(["remind"]);
+  for (const { lang, next, last } of expected) {
+    const env = { MOODLE_AGENT_LANG: lang };
+    const [later = "", over = "", ...more] = lines(
+      await home.run(["remind"], "", env),
+    );
+    assert.deepEqual(more, []);
+    assert.match(later, /“Exam A”/);
+    assert.match(later, next);
+    assert.match(over, /“Exam B”/);
+    assert.match(over, last);
+    for (const line of [later, over]) assert.match(line, commands);
+    assert.doesNotMatch(later, /Exam B/);
+    assert.doesNotMatch(later, last);
+    assert.doesNotMatch(over, /Exam A/);
+    assert.doesNotMatch(over, next);
+    const status = await home.run(["status"], "", env);
+    assert.match(status, next);
+    assert.match(status, last);
+  }
+  // As told: the last one leaves once the service takes it again.
+  services.dislike("discord", "");
+  await home.run(["destination", "test", "discord"]);
+  received();
+  assert.equal(await home.run(["remind"]), "discord: messages sent: 1.\n");
+});
+
 test("a command left open says once what is refused, and goes on", async () => {
   services.dislike("discord", "Viagra");
   await home.run(["remind"]);

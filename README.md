@@ -360,7 +360,7 @@ What to expect:
 - When a message does not leave, it is tried again 7 times over about a day, then with the next piece of news. `status` and `remind` say so. The other destinations do not wait for it.
 - When a service asks to be left alone for a while, it is.
 - When a service refuses the access you gave it, nothing more is tried until there is something new or you run `destination add` again.
-- When a service refuses one message, for instance because of a title it takes for spam, the deadline concerned is set aside and the others leave. `remind` and `watch` say which one did not leave, and `status` gives its date. It is tried again with its next reminder, if it changes, or after `destination test`.
+- When a service refuses one message, for instance because of a title it takes for spam, the deadline concerned is set aside and the others leave. `remind` and `watch` say which one did not leave, and `status` gives its date. It is tried again with its next reminder, or if it changes. After its last reminder, 3 hours before by default, there is no other try: `status` says so. Run `destination test` with the name of the destination, then `remind`.
 - If the computer stops right after a message left, before it was noted, the message leaves a second time. A rare double is better than a missed deadline.
 
 ## Read only by design

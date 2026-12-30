@@ -7,6 +7,7 @@ import type { Message } from "./reminder-message.ts";
 import { delayOf, type ReminderSettings } from "./reminder-settings.ts";
 import { type Notice, noticesDue, quietUntil } from "./reminders.ts";
 import type { Calendar } from "./status.ts";
+import { instantOf } from "./timezone.ts";
 
 const SEND_TIMEOUT_MS = 30_000;
 /** Further deadlines go in another message, right after. */
@@ -32,6 +33,8 @@ export interface Refusal {
   problem: Problem;
   /** Refused just now. */
   isNew: boolean;
+  /** No other reminder of this deadline is to come, to try again. */
+  isLast: boolean;
 }
 
 export interface Options {
@@ -164,16 +167,22 @@ export function setAside(
   name: string,
   now: number,
 ): Refusal[] {
-  const { id, store } = calendar;
+  const { id, store, zone } = calendar;
   const { deliveries } = store;
   const refusalOf = deliveries.refusals(name, id);
+  const delays = settings.before.map(delayOf);
+  const isLast = ({ kind, event }: Notice) =>
+    kind === "missing" ||
+    delays.every((delay) => instantOf(event.start, zone) - delay <= now);
   const state = deliveries.state(name);
   if (!refusalOf || !state) return [];
   const search = searchIn(calendar, settings, null);
   return search(now, state.sinceChange, deliveries.told(name, id)).flatMap(
     (notice) => {
       const problem = refusalOf(notice);
-      return problem ? [{ notice, problem, isNew: false }] : [];
+      return problem
+        ? [{ notice, problem, isNew: false, isLast: isLast(notice) }]
+        : [];
     },
   );
 }

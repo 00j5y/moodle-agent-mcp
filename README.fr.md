@@ -361,7 +361,7 @@ Tous utilisent le lien enregistré : un lien présent seulement dans les réglag
 - Quand un message ne part pas, il est réessayé 7 fois en un jour environ, puis avec la prochaine nouveauté. `status` et `remind` le disent. Les autres destinations ne l'attendent pas.
 - Quand un service demande qu'on le laisse tranquille un moment, c'est respecté.
 - Quand un service refuse l'accès que tu lui as donné, plus rien n'est tenté jusqu'à une nouveauté ou un nouveau `destination add`.
-- Quand un service refuse un message, par exemple pour un titre qu'il prend pour du spam, l'échéance en cause est mise de côté et les autres partent. `remind` et `watch` disent laquelle n'est pas partie, et `status` donne sa date. Elle est réessayée à son prochain rappel, si elle change, ou après `destination test`.
+- Quand un service refuse un message, par exemple pour un titre qu'il prend pour du spam, l'échéance en cause est mise de côté et les autres partent. `remind` et `watch` disent laquelle n'est pas partie, et `status` donne sa date. Elle est réessayée à son prochain rappel, ou si elle change. Après son dernier rappel, 3 heures avant par défaut, il n'y a plus d'autre essai : `status` le dit. Lance `destination test` avec le nom de la destination, puis `remind`.
 - Si l'ordinateur s'arrête juste après un envoi, avant que ce soit noté, le message part une seconde fois. Un rare doublon vaut mieux qu'une échéance manquée.
 
 ## Lecture seule par construction

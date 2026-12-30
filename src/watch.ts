@@ -171,9 +171,6 @@ function whatIsRefused(
   messages: Messages,
 ): string {
   const zone = readTimeZone(process.env);
-  return new Presentation(messages, zone, Date.now()).refused(
-    name,
-    refusals,
-    true,
-  );
+  const present = new Presentation(messages, zone, Date.now());
+  return present.refused(name, refusals, true).join("\n");
 }

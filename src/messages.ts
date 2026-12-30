@@ -414,6 +414,8 @@ destination: one answer on each line, in the order of the questions.`,
   andMore: (count: number) => `and ${count} more`,
   refusedNext: (name: string) =>
     `Each is tried again with its next reminder, or if it changes. To try again before: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
+  refusedLast: (name: string) =>
+    `That was the last reminder planned: there is no other try, unless the deadline changes. To try again: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
   worksAgain: (name: string) => `${name}: reminders work again.`,
   tryAgain: (name: string) =>
     `Once it is repaired, to try again: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
@@ -974,6 +976,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   andMore: (count) => `et ${count} de plus`,
   refusedNext: (name) =>
     `Chaque échéance est réessayée à son prochain rappel, ou si elle change. Pour réessayer avant : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,
+  refusedLast: (name) =>
+    `C'était le dernier rappel prévu : pas d'autre essai, sauf si l'échéance change. Pour réessayer : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,
   worksAgain: (name) => `${name} : les rappels fonctionnent de nouveau.`,
   tryAgain: (name) =>
     `Une fois la panne réparée, pour réessayer : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,

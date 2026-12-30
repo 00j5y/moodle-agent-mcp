@@ -127,6 +127,49 @@ test("one title refused for 3 days holds nothing back", async () => {
   assert.deepEqual(tried, [0, 25, 70]);
 });
 
+test("the last reminder is known: no other one tries again", async () => {
+  const lasts = async (settings: Partial<ReminderSettings> = {}) => {
+    const { news } = await pass(0, settings);
+    const known = news.map(({ notice, isLast }) => [
+      notice.event.title,
+      isLast,
+    ]);
+    return Object.fromEntries(known);
+  };
+  const event = add("Refused", 3 * DAY + HOUR);
+  add("Refused 2", 3 * HOUR + MINUTE);
+  add("Refused 3", 3 * HOUR);
+  assert.deepEqual(await lasts(), {
+    Refused: false,
+    "Refused 2": false,
+    "Refused 3": true,
+  });
+  now += MINUTE;
+  assert.deepEqual(await lasts(), { "Refused 2": true });
+  now += 2 * DAY;
+  assert.deepEqual(await lasts(), { Refused: false });
+  now += DAY - 2 * HOUR;
+  assert.deepEqual(await lasts(), { Refused: true });
+
+  // Another date starts again, but not when 3 hours before is turned off.
+  event.start = new Date(now + DAY);
+  event.modified = new Date(now);
+  now += HOUR;
+  assert.deepEqual(await lasts({ before: ["7d", "2d"] }), { Refused: true });
+});
+
+test("the alert of a date that went away has nothing after it", async () => {
+  const event = add("Refused", 5 * DAY);
+  add("TP1", 6 * DAY);
+  picky = new Picky(() => false);
+  await pass();
+  picky = new Picky(() => true);
+  moodle.events.splice(moodle.events.indexOf(event), 1);
+  const { news } = await pass(HOUR);
+  const known = news.map(({ notice, isLast }) => [notice.kind, isLast]);
+  assert.deepEqual(known, [["missing", true]]);
+});
+
 test("the one refused is found, wherever it is", async () => {
   for (const at of [0, 1, 9, 10, 18, 19, 20, 44]) {
     rmSync(setting.file, { force: true });
