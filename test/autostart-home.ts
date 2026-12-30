@@ -9,28 +9,37 @@ import { ACCESS, FakeServices } from "./fake-services.ts";
 import { home, moodle } from "./reminder-home.ts";
 import { Systemd } from "./systemd.ts";
 
+const isLinux = process.platform === "linux";
+
 /** What the tests of the automatic start share. */
 export const onLinux = {
   skip:
-    process.platform !== "linux" &&
-    "the program that starts the others cannot be imitated here",
+    !isLinux && "the program that starts the others cannot be imitated here",
 };
 
 export let services: FakeServices;
+/** For the tests that are only on Linux: Windows cannot even run it. */
 export let systemd: Systemd;
 
 beforeEach(async () => {
   services = await FakeServices.start();
-  systemd = new Systemd();
-  systemd.give(services.env);
-  Object.assign(home.env, services.env, systemd.env);
+  Object.assign(home.env, services.env);
+  if (isLinux) {
+    systemd = new Systemd();
+    systemd.give(services.env);
+    Object.assign(home.env, systemd.env);
+  }
   // What starts by itself does not have the variables of the terminal.
   delete home.env.MOODLE_AGENT_CALENDAR_URL;
 });
 
 afterEach(async () => {
-  systemd.remove();
-  await services.close();
+  try {
+    if (isLinux) systemd.remove();
+  } finally {
+    // Left open, it would keep this file of tests from ending.
+    await services.close();
+  }
 });
 
 export const connected = () =>
