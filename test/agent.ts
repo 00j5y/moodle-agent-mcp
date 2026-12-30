@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -84,6 +85,20 @@ export class Home {
   /** The path of the file with this name. Empty when there is none. */
   file(name: string): string {
     return this.files().find((path) => path.endsWith(name)) ?? "";
+  }
+
+  /**
+   * Whether nothing is kept, not even a key. The file itself stays: other
+   * programs may be waiting for their turn.
+   */
+  isVaultEmpty(): boolean {
+    const db = new DatabaseSync(this.file("vault.db"));
+    try {
+      const row = db.prepare("SELECT count(*) AS rows FROM vault").get();
+      return row?.rows === 0 && this.file("vault.key") === "";
+    } finally {
+      db.close();
+    }
   }
 
   remove(): void {

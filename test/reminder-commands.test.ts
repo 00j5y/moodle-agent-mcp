@@ -92,7 +92,7 @@ test("a wrong setting is refused with a clear sentence, and changes nothing", as
   const file = home.file("settings.json");
   const before = readFileSync(file, "utf8");
   const tooMany = Array.from({ length: 11 }, (_, index) => `${index + 1}d`);
-  for (const [args, said] of [
+  const cases: [string[], RegExp][] = [
     [["before", "5m"], /delays before a deadline were refused/],
     [["before", "61d"], /delays before a deadline were refused/],
     [["before", "0d"], /delays before a deadline were refused/],
@@ -105,11 +105,14 @@ test("a wrong setting is refused with a clear sentence, and changes nothing", as
     [["destinations", "pigeon"], /agents.*terminal/i],
     [["before"], /help/],
     [["volume", "11"], /help/],
-  ] as const) {
-    const output = await home.fail(["settings", ...args]);
-    assert.match(output, said, args.join(" "));
-    assert.equal(readFileSync(file, "utf8"), before, args.join(" "));
-  }
+  ];
+  await Promise.all(
+    cases.map(async ([args, said]) => {
+      const output = await home.fail(["settings", ...args]);
+      assert.match(output, said, args.join(" "));
+    }),
+  );
+  assert.equal(readFileSync(file, "utf8"), before);
 });
 
 test("a settings file edited by hand is respected, or refused as a whole", async () => {
@@ -124,12 +127,17 @@ test("a settings file edited by hand is respected, or refused as a whole", async
   ] as const) {
     writeFileSync(file, text);
     // Never another setting than the one the user believes to have.
-    const output = await home.fail(["remind"]);
+    const [output, status, pending, deadlines] = await Promise.all([
+      home.fail(["remind"]),
+      home.run(["status"]),
+      home.ask("pending_reminders"),
+      home.ask("upcoming_deadlines"),
+    ]);
     assert.match(output, said);
     assert.doesNotMatch(output, /TP1/);
-    assert.match(await home.run(["status"]), said);
-    assert.match(await home.ask("pending_reminders"), said);
-    assert.match(await home.ask("upcoming_deadlines"), /TP1/);
+    assert.match(status, said);
+    assert.match(pending, said);
+    assert.match(deadlines, /TP1/);
   }
   // With the mark some editors add, and what is absent left as usual.
   writeFileSync(file, '\ufeff{"destinations": ["terminal"]}');
