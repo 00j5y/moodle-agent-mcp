@@ -69,6 +69,24 @@ export function withDates<T>(
   );
 }
 
+/**
+ * When to pass, from `start` on: at a regular pace, and around each time in
+ * `dues`, a minute before, at that time, and a minute after. The pace can then
+ * be slow, and nothing leaves early, late or twice unseen.
+ */
+export function passTimes(
+  start: number,
+  everyMs: number,
+  forMs: number,
+  dues: number[] = [],
+): number[] {
+  const times = dues.flatMap((due) => [due - MINUTE, due, due + MINUTE]);
+  for (let after = everyMs; after <= forMs; after += everyMs) {
+    times.push(start + after);
+  }
+  return [...new Set(times)].sort((a, b) => a - b);
+}
+
 /** A destination that keeps what it is sent. */
 export class Inbox implements Destination {
   readonly name: string;

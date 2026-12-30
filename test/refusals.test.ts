@@ -18,6 +18,7 @@ import {
   HOUR,
   MINUTE,
   pass as passOf,
+  passTimes,
   type Setting,
   withDates,
 } from "./reminders.ts";
@@ -107,9 +108,7 @@ test("one title refused for 3 days holds nothing back", async () => {
   const tried: number[] = [];
   // Twice a day, and a minute around the times when something is due.
   const dues = [25, 26, 70, 71].map((hour) => hour * HOUR);
-  const times = dues.flatMap((due) => [due - MINUTE, due, due + MINUTE]);
-  for (let hour = 0; hour < 72; hour += 12) times.push(hour * HOUR);
-  times.push(10 * HOUR);
+  const times = [0, 10 * HOUR, ...passTimes(0, DAY / 2, 3 * DAY, dues)];
   for (const time of times.sort((a, b) => a - b)) {
     now = NOON + time;
     const hour = time / HOUR;
