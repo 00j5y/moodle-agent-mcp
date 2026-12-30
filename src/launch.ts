@@ -29,17 +29,17 @@ export function settingsToGive(
   };
 }
 
-/** How an agent starts our server. */
+/**
+ * How an agent starts our server: this very program, even when npx runs it. A
+ * package name would start whatever npm has under it, without a question, and
+ * ours is not published: anyone could take it.
+ */
 export function launch(isFrench: boolean): Launch {
-  const env = settingsToGive(isFrench);
-  if (process.env.npm_command !== "exec") {
-    return { command: nodePath(), args: [process.argv[1] ?? ""], env };
-  }
-  const npx = ["npx", "-y", "moodle-agent-mcp"];
-  // On Windows, `npx` is a script: only its shell can start it.
-  const [command = "", ...args] =
-    process.platform === "win32" ? ["cmd", "/c", ...npx] : npx;
-  return { command, args, env };
+  return {
+    command: nodePath(),
+    args: [process.argv[1] ?? ""],
+    env: settingsToGive(isFrench),
+  };
 }
 
 /**

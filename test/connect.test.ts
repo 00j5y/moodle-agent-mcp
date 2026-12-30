@@ -109,17 +109,30 @@ test("what is shown never holds the calendar link", async () => {
   assert.doesNotMatch(said, /CALENDAR_URL|1234567890/);
 });
 
-test("run with npx, the agent runs it with npx too", async () => {
-  const said = await home.run(["connect", "openbot"], "", {
-    npm_command: "exec",
-  });
-  assert.match(
-    said,
-    process.platform === "win32"
-      ? /Command: cmd\n {2}Arguments:\n {4}\/c\n {4}npx\n {4}-y\n {4}moodle-agent-mcp\n/
-      : /Command: npx\n {2}Arguments:\n {4}-y\n {4}moodle-agent-mcp\n/,
-  );
+// Not published: whoever takes the name on npm would have their code run.
+test("run with npx, nothing names a package of npm", async () => {
+  const npx = { npm_command: "exec" };
+  const said = await home.run(["connect"], "", npx);
+  const given = said.split(cli).length - 1;
+  assert.equal(given, 4, "for each agent, and in the command to run next");
+  assert.doesNotMatch(said, /npx|-y\b/);
+  const status = await home.run(["status"], "", npx);
+  assert.ok(status.includes(`node "${cli}" `), status);
+  assert.doesNotMatch(status, /npx/);
 });
+
+for (const name of NAMES) {
+  test(
+    `${name}: run with npx, it is given this program`,
+    withPrograms,
+    async () => {
+      settle(name);
+      await home.run(["connect", name], "y\n", { npm_command: "exec" });
+      const { command, args } = entryOf(name);
+      assert.deepEqual([command, args], [process.execPath, [cli]]);
+    },
+  );
+}
 
 for (const name of NAMES) {
   test(

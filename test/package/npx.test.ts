@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  getDefaultEnvironment,
+  StdioClientTransport,
+} from "@modelcontextprotocol/client/stdio";
 import { Home } from "../agent.ts";
 import { startFakeMoodle } from "../fake-moodle/server.ts";
 import { connect } from "../fake-moodle/signed-in.ts";
@@ -110,6 +113,15 @@ test("the packed package runs with npx from an empty folder", async () => {
     "package.json",
   ]);
 
+  const npx = [
+    npm,
+    "exec",
+    "--yes",
+    `--package=${join(work, filename)}`,
+    "--",
+    "moodle-agent-mcp",
+  ];
+  const cache = { npm_config_cache: join(work, "cache") };
   const moodle = await startFakeMoodle();
   const home = new Home();
   const empty = mkdtempSync(join(work, "empty-"));
@@ -117,16 +129,9 @@ test("the packed package runs with npx from an empty folder", async () => {
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: [
-        npm,
-        "exec",
-        "--yes",
-        `--package=${join(work, filename)}`,
-        "--",
-        "moodle-agent-mcp",
-      ],
+      args: npx,
       cwd: empty,
-      env: { ...home.env, npm_config_cache: join(work, "cache") },
+      env: { ...home.env, ...cache },
       stderr: "inherit",
     }),
   );
@@ -140,6 +145,20 @@ test("the packed package runs with npx from an empty folder", async () => {
       arguments: { course: 2, item: 12 },
     });
     assert.match(JSON.stringify(document.content), /Séance 2 : comètes/);
+    // What an agent is given is this package, not a name to look up on npm.
+    const options = {
+      cwd: empty,
+      env: { ...getDefaultEnvironment(), ...home.env, ...cache },
+      encoding: "utf8",
+    } as const;
+    const told = [...npx, "connect", "openbot"];
+    const said = execFileSync(process.execPath, told, options);
+    const [, program = ""] = /Arguments:\n {4}(.+)\n/.exec(said) ?? [];
+    const real = realpathSync.native(program);
+    assert.ok(real.startsWith(realpathSync.native(work)), said);
+    assert.doesNotMatch(said, /npx -y|-y\n/);
+    const help = execFileSync(process.execPath, [program, "help"], options);
+    assert.match(help, /connect/);
   } finally {
     await client.close();
     await moodle.close();

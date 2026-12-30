@@ -18,11 +18,9 @@ export interface Context {
   isKeyPlaceTold?: boolean;
 }
 
-/** The command to copy: it depends on how this program was started. */
+/** The command to copy: this very program, never a name to look up on npm. */
 export function commandLine(name: string): string {
-  return process.env.npm_command === "exec"
-    ? `npx moodle-agent-mcp ${name}`
-    : `node "${process.argv[1]}" ${name}`;
+  return `node "${process.argv[1]}" ${name}`;
 }
 
 type Change = (secrets: Secrets) => void;
