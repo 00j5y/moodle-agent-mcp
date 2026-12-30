@@ -4,21 +4,32 @@ import { POWERSHELL, type Run, runProgram } from "./keychain.ts";
 /** The module is named, as in the script of the keychain, not searched for. */
 export const LIST = `Import-Module "$PSHOME\\Modules\\CimCmdlets" -ErrorAction SilentlyContinue
 $ErrorActionPreference = 'Stop'
-Get-CimInstance Win32_Process -Property CommandLine | ForEach-Object CommandLine`;
+Get-CimInstance Win32_Process -Property ProcessId, CreationDate, CommandLine | ForEach-Object { "$($_.ProcessId) $(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks }) $($_.CommandLine -replace '\\s', ' ')" }`;
+
+/** A program that is running, as the list shows it. */
+export interface Program {
+  pid: number;
+  /** When it started. Only Windows tells it. */
+  startedAt: string;
+  /** Its path and its arguments. Linux has a `\0` between them. */
+  command: string;
+}
 
 /**
- * The arguments of every program that is running, in one text. Null when the
- * system does not tell. It takes seconds on Windows: ask once for several names.
+ * Every program that is running, one on each line: its number, then its path and
+ * its arguments. Null when the system does not tell. It takes seconds on
+ * Windows: ask once for several names.
  */
 export async function listPrograms(
   platform: NodeJS.Platform = process.platform,
   run: Run = runProgram,
+  timeoutMs?: number,
 ): Promise<string | null> {
   try {
     if (platform === "linux") return listProc() || null;
     const list = await (platform === "win32"
-      ? run(POWERSHELL, ["-NoProfile", "-NonInteractive", "-Command", LIST])
-      : run("/bin/ps", ["-Aww", "-o", "command="]));
+      ? run(POWERSHELL, powershell(LIST), "", timeoutMs)
+      : run("/bin/ps", ["-Aww", "-o", "pid=,command="], "", timeoutMs));
     return list?.code === 0 && list.stdout.trim() ? list.stdout : null;
   } catch {
     return null;
@@ -34,17 +45,104 @@ export function isInUse(name: string, programs: string | null): boolean {
   return programs === null || programs.includes(name);
 }
 
+/** Those whose arguments hold this name. */
+export function programsWith(name: string, programs: string): Program[] {
+  return programs.split(/\r?\n/).flatMap((line) => {
+    const [, pid, startedAt = "", command = ""] =
+      /^ *(\d+) (?:(\d+) )?(.*)$/.exec(line) ?? [];
+    return command.includes(name)
+      ? [{ pid: Number(pid), startedAt, command }]
+      : [];
+  });
+}
+
+/** Older than this, what a system said of a number may be over. */
+const FRESH_MS = 1_000;
+
+/**
+ * Stops these programs by force. The system gives the number of one that has
+ * ended to another: each is looked at again just before, and left alone unless
+ * it is still the same.
+ */
+export async function stopPrograms(
+  programs: Program[],
+  platform: NodeJS.Platform = process.platform,
+  run: Run = runProgram,
+  timeoutMs = 30_000,
+): Promise<void> {
+  if (programs.length === 0) return;
+  // For all of them: a system that does not answer must not take it each time.
+  const limit = Date.now() + timeoutMs;
+  if (platform === "win32") {
+    await run(POWERSHELL, powershell(stopScript(programs)), "", timeoutMs);
+    return;
+  }
+  for (const { pid, command } of programs) {
+    const asked = Date.now();
+    if (asked >= limit) return;
+    const now =
+      platform === "linux"
+        ? commandOf(pid)
+        : await run(
+            "/bin/ps",
+            ["-ww", "-o", "command=", "-p", `${pid}`],
+            "",
+            limit - asked,
+          ).then((answer) => answer?.stdout);
+    // macOS gives its numbers in turn: it takes far longer to come back to one.
+    const isSame = now?.trimEnd() === command.trimEnd();
+    if (!isSame || Date.now() - asked > FRESH_MS) continue;
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // It ended meanwhile.
+    }
+  }
+}
+
+/**
+ * Windows gives a number again at once, but not while somebody holds the program
+ * that had it: hold it, look at when it started, then stop it. The list can
+ * round that time, so one second is allowed: the browser had ended for far longer
+ * when the list was made, and a new program can only have started after it. Only
+ * numbers go into this script.
+ */
+function stopScript(programs: Program[]): string {
+  const given = programs.map(
+    ({ pid, startedAt }) => `'${pid}:${Number(startedAt) ? startedAt : 0}'`,
+  );
+  return `foreach ($one in ${given.join(", ")}) {
+  $id, $ticks = $one -split ':'
+  try {
+    $program = [Diagnostics.Process]::GetProcessById([int]$id)
+    $null = $program.Handle
+    if ([Math]::Abs($program.StartTime.ToUniversalTime().Ticks - [long]$ticks) -lt 10000000) { $program.Kill() }
+  } catch { }
+}`;
+}
+
+function powershell(script: string): string[] {
+  return ["-NoProfile", "-NonInteractive", "-Command", script];
+}
+
 /** Every Linux has it, even without `ps`. */
 function listProc(): string {
   return readdirSync("/proc")
     .filter((pid) => /^\d+$/.test(pid))
-    .map((pid) => {
-      try {
-        return readFileSync(`/proc/${pid}/cmdline`, "utf8");
-      } catch {
-        return ""; // It ended meanwhile.
-      }
+    .flatMap((pid) => {
+      const command = commandOf(Number(pid));
+      return command ? [`${pid} ${command}`] : [];
     })
-    .join("\n")
-    .trim();
+    .join("\n");
+}
+
+/** Empty when it has ended. A program of the system itself has none. */
+export function commandOf(pid: number): string {
+  try {
+    const command = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+    // The end of each argument tells an option from a text that looks like one.
+    return command.replace(/\s/g, " ").replace(/\0+$/, "").trim();
+  } catch {
+    return "";
+  }
 }

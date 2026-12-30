@@ -25,7 +25,9 @@ test("a request that fails is told, and never sent again by itself", async () =>
   for (const [code, fault] of faults) {
     // Only the first request fails: another one would hide it.
     moodle.addFault({ path: link.pathname, times: 1, ...fault });
-    await assert.rejects(get(link, { timeoutMs: 1_000 }), { code });
+    // Short for the wait only: a slow computer could take a cut for one.
+    const timeoutMs = fault.delayMs && 1_000;
+    await assert.rejects(get(link, { timeoutMs }), { code });
     assert.equal(moodle.requests.length, 1, JSON.stringify(fault));
     assert.equal((await get(link)).status, 200, "the next one works");
     moodle.requests.length = 0;

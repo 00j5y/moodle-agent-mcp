@@ -48,6 +48,7 @@ export type ProblemCode =
   | "signInTimeout"
   | "cookieNotEnough"
   | "cancelled"
+  | "signedOutMeanwhile"
   | "badUsage"
   | "secretInArguments"
   | "secretMissing"

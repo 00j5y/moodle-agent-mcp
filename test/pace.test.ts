@@ -88,7 +88,9 @@ test("an agent that stopped in the middle does not block the others", async () =
   assert.equal(await next(), "mine");
 });
 
-test("answers are kept for a while, never a failure, and not too many", async () => {
+test("answers are kept for a while, never a failure, and not too many", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
   let count = 0;
   const read = async () => ++count;
   const memory = new Memory(2, 100);
@@ -106,7 +108,8 @@ test("answers are kept for a while, never a failure, and not too many", async ()
   assert.equal(await memory.get("a", read), 1);
   await memory.get("c", read);
   assert.equal(memory.peek("b"), undefined, "the least used goes first");
+  now = 100;
   assert.equal(await memory.peek("a"), 1);
-  await sleep(120);
+  now = 101;
   assert.equal(memory.peek("a"), undefined);
 });

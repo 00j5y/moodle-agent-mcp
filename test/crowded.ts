@@ -80,7 +80,8 @@ for (const _ of [1, 2]) {
 const giveBack = useEverything(2);
 const address = new URL("https://moodle.example.org");
 const ignore = () => {};
-const asked = Browser.open(folder, address, { left: ignore, older: ignore });
+const told = { slow: ignore, left: ignore, older: ignore };
+const asked = Browser.open(folder, address, told);
 const opening = asked.catch((error) => error);
 await turn();
 giveBack();

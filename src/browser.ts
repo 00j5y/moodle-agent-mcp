@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { EventEmitter, once } from "node:events";
 import {
   existsSync,
@@ -8,18 +9,27 @@ import {
   realpathSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type Run, runProgram } from "./keychain.ts";
 import { createPrivately, fileProblem } from "./private-file.ts";
 import { Problem } from "./problem.ts";
-import { isInUse, listPrograms } from "./programs.ts";
+import {
+  commandOf,
+  isInUse,
+  listPrograms,
+  programsWith,
+  stopPrograms,
+} from "./programs.ts";
 import { environmentForOthers } from "./settings.ts";
 
 const ANSWER_MS = 30_000;
+/** What the browser has to end by itself, then its other programs. */
 const CLOSING_MS = 5_000;
 const HELD_MS = 3_000;
+/** All of it, stops by force and erasing included. `slow` promises the rest. */
+const CLOSED_MS = CLOSING_MS + 30_000;
 const PROFILE = /^browser-(\d+)-/;
 
 export interface Page {
@@ -34,11 +44,31 @@ export interface BrowserCookie {
   domain: string;
 }
 
-/** Told the temporary profiles that could not be erased. */
+/** Told how the browser goes away. */
 export interface LeftBehind {
+  /** It does not end by itself: closing it takes 30 seconds more at most. */
+  slow(): void;
+  /** These two: the temporary profiles that could not be erased. */
   left(profile: string): void;
   older(profile: string): void;
 }
+
+/** How a browser went away. */
+export interface Closing {
+  profile: string;
+  /** How long the browser took to end, then its other programs. */
+  browserMs: number;
+  othersMs: number;
+  wasStopped: boolean;
+  /** What was still there after the usual time, then what was stopped. */
+  late: string[];
+  stopped: string[];
+  isErased: boolean;
+}
+
+/** Nothing listens to it but the tests: they show it for a computer out of reach. */
+export const CLOSINGS = "moodle-agent-mcp:browser-closed";
+const closings = channel(CLOSINGS);
 
 /**
  * A window of a browser that is already installed. It is driven through a pipe
@@ -49,23 +79,29 @@ export class Browser extends EventEmitter {
   /** Goes up each time something happens in the window. */
   changes = 0;
   readonly #process: ChildProcess;
+  readonly #program: string;
   readonly #profile: string;
-  readonly #left: (profile: string) => void;
+  readonly #told: Omit<LeftBehind, "older">;
   readonly #pages = new Map<string, URL | null>();
   readonly #waiting = new Map<number, (answer: Message | null) => void>();
   readonly #startedAt = Date.now();
   #lastId = 0;
   #hadPage = false;
+  /** How the command lines of its other programs start. */
+  #helpers: string[] = [];
+  #closing: Promise<void> | undefined;
 
   private constructor(
     child: ChildProcess,
+    program: string,
     profile: string,
-    left: (profile: string) => void,
+    told: Omit<LeftBehind, "older">,
   ) {
     super();
     this.#process = child;
+    this.#program = program;
     this.#profile = profile;
-    this.#left = left;
+    this.#told = told;
     // The exit is what matters, however it comes.
     child.on("error", () => this.#stopped());
     child.on("exit", () => this.#stopped());
@@ -94,7 +130,7 @@ export class Browser extends EventEmitter {
   static async open(
     folder: string,
     address: URL,
-    { left, older }: LeftBehind,
+    { older, ...told }: LeftBehind,
   ): Promise<Browser> {
     const program = findBrowser();
     if (
@@ -114,7 +150,7 @@ export class Browser extends EventEmitter {
       },
       stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
     });
-    const browser = new Browser(child, profile, left);
+    const browser = new Browser(child, program, profile, told);
     try {
       await browser.#start(address);
       return browser;
@@ -133,6 +169,7 @@ export class Browser extends EventEmitter {
         throw this.#failedAt("first page");
       });
     }
+    this.#helpers = helpersOf(this.#program, this.#profile);
     // Not in the arguments of the browser: other users could read them. The
     // answer comes with the page: a slow site must not look like a failure.
     const [page] = this.pages();
@@ -167,23 +204,107 @@ export class Browser extends EventEmitter {
     return cookies as BrowserCookie[];
   }
 
-  /** Closes the window and erases everything the browser wrote. */
-  async close(): Promise<void> {
-    const child = this.#process;
-    if (child.pid !== undefined) {
-      const isRunning = () =>
-        child.exitCode === null && child.signalCode === null;
-      if (isRunning()) {
-        const exit = once(child, "exit");
-        this.#send("Browser.close").catch(() => {});
-        await Promise.race([exit, sleep(CLOSING_MS, null, { ref: false })]);
-        if (isRunning()) {
-          child.kill("SIGKILL");
-          await exit;
-        }
-      }
+  /**
+   * Closes the window and erases everything the browser wrote. What does not end
+   * by itself is stopped by force. Takes 35 seconds at most.
+   */
+  close(): Promise<void> {
+    this.#closing ??= this.#close();
+    return this.#closing;
+  }
+
+  async #close(): Promise<void> {
+    const started = Date.now();
+    const limit = started + CLOSED_MS;
+    // The first page may never have come.
+    if (this.#helpers.length === 0) {
+      this.#helpers = helpersOf(this.#program, this.#profile);
     }
-    if (!(await eraseOnceUnused(this.#profile))) this.#left(this.#profile);
+    const wasStopped = await this.#endBrowser();
+    const ended = Date.now();
+    const result = await this.#eraseOnceUnused(limit, () => {
+      if (!wasStopped) this.#told.slow();
+    });
+    const closing: Closing = {
+      profile: this.#profile,
+      browserMs: ended - started,
+      othersMs: Date.now() - ended,
+      wasStopped,
+      ...result,
+    };
+    closings.publish(closing);
+    if (!result.isErased) this.#told.left(this.#profile);
+  }
+
+  /** Whether it had to be stopped by force. */
+  async #endBrowser(): Promise<boolean> {
+    const child = this.#process;
+    const isRunning = () =>
+      child.pid !== undefined &&
+      child.exitCode === null &&
+      child.signalCode === null;
+    if (!isRunning()) return false;
+    const exit = once(child, "exit");
+    const patience = () => sleep(CLOSING_MS, null, { ref: false });
+    this.#send("Browser.close").catch(() => {});
+    await Promise.race([exit, patience()]);
+    if (!isRunning()) return false;
+    this.#told.slow();
+    child.kill("SIGKILL");
+    // Even so, a program can be held by its system.
+    await Promise.race([exit, patience()]);
+    return true;
+  }
+
+  /**
+   * The other programs of a browser can end after it, and write until then: a
+   * profile erased too early comes back. They end when they see that it has, the
+   * one that saves crashes after all the others. One that is stuck never does,
+   * and those that wait for it neither: past the usual time, they are stopped.
+   * Any other program that has this profile in its arguments is left alone, and
+   * the profile with it: it can be the usual browser of the user. The main one of
+   * this window needs no such search: it was stopped as the one that was started.
+   * A script can stand between the two: it then ends once the others have.
+   */
+  async #eraseOnceUnused(limit: number, slow: () => void) {
+    const name = basename(this.#profile);
+    // Browsers can follow the links that lead to it.
+    const profiles = [this.#profile, realPathOf(this.#profile)];
+    const patience = Date.now() + CLOSING_MS;
+    let grace = 0;
+    const late = new Set<string>();
+    const stopped = new Set<string>();
+    let isErased = false;
+    while (true) {
+      const isLate = Date.now() > patience;
+      const timeLeft = () => Math.max(limit - HELD_MS - Date.now(), 1);
+      const list = await listPrograms(undefined, undefined, timeLeft());
+      if (!isInUse(name, list)) {
+        isErased = await removeProfile(this.#profile);
+        break;
+      }
+      if (isLate) {
+        const programs = programsWith(name, list ?? "");
+        const own = programs.filter(({ command }) =>
+          isHelper(command, this.#helpers, profiles),
+        );
+        if (stopped.size === 0) {
+          for (const program of programs) {
+            late.add(own.includes(program) ? describe(program) : "another");
+          }
+          if (own.length > 0) slow();
+        }
+        if (timeLeft() === 1) break;
+        if (own.length === 0 && Date.now() > grace) break;
+        for (const program of own) stopped.add(describe(program));
+        await stopPrograms(own, undefined, undefined, timeLeft()).catch(
+          () => {},
+        );
+        if (own.length > 0) grace = Date.now() + HELD_MS;
+      }
+      await sleep(100);
+    }
+    return { late: [...late], stopped: [...stopped], isErased };
   }
 
   async #onPage(targetId: string, method: string, params: object) {
@@ -294,20 +415,99 @@ function newProfile(folder: string): string {
 }
 
 /**
- * The other programs of a browser can end after it, and write until then: a
- * profile erased too early comes back. False when it stays.
+ * How the command lines of the other programs of a browser start, up to what its
+ * main program cannot have at this place, whatever it is given. Empty when it is
+ * not certain: none of them is then stopped by force.
  */
-async function eraseOnceUnused(profile: string): Promise<boolean> {
-  const limit = Date.now() + CLOSING_MS;
-  while (true) {
-    // Looking can be long too: what it saw may be over when it answers.
-    const isLast = Date.now() > limit;
-    if (!isInUse(basename(profile), await listPrograms())) {
-      return removeProfile(profile);
+export function helpersOf(
+  program: string,
+  profile: string,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  try {
+    if (platform === "linux") {
+      // What was started is often a script, or another program that starts the
+      // browser. Only the browser itself writes its number in its profile.
+      const pid = browserOf(profile) ?? Number.NaN;
+      if (!commandOf(pid).includes(basename(profile))) return [];
+      const path = readlinkSync(`/proc/${pid}/exe`);
+      return [
+        // A browser that is given a type first is not a main one.
+        `${path} --type=`,
+        // The ones that save crashes, in Chrome and Edge.
+        `${join(dirname(path), "chrome_crashpad_handler")} `,
+        `${join(dirname(path), "msedge_crashpad_handler")} `,
+      ];
     }
-    if (isLast) return false;
-    await sleep(100);
+    const paths = [program, realpathSync.native(program)];
+    if (platform === "win32") return paths.map((path) => `${path} --type=`);
+    // On macOS, they have programs of their own, away from the main one.
+    return paths.flatMap((path) => {
+      const [application] = /^\/.*?\.app\//.exec(path) ?? [];
+      return application ? [`${application}Contents/Frameworks/`] : [];
+    });
+  } catch {
+    return [];
   }
+}
+
+/**
+ * Whether this is certainly one of these other programs, and one that uses this
+ * profile. Its path alone does not tell: the usual browser of the user can have
+ * the same, and anything in its arguments. macOS does not show where each one
+ * ends, nor does Linux once a browser has written them again: only a text made
+ * for it could then pass for an option, so two profiles are one too many.
+ */
+export function isHelper(
+  command: string,
+  helpers: string[],
+  profiles: string[],
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const isWindows = platform === "win32";
+  const given = comparable(isWindows ? separated(command) : command, platform);
+  const line = given.replaceAll("\0", " ");
+  const isKnown = (start: string) =>
+    line.startsWith(comparable(start, platform));
+  if (!helpers.some(isKnown)) return false;
+  const end = given.includes("\0") ? "\0" : " ";
+  const text = `${given}${end}`;
+  const [, used, another] = text.split(`${end}--user-data-dir=`);
+  if (another !== undefined) return false;
+  return profiles.some((profile) => {
+    const path = comparable(profile, platform);
+    // The ones that save crashes only name a folder in it.
+    return used === undefined
+      ? text.includes(`${end}--database=${path}${isWindows ? "\\" : "/"}`)
+      : used.startsWith(`${path}${end}`);
+  });
+}
+
+/** Ends each argument as Linux does. A quote after a backslash is a text. */
+function separated(command: string): string {
+  return command
+    .replace(/(?<!\\)(?:\\\\)*\\"/g, "?")
+    .replace(/"([^"]*)"|\s+/g, (_, quoted?: string) => quoted ?? "\0");
+}
+
+/** PowerShell writes accents in another encoding. The list has no line break. */
+function comparable(text: string, platform: NodeJS.Platform): string {
+  const shown = text.replace(/\s/g, " ").replace(/[^\0-~]/g, "?");
+  return platform === "win32" ? shown.toLowerCase() : shown;
+}
+
+function realPathOf(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/** What it does in the browser, without any path. */
+function describe({ command }: { command: string }): string {
+  const [, type] = /\W--type=([\w-]+)/.exec(command) ?? [];
+  return type ?? (/\W--database=/.test(command) ? "crashpad-handler" : "main");
 }
 
 /**
@@ -378,7 +578,7 @@ function isAlive(pid: number): boolean {
 }
 
 /** Only browsers that can be driven through a pipe. Downloads nothing. */
-function findBrowser(): string {
+export function findBrowser(): string {
   const chosen = process.env.MOODLE_AGENT_BROWSER?.trim();
   const found = (chosen ? [chosen] : knownBrowsers()).find(isUsable);
   if (!found) throw new Problem("browserMissing");

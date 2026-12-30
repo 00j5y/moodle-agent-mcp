@@ -123,7 +123,7 @@ async function calendar(context: Context): Promise<void> {
   if (given.length > 0) throw new Problem("secretInArguments");
   let result = "";
   let id = "";
-  await keep(context, async () => {
+  await keep(context, async (save) => {
     const secret = await askSecret(messages.askCalendar);
     const link = new CalendarLink(secret);
     id = link.id;
@@ -136,9 +136,9 @@ async function calendar(context: Context): Promise<void> {
     } catch (error) {
       result = messages.savedUnchecked(passing(messages, error));
     }
-    return (secrets) => {
+    await save((secrets) => {
       secrets.calendar = secret;
-    };
+    });
   });
   if (existsSync(paths.dataFile)) {
     await Store.use(paths.dataFile, (store) => store.forgetFailure(id));
@@ -153,20 +153,27 @@ async function calendar(context: Context): Promise<void> {
 async function signin(context: Context): Promise<void> {
   const { messages, connections, paths, say } = context;
   const site = await chooseSite(context, "session");
-  await keep(context, async () => {
-    const cookies = await untilCancelled((signal) =>
+  await keep(context, async (save) => {
+    await untilCancelled((signal) =>
       signIn(site, paths.folder, signal, {
         opened: () => say(messages.signInOpens(site.host)),
+        accepted: (cookies) => {
+          const now = Date.now();
+          return save((secrets) => {
+            const health = healthy(now);
+            const signedIn = { cookies, signedInAt: now, health };
+            secrets.session = { site: site.url, ...signedIn };
+          });
+        },
+        slow: () => say(messages.browserSlow),
         left: (profile) => say(messages.browserLeft(profile)),
         older: (profile) => say(messages.olderBrowserLeft(profile)),
       }),
     );
-    const now = Date.now();
-    return (secrets) => {
-      const health = healthy(now);
-      secrets.session = { site: site.url, cookies, signedInAt: now, health };
-    };
   });
+  // The browser can take a while to close, and the user sign out meanwhile.
+  const { session } = await connections.vault.read();
+  if (session?.site !== site.url) throw new Problem("signedOutMeanwhile");
   say(messages.signedIn);
   await sayWhereKeyIs(context, connections.vault);
 }
@@ -175,7 +182,7 @@ async function key(context: Context): Promise<void> {
   const { messages, connections, say } = context;
   const site = await chooseSite(context, "key");
   let result = messages.keySaved;
-  await keep(context, async () => {
+  await keep(context, async (save) => {
     const token = await askSecret(messages.askKey);
     if (!/^[A-Za-z0-9]{16,128}$/.test(token)) throw new Problem("badKey");
     const health = healthy(Date.now());
@@ -185,9 +192,9 @@ async function key(context: Context): Promise<void> {
       health.okAt = null;
       health.problem = { code: problem.code, detail: problem.detail };
     }
-    return (secrets) => {
+    await save((secrets) => {
       secrets.key = { site: site.url, token, health };
-    };
+    });
   });
   say(result);
   await sayWhereKeyIs(context, connections.vault);
@@ -261,7 +268,7 @@ async function addDestination(
   // It may be refused: before asking for anything.
   readReminderSettings(paths.settingsFile);
   say(messages.whatLeaves(name));
-  await keep(context, async () => {
+  await keep(context, async (save) => {
     const answers = await askEach(
       fields.map(({ name, isShown = false, accept }) => ({
         text: messages.askField(name, isShown),
@@ -275,12 +282,12 @@ async function addDestination(
     for (const [index, field] of fields.entries()) {
       values[field.name] = answers[index] ?? "";
     }
-    return (secrets) => {
+    await save((secrets) => {
       secrets.destinations = {
         ...secrets.destinations,
         [name]: values as Record<string, string>,
       };
-    };
+    });
   });
   const { destinations } = readReminderSettings(paths.settingsFile);
   changeReminderSettings(paths.settingsFile, {
@@ -551,19 +558,23 @@ async function signout(context: Context): Promise<void> {
   }
 }
 
+type Change = (secrets: Secrets) => void;
+
 /**
- * Checks that the vault works before asking the user for anything, then puts
- * there what `obtain` got. Leaves no empty vault behind if it got nothing.
+ * Checks that the vault works before asking the user for anything, then lets
+ * `obtain` save there what it got. Leaves no empty vault behind if it got
+ * nothing.
  */
 async function keep(
   { connections: { vault }, place }: Context,
-  obtain: () => Promise<(secrets: Secrets) => void>,
+  obtain: (save: (change: Change) => Promise<void>) => Promise<void>,
 ): Promise<void> {
   const isNew = await vault.prepare(place);
   try {
-    const change = await obtain();
-    // Another command may have erased the vault meanwhile.
-    while (!(await vault.update(change))) await vault.prepare(place);
+    await obtain(async (change) => {
+      // Another command may have erased the vault meanwhile.
+      while (!(await vault.update(change))) await vault.prepare(place);
+    });
   } catch (error) {
     // The first trouble is the one to tell; an empty vault does no harm.
     if (isNew) await vault.discardIfEmpty().catch(() => {});
