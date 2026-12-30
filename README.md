@@ -178,6 +178,7 @@ What to expect:
 
 - After a computer was off, you get one reminder for each deadline still to come, and none for those that are over. Several leave together, in one message.
 - When a date moves, the reminders follow it.
+- A reminder gives the title, the course and the date, not the description. When a text is too long to be shown whole, the answer says that it is cut and where to read the rest.
 - The first time, the dates already there are not announced as new.
 - When Moodle does not answer, the known dates are used, and the message says how old they are.
 - When a message does not leave, it is tried again 5 times over about 5 hours, then with the next piece of news. `status` says so.

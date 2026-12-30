@@ -179,6 +179,7 @@ Pour l'instant, elles ne savent envoyer que vers `terminal`, la fenêtre où ell
 
 - Après un arrêt de l'ordinateur, tu reçois un seul rappel par échéance encore à venir, et aucun pour celles qui sont passées. S'il y en a plusieurs, ils partent ensemble, dans un seul message.
 - Quand une date change, les rappels la suivent.
+- Un rappel donne le titre, le cours et la date, pas la description. Quand un texte est trop long pour être montré en entier, la réponse dit qu'il est coupé et où lire la suite.
 - La première fois, les dates déjà présentes ne sont pas annoncées comme nouvelles.
 - Quand Moodle ne répond pas, les dates connues servent, et le message dit leur âge.
 - Quand un message ne part pas, il est réessayé 5 fois en 5 heures environ, puis avec la prochaine nouveauté. `status` le dit.
