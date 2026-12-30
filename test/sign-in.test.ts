@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -11,17 +12,26 @@ import { signIn } from "../src/sign-in.ts";
 import { MoodleSite } from "../src/site.ts";
 import { cli, type Home } from "./agent.ts";
 import {
+  browserGone,
   browserOf,
   dataOf,
   KEY_PLACE,
   onDesktop,
   PASSWORD,
+  profileFolders,
   profiles,
+  terminal,
   trial,
 } from "./desktop.ts";
 import type { FakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
-import { isListening, onRealSystem, running, until } from "./system.ts";
+import {
+  isListening,
+  onRealSystem,
+  running,
+  secondsSince,
+  until,
+} from "./system.ts";
 
 const isLinux = process.platform === "linux";
 
@@ -32,16 +42,6 @@ function assertNothingLeaked(moodle: FakeMoodle, home: Home, said: string) {
     assert.deepEqual(leaked(secrets, readFileSync(path)), [], path);
   }
 }
-
-/** The temporary profiles of the browser, even empty. */
-const profileFolders = (home: Home) =>
-  readdirSync(home.folder, { recursive: true, encoding: "utf8" })
-    .filter((path) => /(^|[\\/])browser-\d+-[^\\/]+$/.test(path))
-    .map((path) => join(home.folder, path));
-
-/** It goes away by itself when the program that drives it is no more. */
-const browserGone = (home: Home) =>
-  until(async () => (await browserOf(home)).length === 0, "the browser");
 
 /** The sign-on service has given others to the same address. */
 function assertOnlySessionSent(moodle: FakeMoodle) {
@@ -106,7 +106,11 @@ const directly = (
     new MoodleSite(moodle.url),
     dataOf(home),
     cancelled,
-    () => {},
+    {
+      opened: () => {},
+      left: (profile) => assert.fail(profile),
+      older: (profile) => assert.fail(profile),
+    },
     timeoutMs,
   );
 
@@ -365,6 +369,14 @@ test("signing in with a browser", {
 
 test("without a browser that works, says it and changes nothing", (t) =>
   trial(t, async (moodle, home) => {
+    home.env = terminal(home);
+    const times: string[] = [];
+    const refused = async (env: NodeJS.ProcessEnv) => {
+      const asked = Date.now();
+      const said = await home.fail(["signin", moodle.url], "", env);
+      times.push(secondsSince(asked));
+      return said;
+    };
     await home.run(["calendar", "--key-file"], moodle.calendarUrl);
     const vault = readFileSync(home.file("vault.db"));
     // It starts, then refuses what a browser would accept.
@@ -380,26 +392,35 @@ test("without a browser that works, says it and changes nothing", (t) =>
       trials.push([{ MOODLE_AGENT_BROWSER: process.execPath }, /no screen/]);
     }
     for (const [env, expected] of trials) {
-      const said = await home.fail(["signin", moodle.url], "", env);
+      const said = await refused(env);
       assert.match(said, expected);
       assert.match(said, /The calendar works without signing in/);
       assert.deepEqual(profiles(home), []);
     }
     // What a sign-in stopped by force left goes away with the next one.
     const folder = dirname(home.file("vault.db"));
-    for (const pid of [99_999_999, process.pid]) {
-      const profile = join(folder, `browser-${pid}-left`);
+    const left = (pid: number) =>
+      join(folder, `browser-${pid}-${randomUUID()}`);
+    const ours = left(process.pid);
+    const ended = left(99_999_999);
+    for (const profile of [ended, ours]) {
       mkdirSync(profile);
       writeFileSync(join(profile, "file"), "");
     }
-    await home.fail(["signin", moodle.url], "", failing);
+    const said = await refused(failing);
+    assert.match(said, /An earlier sign-in.* could not be erased/);
+    assert.ok(said.includes(ours), "names the one that stays");
+    assert.ok(!said.includes(ended), "and no other");
     assert.deepEqual(
       profiles(home),
-      [join(folder, `browser-${process.pid}-left`, "file")],
+      [join(ours, "file")],
       "the one of a program that still runs is left alone",
     );
+    // Signing out would rightly refuse it too, as long as this test runs.
+    rmSync(ours, { recursive: true });
     assert.deepEqual(readFileSync(home.file("vault.db")), vault);
     assert.match(await home.ask("upcoming_deadlines"), /carte du ciel/);
+    t.diagnostic(`signing in: ${times.join(", ")}`);
   }));
 
 test("a browser from Snap cannot be used: it does not see our folder", () => {

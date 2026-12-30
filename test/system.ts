@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { LIST } from "../src/programs.ts";
 
 const execute = promisify(execFile);
 const ENDING_MS = 10_000;
@@ -17,33 +18,49 @@ export const onRealSystem = {
 /** What a system shows to every program about another one. */
 export interface Running {
   pid: number;
+  /** The program that started it. */
+  parent: number;
   arguments: string;
 }
 
 /** The programs whose arguments hold one of these texts, on every system. */
 export async function running(...texts: string[]): Promise<Running[]> {
-  const all = process.platform === "win32" ? await onWindows() : await onUnix();
-  return all.filter((program) =>
+  return (await everything()).filter((program) =>
     texts.some((text) => program.arguments.includes(text)),
   );
 }
 
+/** The programs that this one has started and that have not ended. */
+export async function startedBy(pid: number): Promise<Running[]> {
+  return (await everything()).filter(({ parent }) => parent === pid);
+}
+
+function everything(): Promise<Running[]> {
+  return process.platform === "win32" ? onWindows() : onUnix();
+}
+
 async function onUnix(): Promise<Running[]> {
-  const list = await ask("ps", ["-Aww", "-o", "pid=,command="]);
+  const list = await ask("ps", ["-Aww", "-o", "pid=,ppid=,command="]);
   return list.split("\n").map((line) => {
-    const [, pid, given = ""] = /^\s*(\d+) (.*)$/.exec(line) ?? [];
-    return { pid: Number(pid), arguments: given };
+    const [, pid, parent, given = ""] =
+      /^\s*(\d+)\s+(\d+) (.*)$/.exec(line) ?? [];
+    return { pid: Number(pid), parent: Number(parent), arguments: given };
   });
 }
 
 async function onWindows(): Promise<Running[]> {
-  const list: { ProcessId: number; CommandLine: string | null }[] = JSON.parse(
+  const list: {
+    ProcessId: number;
+    ParentProcessId: number;
+    CommandLine: string | null;
+  }[] = JSON.parse(
     await powershell(
-      "Get-CimInstance Win32_Process -Property ProcessId, CommandLine | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress",
+      "Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CommandLine | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress",
     ),
   );
-  return list.map(({ ProcessId, CommandLine }) => ({
+  return list.map(({ ProcessId, ParentProcessId, CommandLine }) => ({
     pid: ProcessId,
+    parent: ParentProcessId,
     arguments: CommandLine ?? "",
   }));
 }
@@ -62,6 +79,44 @@ export const POWERSHELL = join(
   process.env.SystemRoot ?? "C:\\Windows",
   "System32\\WindowsPowerShell\\v1.0\\powershell.exe",
 );
+
+/**
+ * How long PowerShell takes to start, then to start and do this, for a program
+ * that has this environment: what is slow on a computer out of reach. Tells it
+ * within `limitMs`, even when PowerShell never answers.
+ */
+export async function timesOfPowershell(
+  env: NodeJS.ProcessEnv,
+  what = "the list",
+  script = LIST,
+  limitMs = 100_000,
+  program = POWERSHELL,
+) {
+  const over = Date.now() + limitMs;
+  const time = async (script: string, timeout: number) => {
+    const started = Date.now();
+    const args = ["-NoProfile", "-NonInteractive", "-Command", script];
+    const end = await execute(program, args, {
+      env,
+      // Zero would be no limit at all.
+      timeout: Math.max(Math.round(timeout), 1_000),
+      killSignal: "SIGKILL",
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+    }).then(
+      () => "",
+      ({ code, killed }) => (killed ? " (stopped)" : ` (failed: ${code})`),
+    );
+    return `${secondsSince(started)}${end}`;
+  };
+  // One after the other: together, each would slow the other down.
+  const start = await time("exit 0", limitMs / 2);
+  const all = await time(script, over - Date.now());
+  return `PowerShell alone: ${start}, with ${what}: ${all}`;
+}
+
+export const secondsSince = (started: number) =>
+  `${((Date.now() - started) / 1000).toFixed(1)} s`;
 
 function powershell(script: string): Promise<string> {
   const args = ["-NoProfile", "-NonInteractive", "-Command", script];
@@ -105,23 +160,27 @@ export async function until(
 }
 
 /**
- * Cleans up whatever happens. The first failure is the one to tell: another
- * one while cleaning up is only reported.
+ * Cleans up whatever happens, each step even when another one fails: a server
+ * left open would keep the tests from ending. The first failure is the one to
+ * tell: those that come after it are only reported.
  */
 export async function withCleanup<T>(
   run: () => Promise<T>,
-  cleanUp: () => Promise<void>,
+  cleanUp: (() => unknown)[],
   report: (text: string) => void,
 ): Promise<T> {
-  let result: T;
-  try {
-    result = await run();
-  } catch (error) {
-    await cleanUp().catch((second) => report(`then, cleaning up: ${second}`));
-    throw error;
+  const [result] = await Promise.allSettled([run()]);
+  const failures = result.status === "rejected" ? [result.reason] : [];
+  for (const step of cleanUp) {
+    try {
+      await step();
+    } catch (error) {
+      if (failures.length > 0) report(`then, cleaning up: ${error}`);
+      failures.push(error);
+    }
   }
-  await cleanUp();
-  return result;
+  if (result.status === "rejected" || failures.length > 0) throw failures[0];
+  return result.value;
 }
 
 /** Whether a program waits for connections on the network. Linux only. */

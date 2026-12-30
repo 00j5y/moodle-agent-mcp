@@ -8,29 +8,20 @@ import type {
   Section,
   Way,
 } from "./course-model.ts";
-import {
-  isNotice,
-  numberIn,
-  readAssignment,
-  readCourse,
-  readFolder,
-  readPage,
-  readProfile,
-  readResource,
-} from "./course-page.ts";
-import { type HtmlNode, parseHtml } from "./html.ts";
 import { DOWNLOAD } from "./http.ts";
-import { addressOf, fileAt } from "./moodle-file.ts";
+import { addressOf, fileAt, numberIn } from "./moodle-file.ts";
 import type { Pace } from "./pace.ts";
+import { readMoodle } from "./page-reader.ts";
 import { Problem } from "./problem.ts";
-import { ask, isForVisitors, type Reply } from "./session.ts";
+import { ask, isForVisitors, OWN_PAGE, type Reply } from "./session.ts";
 import type { MoodleSite } from "./site.ts";
 import type { Session } from "./vault.ts";
 
 const MAX_REDIRECTS = 3;
+const KINDS = ["resource", "page", "folder", "assign"] as const;
 const ITEM_PAGE = /^\/mod\/([a-z][a-z0-9_]*)\/view\.php$/;
 
-type Page = { nodes: HtmlNode[] } | { next: URL };
+type Page = { html: string } | { next: URL };
 
 /** Reads the pages that the user would open in a browser. */
 export class SessionWay implements Way {
@@ -53,9 +44,8 @@ export class SessionWay implements Way {
 
   async courses(): Promise<Course[]> {
     const page = await this.#open("/user/profile.php", { showallcourses: 1 });
-    const courses = "nodes" in page && readProfile(page.nodes, this.#site);
-    if (!courses) throw new Problem("pageUnknown");
-    return courses;
+    if ("next" in page) throw new Problem("pageUnknown");
+    return readMoodle("profile", this.#site, page.html);
   }
 
   async content(course: number, section?: number): Promise<Section[]> {
@@ -64,9 +54,7 @@ export class SessionWay implements Way {
       ...(section !== undefined && { section }),
     });
     if ("next" in page) return [this.#onlyItem(page.next)];
-    const sections = readCourse(page.nodes, this.#site);
-    if (sections) return sections;
-    throw new Problem(isNotice(page.nodes) ? "notAllowed" : "pageUnknown");
+    return readMoodle("course", this.#site, page.html);
   }
 
   /** Some courses are a single activity, and lead straight to it. */
@@ -103,13 +91,8 @@ export class SessionWay implements Way {
     if (type === "label") return { text, dates, files: [] };
     // Some folders show their files on the page of the course.
     if (files) return { text: "", dates, files };
-    const read = {
-      resource: readResource,
-      page: readPage,
-      folder: readFolder,
-      assign: readAssignment,
-    }[type];
-    if (!read) throw new Problem("unexpected");
+    const kind = KINDS.find((kind) => kind === type);
+    if (!kind) throw new Problem("unexpected");
     const page = await this.#open(`/mod/${type}/view.php`, { id });
     if ("next" in page) {
       const file = fileAt(this.#site, type, page.next.href);
@@ -117,16 +100,14 @@ export class SessionWay implements Way {
       // Back to the course: the item is not open to this account.
       throw new Problem("notAllowed");
     }
-    const opened = read(page.nodes, this.#site);
-    if (opened) return opened;
-    throw new Problem(isNotice(page.nodes) ? "notAllowed" : "pageUnknown");
+    return readMoodle(kind, this.#site, page.html);
   }
 
   async download(file: MoodleFile): Promise<Buffer | FileRefusal> {
     const url = addressOf(this.#site, file);
     try {
       const { next, body, contentType } = await this.#get(url, DOWNLOAD);
-      if (next) return "external";
+      if (next) return "redirected";
       if (contentType === "text/html" && isForVisitors(body)) {
         await this.#checkSession();
       }
@@ -134,7 +115,8 @@ export class SessionWay implements Way {
     } catch (error) {
       const { code, detail } = error as Partial<Problem>;
       if (code === "tooBig") return "tooBig";
-      if (code === "notAllowed" && detail === "elsewhere") return "external";
+      if (code === "notAllowed" && detail === "external") return detail;
+      if (code === "notAllowed" && detail === "redirected") return detail;
       throw error;
     }
   }
@@ -152,7 +134,7 @@ export class SessionWay implements Way {
           await this.#checkSession();
           throw new Problem("notAllowed");
         }
-        return { nodes: parseHtml(body.toString()) };
+        return { html: `${body}` };
       }
       if (next.href !== url.href) return { next };
     }
@@ -174,7 +156,8 @@ export class SessionWay implements Way {
       if (code !== "sessionExpired") throw error;
       // Or only this page leads elsewhere: Moodle's dashboard tells.
       await this.#checkSession();
-      throw new Problem("notAllowed", "elsewhere");
+      const isHere = detail === OWN_PAGE;
+      throw new Problem("notAllowed", isHere ? "redirected" : "external");
     }
   }
 

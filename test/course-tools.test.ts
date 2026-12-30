@@ -124,11 +124,34 @@ test("a secret that a course repeats is not shown", async () => {
   const [course] = moodle.courses;
   assert.ok(course && secrets.every(({ length }) => length >= 16));
   course.fullName = `Astronomie ${secrets.join(" ")}`;
+  // Around the limit of a summary, and all along a page of several parts.
+  const [first, second] = course.sections;
+  const page = second?.items.find(({ id }) => id === 15);
+  assert.ok(first && page);
+  const [cookie = "", token = ""] = secrets;
+  first.summary = `<p>${"x".repeat(484)}${token} suite</p>`;
+  page.html = `<p>${`${"y".repeat(971)}${cookie}`.repeat(60)}</p>`;
   const agent = await Agent.start(home.env);
   try {
     const { text } = await agent.call("my_courses");
     assert.match(text, /"Astronomie … …"/);
     assert.deepEqual(leaked(secrets, text), []);
+    const half = [cookie, token].flatMap((secret) => [
+      secret.slice(0, 8),
+      secret.slice(-8),
+    ]);
+    const content = await agent.call("course_content", { course: 2 });
+    assert.match(content.text, /x…/);
+    assert.deepEqual(leaked(half, content.text), []);
+    for (const part of [1, 2, 3]) {
+      const read = await agent.call("read_course_item", {
+        course: 2,
+        item: 15,
+        part,
+      });
+      assert.match(read.text, /y…y/);
+      assert.deepEqual(leaked(half, read.text), [], `part ${part}`);
+    }
   } finally {
     await agent.close();
     await moodle.close();

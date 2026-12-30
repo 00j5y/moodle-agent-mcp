@@ -78,6 +78,8 @@ const english = (run: Command) => ({
       "There is no file with this name here. Use one of the names below.",
     external:
       "This document is on another site, which was not contacted. The user can open it at this address.",
+    redirected:
+      "Moodle sends this document to another of its addresses, which this tool did not follow. The user can open it at this address.",
     tooBig:
       "This file is too big to be read here. The user can open it at this address.",
     tooHeavy:
@@ -225,6 +227,10 @@ A link or a key can also come from standard input, never from the command.`,
   signInOpens: (host: string) =>
     `A browser window opens on ${host}. Sign in there as usual: the window closes by itself. To give up, close it.`,
   signedIn: "Signed in. The session is saved, encrypted.",
+  browserLeft: (profile: string) =>
+    `The temporary profile of the browser could not be erased: one of its programs may still be running. The next sign-in tries again. To do it now, close that browser and delete: ${profile}`,
+  olderBrowserLeft: (profile: string) =>
+    `An earlier sign-in, perhaps still open, left the temporary profile of its browser, which could not be erased. The next sign-in tries again. To do it now, close that browser and delete: ${profile}`,
   keySaved: "Moodle accepts this key. It is saved, encrypted.",
   keptInFile: (path: string) =>
     `The encryption key is in a file of your account: ${path}. Whoever can read your files can read everything saved here.`,
@@ -287,6 +293,8 @@ A link or a key can also come from standard input, never from the command.`,
       "The keychain of this computer is locked, or it refused access. Nothing was erased. Unlock it or allow access, then try again.",
     keyPlace: () =>
       `Secrets are already saved here, with their encryption key in another place. To change that place, erase them first: ${run("signout")}`,
+    keyLeft: (path) =>
+      `The new encryption key was written, then could be neither read nor erased. Nothing was saved with it: alone, it opens nothing. ${path ? `To remove it by hand, erase this file: ${path}` : 'To remove it by hand, unlock the keychain and look for "moodle-agent-mcp" there.'}`,
     vaultKeyMissing: (path) =>
       `The encryption key of the saved secrets is no longer where it was, so they cannot be read. Nothing was erased. To start again, erase them, then set up your connections: ${run("signout")}. File: ${path}`,
     vaultDamaged: (path) =>
@@ -351,6 +359,8 @@ A link or a key can also come from standard input, never from the command.`,
       "Moodle does not show this to this account: it is hidden, restricted, no longer there, or the account is not enrolled. Nothing was changed.",
     pageUnknown: () =>
       "Moodle answered, but its page could not be understood. This does not mean that it is empty. The user can open it in a browser.",
+    pageTooHeavy: () =>
+      "Moodle answered, but reading this page took too much time or memory, so it was left out. The rest of Moodle can still be read. The user can open this page in a browser.",
     unknownSection: () =>
       "This course has no section with this number. Call course_content without a section to see them all.",
     unknownItem: () =>
@@ -451,6 +461,8 @@ const french = (run: Command): Messages => ({
       "Aucun fichier ne porte ce nom ici. Prendre l'un des noms ci-dessous.",
     external:
       "Ce document est sur un autre site, qui n'a pas été contacté. L'utilisateur peut l'ouvrir à cette adresse.",
+    redirected:
+      "Moodle renvoie ce document vers une autre de ses adresses, que cet outil n'a pas suivie. L'utilisateur peut l'ouvrir à cette adresse.",
     tooBig:
       "Ce fichier est trop gros pour être lu ici. L'utilisateur peut l'ouvrir à cette adresse.",
     tooHeavy:
@@ -596,6 +608,10 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
   signInOpens: (host) =>
     `Une fenêtre de navigateur s'ouvre sur ${host}. S'y connecter comme d'habitude : elle se ferme toute seule. Pour abandonner, la fermer.`,
   signedIn: "Connecté. La session est enregistrée, chiffrée.",
+  browserLeft: (profile) =>
+    `Le profil temporaire du navigateur n'a pas pu être effacé : un de ses programmes tourne peut-être encore. La prochaine connexion essaiera de nouveau. Pour le faire maintenant, fermer ce navigateur et supprimer : ${profile}`,
+  olderBrowserLeft: (profile) =>
+    `Une connexion précédente, peut-être encore ouverte, a laissé le profil temporaire de son navigateur, qui n'a pas pu être effacé. La prochaine connexion essaiera de nouveau. Pour le faire maintenant, fermer ce navigateur et supprimer : ${profile}`,
   keySaved: "Moodle accepte cette clé. Elle est enregistrée, chiffrée.",
   keptInFile: (path) =>
     `La clé de chiffrement est dans un fichier du compte : ${path}. Qui peut lire vos fichiers peut lire tout ce qui est enregistré ici.`,
@@ -658,6 +674,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
       "Le trousseau de cet ordinateur est verrouillé, ou il a refusé l'accès. Rien n'a été effacé. Le déverrouiller ou autoriser l'accès, puis réessayer.",
     keyPlace: () =>
       `Des secrets sont déjà enregistrés ici, avec leur clé de chiffrement à un autre endroit. Pour changer d'endroit, les effacer d'abord : ${run("signout")}`,
+    keyLeft: (path) =>
+      `La nouvelle clé de chiffrement a été écrite, puis n'a pu être ni lue ni effacée. Rien n'a été enregistré avec : seule, elle n'ouvre rien. ${path ? `Pour l'enlever à la main, effacer ce fichier : ${path}` : "Pour l'enlever à la main, déverrouiller le trousseau et y chercher « moodle-agent-mcp »."}`,
     vaultKeyMissing: (path) =>
       `La clé de chiffrement des secrets enregistrés n'est plus à sa place : ils sont illisibles. Rien n'a été effacé. Pour repartir, les effacer, puis régler de nouveau les connexions : ${run("signout")}. Fichier : ${path}`,
     vaultDamaged: (path) =>
@@ -722,6 +740,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
       "Moodle ne montre pas cela à ce compte : c'est caché, restreint, supprimé, ou le compte n'est pas inscrit. Rien n'a été changé.",
     pageUnknown: () =>
       "Moodle a répondu, mais sa page n'a pas été comprise. Cela ne veut pas dire qu'elle est vide. L'utilisateur peut l'ouvrir dans un navigateur.",
+    pageTooHeavy: () =>
+      "Moodle a répondu, mais lire cette page demandait trop de temps ou de mémoire : elle a été laissée de côté. Le reste de Moodle peut encore être lu. L'utilisateur peut ouvrir cette page dans un navigateur.",
     unknownSection: () =>
       "Ce cours n'a pas de section avec ce numéro. Appeler course_content sans section pour les voir toutes.",
     unknownItem: () =>

@@ -114,6 +114,52 @@ test(
   },
 );
 
+test(
+  "a key that cannot be read back does not stay in the keychain",
+  linuxOnly,
+  async () => {
+    keyring = new Keyring();
+    const { env } = keyring;
+    const link = moodle.calendarUrl;
+    keyring.set("unreadable");
+    const erased = await home.fail(["calendar"], link, env);
+    assert.match(erased, /locked, or it refused access/);
+    assert.deepEqual(keyring.entries, {});
+
+    keyring.set("closing");
+    const left = await home.fail(["calendar"], link, env);
+    assert.match(left, /neither read nor erased.*by hand.*moodle-agent-mcp/s);
+    assert.doesNotMatch(left, /Nothing was erased/);
+    const [key = "", ...others] = Object.values(keyring.entries);
+    assert.deepEqual(others, []);
+    assert.deepEqual(leaked([key], left), []);
+
+    // The next one takes its place, and signing out erases it.
+    keyring.set("open");
+    await home.run(["calendar"], link, env);
+    assert.equal(Object.keys(keyring.entries).length, 1);
+    await home.run(["signout"], "", env);
+    assert.deepEqual(keyring.entries, {});
+  },
+);
+
+test("a key that another program uses is never erased", linuxOnly, async () => {
+  keyring = new Keyring();
+  const { env } = keyring;
+  keyring.set("taken");
+  const link = moodle.calendarUrl;
+  assert.match(await home.fail(["calendar"], link, env), /refused access/);
+  assert.deepEqual(Object.values(keyring.entries), ["0".repeat(64)]);
+
+  // Nor the one of a vault, when the keychain stops giving it back.
+  keyring.set("open");
+  await home.run(["calendar"], link, env);
+  const { entries } = keyring;
+  keyring.set("unreadable");
+  await home.fail(["calendar"], link, env);
+  assert.deepEqual(keyring.entries, entries);
+});
+
 test("signing out erases the link before the dates", linuxOnly, async () => {
   keyring = new Keyring();
   const { env } = keyring;

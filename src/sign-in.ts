@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { Browser, type BrowserCookie } from "./browser.ts";
+import { Browser, type BrowserCookie, type LeftBehind } from "./browser.ts";
 import { Problem } from "./problem.ts";
 import {
   checkSession,
@@ -15,6 +15,11 @@ const TIMEOUT_MS = 10 * 60_000;
 /** Enough for a page that is loading to change the session once more. */
 const SETTLE_MS = 2_000;
 
+/** What happens meanwhile, for the user. */
+export interface Progress extends LeftBehind {
+  opened(): void;
+}
+
 /**
  * Lets the user sign in to Moodle in a real browser window, on the pages of
  * their institution, then keeps the session cookie of Moodle only. What they
@@ -24,16 +29,17 @@ export async function signIn(
   site: MoodleSite,
   folder: string,
   cancelled: AbortSignal,
-  opened: () => void,
+  progress: Progress,
   timeoutMs = TIMEOUT_MS,
 ): Promise<Cookie[]> {
   const over = AbortSignal.any([cancelled, AbortSignal.timeout(timeoutMs)]);
   const stop = () => {
     throw new Problem(cancelled.aborted ? "cancelled" : "signInTimeout");
   };
-  const browser = await Browser.open(folder, site.page("/login/index.php"));
+  const start = site.page("/login/index.php");
+  const browser = await Browser.open(folder, start, progress);
   try {
-    opened();
+    progress.opened();
     let tried = "";
     let refusals = 0;
     for (;;) {

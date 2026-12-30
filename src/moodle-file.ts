@@ -64,3 +64,9 @@ export function addressOf(
   if (token) url.searchParams.set("token", token);
   return url;
 }
+
+/** A number in the query of an address. */
+export function numberIn(url: URL, name: string): number | null {
+  const value = url.searchParams.get(name) ?? "";
+  return /^\d{1,15}$/.test(value) ? Number(value) : null;
+}

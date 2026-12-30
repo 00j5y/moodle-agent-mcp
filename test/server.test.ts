@@ -81,11 +81,18 @@ test("answers in French when asked to", async () => {
   }
 });
 
-test("stdout carries only the protocol, logs go to stderr", async () => {
+test("stdout carries only the protocol, logs go to stderr", async (t) => {
+  // The settings of whoever runs the tests are not for our server.
+  const { MOODLE_AGENT_LANG: own } = process.env;
+  process.env.MOODLE_AGENT_LANG = "fr";
+  t.after(() => {
+    if (own === undefined) delete process.env.MOODLE_AGENT_LANG;
+    else process.env.MOODLE_AGENT_LANG = own;
+  });
   // Loaded first in the server, it logs carelessly once everything is running.
   const noisy = `data:text/javascript,setTimeout(() => console.log("stray"), 0)`;
   const server = spawn(process.execPath, ["--import", noisy, cli], {
-    env: { ...process.env, ...home.env },
+    env: home.env,
   });
   const output = Promise.all([text(server.stdout), text(server.stderr)]);
   const exit = once(server, "exit");

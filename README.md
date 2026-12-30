@@ -136,10 +136,10 @@ The connector uses the key when it is enough, otherwise the session: there is no
 | Moodle pages, folders                   | Files over 50 MB, documents too heavy to process         |
 | Assignment instructions and dates       | Restricted items, and links to other sites: never opened |
 
-Quizzes, forums, messages, grades, comments of teachers and lists of participants are never read. Long documents come in parts, with page numbers when the format has them.
+Quizzes, forums, messages, grades, comments of teachers and lists of participants are never read. Long lists and documents come in parts, with page numbers when the format has them.
 
 > [!NOTE]
-> Reading leaves a trace, as in your browser. Opening an item can mark it as seen or completed on Moodle, where your teachers can see it. The visit of a course, and of your profile where the session finds the list of courses, can be in Moodle's logs. This is why the connector never opens an item unless your agent asks for it.
+> Reading leaves a trace, as in your browser. Opening an item can mark it as seen or completed on Moodle, where your teachers can see it. The visit of a course, and of your profile where the session finds the list of courses, can be in Moodle's logs. The first time anyone opens their profile, Moodle also saves a copy of the default layout of that page for them: if you have never opened yours, the connector's visit does it. Nothing else is written there. This is why the connector never opens an item unless your agent asks for it.
 
 What you read goes to your agent, so to the company that runs its model. Course documents belong to those who wrote them: keep them for your own studies, and follow the rules of your institution.
 
@@ -165,7 +165,7 @@ What to know before you rely on it:
 - A session lasts as long as your institution decides. Nothing here makes it last longer.
 - `signout` sends nothing to Moodle: the session can stay valid there until it expires.
 - The Moodle key goes to your site in the address of a request, over `https`, also to download a document. The site can write that address in its own log.
-- If the sign-in is stopped by force, the temporary profile of the browser stays until the next `signin` or `signout`. `signout` names it if it could not be erased, for example while the browser is still open.
+- If the sign-in is stopped by force, the temporary profile of the browser stays until the next `signin` or `signout`. `signin` and `signout` name it when they could not erase it, for example while the browser is still open.
 
 Courses are read one request at a time, at least one second apart, for all the agents of the computer together. A question asked again within 15 minutes does not read Moodle again.
 

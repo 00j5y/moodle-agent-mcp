@@ -137,10 +137,10 @@ Le connecteur prend la clé quand elle suffit, sinon la session : il n'y a rien 
 | Pages Moodle, dossiers                    | Fichiers de plus de 50 Mo, documents trop lourds à traiter        |
 | Consigne et dates d'un devoir             | Éléments restreints et liens vers d'autres sites : jamais ouverts |
 
-Les tests, forums, messages, notes, commentaires des enseignants et listes de participants ne sont jamais lus. Les longs documents arrivent en plusieurs parties, avec le numéro des pages quand le format en a.
+Les tests, forums, messages, notes, commentaires des enseignants et listes de participants ne sont jamais lus. Les longues listes et les longs documents arrivent en plusieurs parties, avec le numéro des pages quand le format en a.
 
 > [!NOTE]
-> Lire laisse une trace, comme dans ton navigateur. Ouvrir un élément peut le marquer comme vu ou terminé sur Moodle, où tes enseignants peuvent le voir. La visite d'un cours, et celle de ton profil où la session trouve la liste des cours, peuvent figurer dans les journaux de Moodle. C'est pourquoi le connecteur n'ouvre jamais un élément sans demande de ton agent.
+> Lire laisse une trace, comme dans ton navigateur. Ouvrir un élément peut le marquer comme vu ou terminé sur Moodle, où tes enseignants peuvent le voir. La visite d'un cours, et celle de ton profil où la session trouve la liste des cours, peuvent figurer dans les journaux de Moodle. La première fois que quelqu'un ouvre son profil, Moodle enregistre aussi pour lui une copie de la présentation par défaut de cette page : si tu n'as jamais ouvert le tien, la visite du connecteur le fait. Rien d'autre n'y est écrit. C'est pourquoi le connecteur n'ouvre jamais un élément sans demande de ton agent.
 
 Ce que tu lis part vers ton agent, donc vers l'entreprise qui fait tourner son modèle. Les documents de cours appartiennent à leurs auteurs : garde-les pour tes propres études, et suis les règles de ton établissement.
 
@@ -166,7 +166,7 @@ Sous Linux et macOS, ces fichiers sont fermés aux autres utilisateurs de l'ordi
 - Une session dure le temps décidé par ton établissement. Rien ici ne la prolonge.
 - `signout` n'envoie rien à Moodle : la session peut y rester valable jusqu'à son expiration.
 - La clé Moodle part vers ton site dans l'adresse d'une requête, en `https`, y compris pour télécharger un document. Le site peut écrire cette adresse dans son propre journal.
-- Si la connexion est arrêtée de force, le profil temporaire du navigateur reste jusqu'au prochain `signin` ou `signout`. `signout` le nomme s'il n'a pas pu l'effacer, par exemple tant que le navigateur est ouvert.
+- Si la connexion est arrêtée de force, le profil temporaire du navigateur reste jusqu'au prochain `signin` ou `signout`. `signin` et `signout` le nomment s'ils n'ont pas pu l'effacer, par exemple tant que le navigateur est ouvert.
 
 Les cours sont lus une requête à la fois, à une seconde d'écart au moins, pour tous les agents de l'ordinateur ensemble. Une question reposée dans les 15 minutes ne relit pas Moodle.
 

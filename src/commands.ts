@@ -148,9 +148,11 @@ async function signin(context: Context): Promise<void> {
   const site = await chooseSite(context, "session");
   await keep(context, async () => {
     const cookies = await untilCancelled((signal) =>
-      signIn(site, paths.folder, signal, () =>
-        say(messages.signInOpens(site.host)),
-      ),
+      signIn(site, paths.folder, signal, {
+        opened: () => say(messages.signInOpens(site.host)),
+        left: (profile) => say(messages.browserLeft(profile)),
+        older: (profile) => say(messages.olderBrowserLeft(profile)),
+      }),
     );
     const now = Date.now();
     return (secrets) => {

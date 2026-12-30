@@ -9,9 +9,30 @@ export function visible(text: string): string {
   return text.replace(VARIATIONS, "").replace(INVISIBLE, " ");
 }
 
-/** For what must stay short, whoever wrote it. */
-export function clean(text: string, maxLength: number): string {
-  const characters = [...visible(text).trim()];
+/** A few letters in common prove nothing. */
+const MIN_START = 8;
+
+/** Takes a secret out of a text, even when the text was cut in its middle. */
+export function withoutSecret(text: string, secret: string): string {
+  const hidden = text.replaceAll(secret, "…");
+  for (let length = secret.length - 1; length >= MIN_START; length -= 1) {
+    if (hidden.endsWith(secret.slice(0, length))) {
+      return `${hidden.slice(0, -length)}…`;
+    }
+  }
+  return hidden;
+}
+
+/**
+ * For what must stay short, whoever wrote it. What `hide` takes out goes
+ * before the text is cut: half a secret would not be recognized any more.
+ */
+export function clean(
+  text: string,
+  maxLength: number,
+  hide = (text: string) => text,
+): string {
+  const characters = [...hide(visible(text).trim())];
   return characters.length > maxLength
     ? `${characters.slice(0, maxLength).join("")}…`
     : characters.join("");

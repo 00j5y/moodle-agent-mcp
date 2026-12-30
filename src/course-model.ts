@@ -62,7 +62,7 @@ export interface Opened {
 }
 
 /** Why Moodle's answer is not a document to read. */
-export type FileRefusal = "tooBig" | "external";
+export type FileRefusal = "tooBig" | "external" | "redirected";
 
 /** The types of items that can be read. Nothing else is ever opened. */
 export const READABLE = ["resource", "page", "folder", "assign", "label"];

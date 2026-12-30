@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import {
+import fs, {
   chmodSync,
   copyFileSync,
   existsSync,
@@ -10,18 +8,22 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import type { ProblemCode } from "../src/problem.ts";
 import { type Secrets, Vault } from "../src/vault.ts";
 import { Home } from "./agent.ts";
 import { leaked } from "./leaks.ts";
+import { Writers } from "./writers.ts";
 
 const LINK = "https://moodle.example.org/export.php?authtoken=0123456789abcdef";
-const writer = fileURLToPath(new URL("vault-writer.ts", import.meta.url));
+const KEY = {
+  site: "https://moodle.example.org",
+  token: "abcdef0123456789",
+  health: { attemptedAt: 0, okAt: null, problem: null },
+};
 
 let home: Home;
 let file: string;
@@ -199,6 +201,28 @@ test("an unused vault leaves no key behind, a used one stays", async () => {
   assert.deepEqual(await open().read(), { calendar: LINK });
 });
 
+test("a new key that cannot be read or erased is told, with its file", async (t) => {
+  const failure = (code: string) => () => {
+    throw Object.assign(new Error(code), { code });
+  };
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  t.mock.method(fs, "readFileSync", failure("EIO"));
+  t.mock.method(fs, "rmSync", failure("EPERM"));
+  syncBuiltinESMExports();
+  await assert.rejects(open().prepare("file"), {
+    code: "keyLeft",
+    detail: keyFile,
+  });
+  t.mock.restoreAll();
+  syncBuiltinESMExports();
+  assert.match(readFileSync(keyFile, "utf8"), /^[0-9a-f]{64}$/);
+  assert.equal(await open().keyPlace(), null, "nothing was saved with it");
+  assert.equal(await open().prepare("file"), true, "the next one replaces it");
+});
+
 test("once erased, nothing comes back from a program still running", async () => {
   const vault = await filled();
   const data = readFileSync(file);
@@ -244,24 +268,29 @@ test("only its user can open the files, even restored from a copy", {
   assert.deepEqual([file, keyFile].map(mode), [0o600, 0o600]);
 });
 
-function startWriter(name: string, turns: number) {
-  const args = [writer, file, keyFile, name, `${turns}`];
-  return spawn(process.execPath, args, {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-}
+test("a write starts from what another has just written, and holds it out", async () => {
+  await filled({});
+  // Both have opened the vault before one of them writes.
+  await Promise.all([
+    open().update(put({ calendar: LINK })),
+    open().update((secrets) => {
+      put({ key: KEY })(secrets);
+      const other = new DatabaseSync(file, { timeout: 0 });
+      assert.throws(() => other.exec("BEGIN IMMEDIATE"), /locked/);
+      other.close();
+    }),
+  ]);
+  assert.deepEqual(await open().read(), { calendar: LINK, key: KEY });
+});
 
-test("two programs that write together lose nothing", async () => {
-  const writers = ["MoodleSessiona", "MoodleSessionb"].map((name) =>
-    startWriter(name, 40),
-  );
-  const codes = await Promise.all(writers.map((child) => once(child, "exit")));
-  assert.deepEqual(
-    codes.map(([code]) => code),
-    [0, 0],
-  );
+test("two programs that write together lose nothing", {
+  timeout: 120_000,
+}, async (t) => {
+  const names = ["MoodleSessiona", "MoodleSessionb"];
+  const args = names.map((name) => [file, keyFile, "40", name]);
+  await new Writers(t, "vault-writer.ts").run(args);
   const cookies = (await open().read()).session?.cookies ?? [];
-  for (const writer of ["MoodleSessiona", "MoodleSessionb"]) {
+  for (const writer of names) {
     const values = cookies.filter(({ name }) => name === writer);
     assert.deepEqual(
       values.map(({ value }) => value),
@@ -270,16 +299,24 @@ test("two programs that write together lose nothing", async () => {
   }
 });
 
-test("a write that is cut leaves the vault whole", async () => {
+test("a write that is cut leaves the vault whole", {
+  timeout: 45_000,
+}, async (t) => {
+  const programs = new Writers(t, "vault-writer.ts");
+  const args = [[file, keyFile, "100000", "MoodleSession"]];
   let known = 0;
-  for (let round = 0; round < 6; round += 1) {
-    const child = startWriter("MoodleSession", 100_000);
-    await once(child.stdout, "data");
-    await sleep(round * 7);
-    child.kill("SIGKILL");
-    await once(child, "exit");
+  let cut = 0;
+  for (let round = 0; round < 6 || cut === 0; round += 1) {
+    assert.ok(round < 20, "it must be stopped during a write");
+    await programs.run(args, async ([writer]) => {
+      await writer?.next("wrote");
+      await writer?.isWriting((round % 6) / 8);
+      writer?.stop();
+    });
+    if (existsSync(`${file}-journal`)) cut++;
     const cookies = (await open().read()).session?.cookies ?? [];
     assert.ok(cookies.length > known, "what was written before is there");
     known = cookies.length;
   }
+  t.diagnostic(`stopped during a write: ${cut} times`);
 });

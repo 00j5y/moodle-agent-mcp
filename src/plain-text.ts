@@ -24,6 +24,7 @@ export class PlainText {
 
   /** Between the cells of a table. */
   startCell(): void {
+    if (this.isFull) return;
     if (this.#line.trim()) this.#line = `${this.#line.trimEnd()} | `;
   }
 
@@ -62,6 +63,19 @@ export function decode(data: Uint8Array): string {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(data);
   } catch {
-    return new TextDecoder("windows-1252").decode(data);
+    return fromWindows(data);
   }
+}
+
+/** The characters from 0x80 to 0x9f. The five missing ones mean nothing. */
+const WINDOWS_ONLY = "€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”•–—˜™š›œ\x9džŸ";
+
+/** `TextDecoder` loses these characters on some versions of Node 22. */
+function fromWindows(data: Uint8Array): string {
+  return Buffer.from(data.buffer, data.byteOffset, data.length)
+    .toString("latin1")
+    .replace(
+      /[\x80-\x9f]/g,
+      (character) => WINDOWS_ONLY[character.charCodeAt(0) - 0x80] ?? "",
+    );
 }

@@ -15,7 +15,7 @@ import {
   htmlToLine,
   htmlToText,
 } from "./html.ts";
-import { fileAt } from "./moodle-file.ts";
+import { fileAt, numberIn } from "./moodle-file.ts";
 import type { MoodleSite } from "./site.ts";
 
 // Moodle's pages change from one site to another. This only relies on what
@@ -267,9 +267,4 @@ function isPageOf(
     site.pathOf(url) === `/mod/${type}/view.php` &&
     numberIn(url, "id") === id
   );
-}
-
-export function numberIn(url: URL, name: string): number | null {
-  const value = url.searchParams.get(name) ?? "";
-  return /^\d{1,15}$/.test(value) ? Number(value) : null;
 }

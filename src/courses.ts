@@ -11,8 +11,8 @@ import {
   type Section,
   type Way,
 } from "./course-model.ts";
+import type { Extracted, Refusal } from "./document-text.ts";
 import { extractText } from "./documents.ts";
-import type { Extracted, Refusal } from "./extraction.ts";
 import { formatOf } from "./formats.ts";
 import { KeyWay } from "./key-way.ts";
 import { Memory } from "./memory.ts";
@@ -78,8 +78,11 @@ function inOrder(opened: Opened): Opened {
 }
 
 /** The name that agents see, and give back to choose this file. */
-export function shownName({ name }: MoodleFile): string {
-  return clean(name, MAX_NAME);
+export function shownName(
+  { name }: MoodleFile,
+  hide?: (text: string) => string,
+): string {
+  return clean(name, MAX_NAME, hide);
 }
 
 /** An answer, with the site it comes from. */

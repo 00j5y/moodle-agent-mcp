@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { extractText } from "../src/documents.ts";
 import { formatOf } from "../src/formats.ts";
+import { MAX_LENGTH, PlainText } from "../src/plain-text.ts";
 import {
   lockedPdf,
   openDocument,
@@ -115,6 +116,13 @@ test("reads text files whatever their encoding", async () => {
   assert.deepEqual(await pagesOf(Buffer.from("été", "latin1"), "text"), [
     "été",
   ]);
+  // Saved by an old program on Windows: "l’œuvre – 3 € “cœur”…"
+  const windows = Buffer.from(
+    "l\x92\x9cuvre \x96 3 \x80 \x93c\x9cur\x94\x85",
+    "latin1",
+  );
+  assert.deepEqual(await pagesOf(windows, "text"), ["l’œuvre – 3 € “cœur”…"]);
+  assert.deepEqual(await pagesOf(windows, "html"), ["l’œuvre – 3 € “cœur”…"]);
   assert.deepEqual(await pagesOf(Buffer.from("\ufeffété", "utf16le"), "text"), [
     "été",
   ]);
@@ -153,4 +161,15 @@ test("keeps the start of a very long text", async () => {
   assert.ok("pages" in extraction);
   assert.equal(extraction.pages[0]?.length, 2_000_000);
   assert.equal(extraction.isCut, true);
+});
+
+test("nothing is added to a text that is full, not even around a cell", () => {
+  // What hides the start of a secret looks for it at the very end.
+  const text = new PlainText();
+  text.add("x".repeat(MAX_LENGTH - 5));
+  text.startCell();
+  text.add("0a1b2c3d");
+  text.startCell();
+  text.add("4e5f6071");
+  assert.match(text.toString(), /x \| 0a1b2c3d$/);
 });

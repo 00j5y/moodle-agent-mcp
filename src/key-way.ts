@@ -4,17 +4,16 @@ import type {
   Course,
   FileRefusal,
   Item,
-  ItemDate,
   MoodleFile,
   Opened,
   Section,
   Way,
 } from "./course-model.ts";
-import { htmlToLine, htmlToText, parseHtml } from "./html.ts";
 import { DOWNLOAD, get } from "./http.ts";
-import { addressOf, fileAt } from "./moodle-file.ts";
+import { addressOf } from "./moodle-file.ts";
 import { callMoodle, type ReadFunction, refusalProblem } from "./moodle-key.ts";
 import type { Pace } from "./pace.ts";
+import { readMoodle } from "./page-reader.ts";
 import { Problem } from "./problem.ts";
 import type { MoodleSite } from "./site.ts";
 
@@ -29,19 +28,20 @@ const siteInfo = z.object({
 type SiteInfo = z.infer<typeof siteInfo>;
 
 const text = z.string().nullish();
-const courses = z.array(
-  z.object({
-    id: z.number(),
-    fullname: z.string(),
-    displayname: text,
-    shortname: text,
-    visible: z.number().nullish(),
-    startdate: z.number().nullish(),
-    enddate: z.number().nullish(),
-  }),
-);
+const course = z.object({
+  id: z.number(),
+  fullname: z.string(),
+  displayname: text,
+  shortname: text,
+  visible: z.number().nullish(),
+  startdate: z.number().nullish(),
+  enddate: z.number().nullish(),
+});
+export type CourseEntry = z.infer<typeof course>;
+const courses = z.array(course);
+
 const file = z.object({ type: text, filename: text, fileurl: text });
-type FileEntry = z.infer<typeof file>;
+export type FileEntry = z.infer<typeof file>;
 
 const module = z.object({
   id: z.number(),
@@ -57,33 +57,34 @@ const module = z.object({
     .nullish(),
   contents: z.array(file).nullish(),
 });
-const sections = z.array(
-  z.object({
-    name: z.string(),
-    section: z.number().nullish(),
-    summary: text,
-    visible: z.number().nullish(),
-    uservisible: z.boolean().nullish(),
-    availabilityinfo: text,
-    component: text,
-    itemid: z.number().nullish(),
-    modules: z.array(module),
-  }),
-);
-const assignments = z.object({
-  courses: z.array(
-    z.object({
-      assignments: z.array(
-        z.object({
-          cmid: z.number(),
-          intro: text,
-          introfiles: z.array(file).nullish(),
-          introattachments: z.array(file).nullish(),
-        }),
-      ),
-    }),
-  ),
+export type ModuleEntry = z.infer<typeof module>;
+
+const section = z.object({
+  name: z.string(),
+  section: z.number().nullish(),
+  summary: text,
+  visible: z.number().nullish(),
+  uservisible: z.boolean().nullish(),
+  availabilityinfo: text,
+  component: text,
+  itemid: z.number().nullish(),
+  modules: z.array(module),
 });
+export type SectionEntry = z.infer<typeof section>;
+const sections = z.array(section);
+
+const assignment = z.object({
+  cmid: z.number(),
+  intro: text,
+  introfiles: z.array(file).nullish(),
+  introattachments: z.array(file).nullish(),
+});
+export type AssignmentEntry = z.infer<typeof assignment>;
+const assignments = z.object({
+  courses: z.array(z.object({ assignments: z.array(assignment) })),
+});
+/** Anything larger is the file itself. */
+const MAX_REFUSAL = 100_000;
 const fileError = z.object({ error: z.string(), errorcode: z.string() });
 
 /** Uses the functions that Moodle offers to those who have a key. */
@@ -112,68 +113,14 @@ export class KeyWay implements Way {
       userid,
       returnusercount: 0,
     });
-    return found.map((course) => ({
-      id: course.id,
-      name: line(course.displayname || course.fullname),
-      shortName: line(course.shortname),
-      isHidden: course.visible === 0,
-      start: instant(course.startdate),
-      end: instant(course.enddate),
-    }));
+    return readMoodle("keyCourses", this.#site, found);
   }
 
   async content(courseid: number): Promise<Section[]> {
     const found = await this.#call(sections, "core_course_get_contents", {
       courseid,
     });
-    const numbers = found.map(({ section }, index) => section ?? index);
-    return found.map((section, index) => {
-      // A subsection stands for one of the items of another section.
-      const around =
-        section.component === "mod_subsection"
-          ? found.findIndex(({ modules }) =>
-              modules.some(
-                ({ modname, instance }) =>
-                  modname === "subsection" && instance === section.itemid,
-              ),
-            )
-          : -1;
-      return {
-        number: numbers[index] ?? index,
-        name: line(section.name),
-        summary: plain(section.summary),
-        isHidden: section.visible === 0,
-        restriction: line(section.availabilityinfo),
-        parent: numbers[around] ?? null,
-        items: section.modules
-          .filter(({ modname }) => modname !== "subsection")
-          .map((item) => this.#item(item)),
-        isLoaded: true,
-      };
-    });
-  }
-
-  #item(found: z.infer<typeof module>): Item {
-    const { id, modname: type, contents } = found;
-    const files =
-      contents &&
-      this.#files(type, contents).slice(0, type === "resource" ? 1 : undefined);
-    return {
-      id,
-      type,
-      name: line(found.name),
-      isHidden: found.visible === 0,
-      isOpen: found.uservisible !== false,
-      restriction: line(found.availabilityinfo),
-      text: plain(found.description),
-      dates: (found.dates ?? []).map(
-        ({ label, timestamp }): ItemDate => ({
-          label: line(label),
-          at: timestamp * 1000,
-        }),
-      ),
-      files: files ?? null,
-    };
+    return readMoodle("keySections", this.#site, found);
   }
 
   async open(course: number, item: Item): Promise<Opened> {
@@ -186,11 +133,8 @@ export class KeyWay implements Way {
       if (page?.name !== "index.html") throw new Problem("pageUnknown");
       const content = await this.download(page);
       if (typeof content === "string") throw new Problem("tooBig");
-      return {
-        text: plain(content.toString()),
-        dates,
-        files: files.slice(0, -1),
-      };
+      const text = await readMoodle("keyPage", this.#site, `${content}`);
+      return { text, dates, files: files.slice(0, -1) };
     }
     if (type !== "assign") return { text: "", dates, files };
     const found = await this.#call(assignments, "mod_assign_get_assignments", {
@@ -200,15 +144,8 @@ export class KeyWay implements Way {
       .flatMap((course) => course.assignments)
       .find(({ cmid }) => cmid === id);
     if (!assignment) throw new Problem("moodleError");
-    const { intro, introfiles, introattachments } = assignment;
-    return {
-      text: plain(intro),
-      dates,
-      files: this.#files(type, [
-        ...(introfiles ?? []),
-        ...(introattachments ?? []),
-      ]),
-    };
+    const read = await readMoodle("keyInstructions", this.#site, assignment);
+    return { ...read, dates };
   }
 
   async download(file: MoodleFile): Promise<Buffer | FileRefusal> {
@@ -220,10 +157,14 @@ export class KeyWay implements Way {
         get(url, DOWNLOAD),
       );
       // The key is in the address: it must not follow a redirect.
-      if (location !== null) return "external";
+      if (location !== null) {
+        const next = URL.parse(location, url.href);
+        const isHere = next !== null && this.#site.contains(next);
+        return isHere ? "redirected" : "external";
+      }
       if (status === 403 || status === 404) throw new Problem("notAllowed");
       if (status !== 200) throw new Problem("httpStatus", `${status}`);
-      if (contentType === "application/json") {
+      if (contentType === "application/json" && body.length < MAX_REFUSAL) {
         const refusal = fileError.safeParse(parseJson(body));
         if (refusal.success) {
           throw refusalProblem(refusal.data.errorcode, this.#token);
@@ -234,16 +175,6 @@ export class KeyWay implements Way {
       if (error instanceof Problem && error.code === "tooBig") return "tooBig";
       throw await this.#told(error);
     }
-  }
-
-  #files(type: string, entries: FileEntry[]): MoodleFile[] {
-    return entries.flatMap(({ type: kind, fileurl }) => {
-      const file =
-        (kind ?? "file") === "file" && fileurl
-          ? fileAt(this.#site, type, fileurl)
-          : null;
-      return file ? [file] : [];
-    });
   }
 
   #siteInfo(): Promise<SiteInfo> {
@@ -294,19 +225,6 @@ export class KeyWay implements Way {
   #turn<T>(run: () => Promise<T>): Promise<T> {
     return this.#pace.turn(run);
   }
-}
-
-/** Names come as HTML too: "R&amp;D". */
-function line(html: string | null | undefined): string {
-  return html ? htmlToLine(parseHtml(html)) : "";
-}
-
-function plain(html: string | null | undefined): string {
-  return html ? htmlToText(parseHtml(html)) : "";
-}
-
-function instant(seconds: number | null | undefined): number | null {
-  return seconds ? seconds * 1000 : null;
 }
 
 function parseJson(body: Buffer): unknown {
