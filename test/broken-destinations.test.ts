@@ -149,9 +149,10 @@ test("Moodle that answers again, with nothing to send, proves no sending", async
   moodle.addFault({
     path: "/moodle/calendar/export_execute.php",
     status: 503,
-    times: 1,
+    times: 3,
   });
-  const output = await watch(4);
+  const output = await watch(6);
+  assert.equal(count(output, "503"), 1, "said once, not at each pass");
   assert.match(output, /503.*That problem is over\./s);
   assert.doesNotMatch(output, BACK);
   assert.deepEqual(received(), { discord: 0, slack: 0 });
