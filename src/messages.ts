@@ -150,6 +150,8 @@ const english = (run: Command) => ({
   noSuchPart: (parts: number) =>
     `There is no such part. The last one is ${parts}.`,
   askFile: "Call this tool again with `file` to read one of these files.",
+  fileRefused:
+    "At least one file is not shown: this tool refuses its name, for example because it contains %2F. The user can open it on Moodle.",
   noInstructions:
     "There is nothing to read here for now: Moodle shows no text and no file.",
   documentCut:
@@ -600,6 +602,8 @@ const french = (run: Command): Messages => ({
     `Cette partie n'existe pas. La dernière est la ${parts}.`,
   askFile:
     "Appeler de nouveau cet outil avec `file` pour lire l'un de ces fichiers.",
+  fileRefused:
+    "Au moins un fichier n'est pas montré : cet outil refuse son nom, par exemple parce qu'il contient %2F. L'utilisateur peut l'ouvrir sur Moodle.",
   noInstructions:
     "Rien à lire ici pour l'instant : Moodle ne montre ni texte ni fichier.",
   documentCut:

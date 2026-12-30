@@ -1,8 +1,8 @@
 import type {
   Course,
+  Files,
   Item,
   ItemDate,
-  MoodleFile,
   Opened,
   Section,
 } from "./course-model.ts";
@@ -14,7 +14,7 @@ import type {
   ModuleEntry,
   SectionEntry,
 } from "./key-way.ts";
-import { fileAt } from "./moodle-file.ts";
+import { filesAt } from "./moodle-file.ts";
 import type { MoodleSite } from "./site.ts";
 
 // What Moodle's functions answer, once `key-way.ts` has checked its shape.
@@ -63,12 +63,7 @@ export function sectionsFrom(
 
 function itemFrom(found: ModuleEntry, site: MoodleSite): Item {
   const { id, modname: type, contents } = found;
-  const files =
-    contents &&
-    filesFrom(site, type, contents).slice(
-      0,
-      type === "resource" ? 1 : undefined,
-    );
+  const files = filesFrom(site, type, contents ?? []);
   return {
     id,
     type,
@@ -83,7 +78,8 @@ function itemFrom(found: ModuleEntry, site: MoodleSite): Item {
         at: timestamp * 1000,
       }),
     ),
-    files: files ?? null,
+    ...files,
+    files: contents ? files.files : null,
   };
 }
 
@@ -94,7 +90,7 @@ export function instructionsFrom(
   return {
     text: plain(intro),
     dates: [],
-    files: filesFrom(site, "assign", [
+    ...filesFrom(site, "assign", [
       ...(introfiles ?? []),
       ...(introattachments ?? []),
     ]),
@@ -105,14 +101,11 @@ function filesFrom(
   site: MoodleSite,
   type: string,
   entries: FileEntry[],
-): MoodleFile[] {
-  return entries.flatMap(({ type: kind, fileurl }) => {
-    const file =
-      (kind ?? "file") === "file" && fileurl
-        ? fileAt(site, type, fileurl)
-        : null;
-    return file ? [file] : [];
-  });
+): Files {
+  const addresses = entries.flatMap(({ type: kind, fileurl }) =>
+    (kind ?? "file") === "file" && fileurl ? [fileurl] : [],
+  );
+  return filesAt(site, type, addresses);
 }
 
 /** Names come as HTML too: "R&amp;D". */

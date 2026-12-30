@@ -124,9 +124,9 @@ export class KeyWay implements Way {
   }
 
   async open(course: number, item: Item): Promise<Opened> {
-    const { id, type, text, dates } = item;
+    const { id, type, text, dates, hasRefusedFile } = item;
     const files = item.files ?? [];
-    if (type === "label") return { text, dates, files: [] };
+    if (type === "label") return { text, dates, files: [], hasRefusedFile };
     if (type === "page") {
       // Its text comes last, after the files it shows.
       const page = files.at(-1);
@@ -134,9 +134,9 @@ export class KeyWay implements Way {
       const content = await this.download(page);
       if (typeof content === "string") throw new Problem("tooBig");
       const text = await readMoodle("keyPage", this.#site, `${content}`);
-      return { text, dates, files: files.slice(0, -1) };
+      return { text, dates, files: files.slice(0, -1), hasRefusedFile };
     }
-    if (type !== "assign") return { text: "", dates, files };
+    if (type !== "assign") return { text: "", dates, files, hasRefusedFile };
     const found = await this.#call(assignments, "mod_assign_get_assignments", {
       "courseids[0]": course,
     });

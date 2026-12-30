@@ -200,7 +200,7 @@ export class CourseAnswers {
   }
 
   #item(item: Item) {
-    const { unread } = this.#messages;
+    const { unread, fileRefused } = this.#messages;
     const isKnown = READABLE.includes(item.type);
     const files = item.type === "folder" ? item.files : null;
     return {
@@ -212,6 +212,7 @@ export class CourseAnswers {
       text: this.#clean(item.text, MAX_TEXT) || undefined,
       dates: this.#dates(item.dates),
       files: files ? files.length : undefined,
+      filesNotShown: files && item.hasRefusedFile ? fileRefused : undefined,
     };
   }
 
@@ -227,6 +228,7 @@ export class CourseAnswers {
     const { item, opened, file, document, unread } = answer;
     const { documentNotice, documentCut, noInstructions, askFile } =
       this.#messages;
+    const isAnyRefused = !file && opened?.hasRefusedFile === true;
     const restriction = this.#clean(item.restriction, MAX_TEXT) || undefined;
     const mark = randomBytes(8).toString("hex");
     const pages = (
@@ -248,7 +250,7 @@ export class CourseAnswers {
       address: site.page(address).href,
       message: unread
         ? this.#messages.unread[unread]
-        : !file && !hasText && files.length === 0
+        : !file && !hasText && files.length === 0 && !isAnyRefused
           ? noInstructions
           : undefined,
       restriction,
@@ -259,6 +261,7 @@ export class CourseAnswers {
         isNumbered && empty.length > 0 ? ranges(empty) : undefined,
       warning: document?.isCut ? documentCut : undefined,
       toReadOne: files.length > 0 ? askFile : undefined,
+      filesNotShown: isAnyRefused ? this.#messages.fileRefused : undefined,
     };
     const room = this.#room(header, documentNotice(mark));
     const pieces = [

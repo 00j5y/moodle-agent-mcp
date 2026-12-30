@@ -24,6 +24,13 @@ export interface Section {
   isLoaded: boolean;
 }
 
+/** What an item gives to read. */
+export interface Files {
+  files: MoodleFile[];
+  /** Whether at least one is left out because of its name. */
+  hasRefusedFile: boolean;
+}
+
 export interface Item {
   /** The number in the address of its page. */
   id: number;
@@ -39,6 +46,7 @@ export interface Item {
   dates: ItemDate[];
   /** Null when its page must be opened to know them. */
   files: MoodleFile[] | null;
+  hasRefusedFile: boolean;
 }
 
 /** As Moodle writes it, or its label with an instant in milliseconds. */
@@ -55,10 +63,9 @@ export interface MoodleFile {
 }
 
 /** What is behind an item. */
-export interface Opened {
+export interface Opened extends Files {
   text: string;
   dates: ItemDate[];
-  files: MoodleFile[];
 }
 
 /** Why Moodle's answer is not a document to read. */

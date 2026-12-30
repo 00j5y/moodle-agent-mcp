@@ -224,6 +224,43 @@ for (const way of WAYS) {
     assert.ok(!sent().some((path) => path.endsWith("film.mp4")));
   });
 
+  test(`${way}: says when the name of a file keeps it from being shown`, async () => {
+    const text = (name: string) => ({ name, type: "text/plain", body: "?" });
+    const refused = ["a%2Fb.txt", "a%5Cb.txt", "%2e"].map(text);
+    const known = text("50%25.txt");
+    const [section] = moodle.courses[0]?.sections ?? [];
+    section?.items.push(
+      { id: 41, type: "folder", name: "Noms", files: [...refused, known] },
+      { id: 42, type: "folder", name: "Refus", files: refused },
+      ...refused.map((file, index) => ({
+        id: 43 + index,
+        type: "resource",
+        name: "Un document",
+        files: [file],
+      })),
+      { id: 46, type: "assign", name: "Devoir", html: "Ici", files: refused },
+      { id: 47, type: "folder", name: "Vide", files: [] },
+      { id: 48, type: "folder", name: "Entier", files: [known] },
+    );
+    const { courses } = await agent(way);
+    const seen = async (id: number) => {
+      const { opened, file, unread } = (await courses.read(2, id)).answer;
+      assert.deepEqual([file, unread], [null, null]);
+      const names = opened?.files.map(({ name }) => name).join();
+      return [names, opened?.hasRefusedFile];
+    };
+    assert.deepEqual(await seen(41), ["50%25.txt", true]);
+    for (const id of [42, 43, 44, 45, 46]) {
+      assert.deepEqual(await seen(id), ["", true], `${id}`);
+    }
+    assert.deepEqual(await seen(47), ["", false]);
+    assert.deepEqual(await seen(48), ["50%25.txt", false]);
+    const { answer } = await courses.read(2, 41, "a%2Fb.txt");
+    assert.equal(answer.unread, "noSuchFile");
+    assert.equal(answer.opened?.hasRefusedFile, true);
+    assert.ok(!sent().some((path) => /a%252Fb|a%255Cb|%252e/i.test(path)));
+  });
+
   test(`${way}: reads the files of a site that puts their path in the query`, async () => {
     moodle.filesInQuery = true;
     const { courses } = await agent(way);
