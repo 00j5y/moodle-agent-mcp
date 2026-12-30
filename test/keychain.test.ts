@@ -3,13 +3,23 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Result, runProgram, systemKeychain } from "../src/keychain.ts";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
+import {
+  CREDENTIALS_SCRIPT,
+  type Result,
+  runProgram,
+  systemKeychain,
+} from "../src/keychain.ts";
 import { Vault } from "../src/vault.ts";
-import { Home } from "./agent.ts";
+import { Agent, Home } from "./agent.ts";
+import { KEY_PLACE, terminal, trial } from "./desktop.ts";
 import { leaked } from "./leaks.ts";
-import { onRealSystem } from "./system.ts";
+import { onRealSystem, secondsSince, timesOfPowershell } from "./system.ts";
 
 const KEY = randomBytes(32).toString("hex");
+const isWindows = process.platform === "win32";
+/** Half of what the official client for agents waits before it gives up. */
+const ANSWER_MS = 30_000;
 const SYSTEMS = ["darwin", "win32", "linux"] as const;
 
 /** A system tool that always answers the same, and what it was asked. */
@@ -149,4 +159,49 @@ test(
       home.remove();
     }
   },
+);
+
+/**
+ * A terminal gives all its variables to a command, an agent only a few to its
+ * servers: PowerShell must still give the key back in time. The keychains of the
+ * other systems need the real folders of the user, so a file takes their place.
+ */
+test(
+  "the key a command has saved is read by the server of an agent",
+  onRealSystem,
+  (t) =>
+    trial(t, async (moodle, home) => {
+      const { env } = home;
+      const { LOCALAPPDATA } = env;
+      // Its real folders, except the one where our data goes.
+      const few = {
+        ...getDefaultEnvironment(),
+        ...(isWindows ? { LOCALAPPDATA } : env),
+      };
+      home.env = terminal(home);
+      await home.run(["calendar", ...KEY_PLACE], moodle.calendarUrl);
+      assert.equal(home.file("vault.key") === "", isWindows);
+
+      const agent = await Agent.start(few);
+      try {
+        const asked = Date.now();
+        const { text } = await agent.call("upcoming_deadlines");
+        const isInTime = Date.now() - asked < ANSWER_MS;
+        const time = `reading the key for an agent: ${secondsSince(asked)}`;
+        t.diagnostic(time);
+        if (isInTime && text.includes("carte du ciel")) return;
+        const script = `${CREDENTIALS_SCRIPT}\nexit 0`;
+        const detail = isWindows
+          ? await timesOfPowershell(
+              few,
+              "the functions of the keychain",
+              script,
+            )
+          : "";
+        assert.fail(`${time}. ${detail}. It said: ${text}`);
+      } finally {
+        // Before the cleaning up: Windows keeps the files it has open.
+        await agent.close();
+      }
+    }),
 );

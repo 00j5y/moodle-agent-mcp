@@ -65,10 +65,14 @@ export const POWERSHELL = join(
 );
 
 /**
- * How long PowerShell takes to start, then to start and list the programs, for
- * a command that has this environment: what is slow on a computer out of reach.
+ * How long PowerShell takes to start, then to start and do this, for a program
+ * that has this environment: what is slow on a computer out of reach.
  */
-export async function timesOfPowershell(env: NodeJS.ProcessEnv) {
+export async function timesOfPowershell(
+  env: NodeJS.ProcessEnv,
+  what = "the list",
+  script = LIST,
+) {
   const time = async (script: string) => {
     const started = Date.now();
     const args = ["-NoProfile", "-NonInteractive", "-Command", script];
@@ -85,7 +89,7 @@ export async function timesOfPowershell(env: NodeJS.ProcessEnv) {
   };
   // One after the other: together, each would slow the other down.
   const start = await time("exit 0");
-  return `PowerShell alone: ${start}, with the list: ${await time(LIST)}`;
+  return `PowerShell alone: ${start}, with ${what}: ${await time(script)}`;
 }
 
 export const secondsSince = (started: number) =>
