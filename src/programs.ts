@@ -22,8 +22,8 @@ export interface Program {
 
 /**
  * Every program that is running, one on each line: its number, that of the one
- * that started it, then its path and its arguments. Null when the system does not tell. It takes seconds on
- * Windows: ask once for several names.
+ * that started it, then its path and its arguments. Null when the system does
+ * not tell. It takes seconds on Windows: ask once for several names.
  */
 export async function listPrograms(
   platform: NodeJS.Platform = process.platform,
