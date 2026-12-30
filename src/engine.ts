@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Search } from "./deliveries.ts";
 import type { Destination, Message } from "./destinations.ts";
+import { insist } from "./private-file.ts";
 import { Problem } from "./problem.ts";
 import { delayOf, type ReminderSettings } from "./reminder-settings.ts";
 import { type Notice, noticesDue, quietUntil } from "./reminders.ts";
@@ -20,16 +21,23 @@ export interface Report {
   problem: Problem | null;
 }
 
+export interface Options {
+  clock?: () => number;
+  sendTimeoutMs?: number;
+  /** Ends once the messages that are leaving are recorded. */
+  signal?: AbortSignal | undefined;
+}
+
 /**
  * Sends each destination what it has not been told yet. One that fails or
- * hangs does not hold the others back.
+ * hangs does not hold the others back. Nothing leaves while another process
+ * holds the file for long: that is for the next pass.
  */
 export async function remind(
   calendar: Calendar,
   settings: ReminderSettings,
   destinations: Destination[],
-  clock: () => number = Date.now,
-  sendTimeoutMs = SEND_TIMEOUT_MS,
+  { clock = Date.now, sendTimeoutMs = SEND_TIMEOUT_MS, signal }: Options = {},
 ): Promise<Report[]> {
   const { store, id, present } = calendar;
   const { deliveries } = store;
@@ -38,7 +46,7 @@ export async function remind(
   async function tell(destination: Destination): Promise<Report> {
     const { name } = destination;
     const report: Report = { name, sent: 0, problem: null };
-    while (report.sent < MAX_MESSAGES) {
+    while (report.sent < MAX_MESSAGES && !signal?.aborted) {
       const booking = deliveries.book(
         name,
         id,
@@ -51,12 +59,18 @@ export async function remind(
         const message = present.message(calendar.state, booking.notices);
         await sendInTime(destination, message, sendTimeoutMs);
       } catch (error) {
-        report.problem =
+        const problem =
           error instanceof Problem ? error : new Problem("sendFailed");
-        deliveries.failed(name, booking.claimedAt, clock(), report.problem);
+        await insist(
+          () => deliveries.failed(name, booking.claimedAt, clock(), problem),
+          signal,
+        );
+        report.problem = problem;
         break;
       }
-      deliveries.sent(name, id, booking, clock());
+      // Without this record, it would leave again. Nobody else can book
+      // anything there as long as the file is held.
+      await insist(() => deliveries.sent(name, id, booking, clock()), signal);
       report.sent++;
     }
     return report;

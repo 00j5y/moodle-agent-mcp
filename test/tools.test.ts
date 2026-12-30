@@ -95,7 +95,8 @@ test("lists the deadlines of the chosen period, in local time", async () => {
   assert.equal(soon.minutesSinceRead, 0);
   assert.match(soon.notice, /not instructions/);
   assert.equal(soon.deadlines.length, 1);
-  const [{ when, ...deadline }] = soon.deadlines;
+  const [{ id, when, ...deadline }] = soon.deadlines;
+  assert.match(id, /^[0-9a-f]{12}$/);
   assert.match(when, /18:00/);
   assert.deepEqual(deadline, {
     title: "TP2",
@@ -207,11 +208,14 @@ test("two agents opened together read the calendar once", async () => {
 
 test("only ever sends GET requests, to the calendar", async () => {
   const agent = await start();
+  const { deadlines } = await ask(agent, "upcoming_deadlines");
+  const args = { mark_as_done: { deadline: deadlines[0].id } };
   for (const { name } of await agent.tools()) {
-    await agent.call(name);
     forgetLastReading();
+    await agent.call(name, args[name as keyof typeof args]);
   }
-  assert.equal(moodle.requests.length, 3);
+  // The very first one, then one for each tool that gives dates.
+  assert.equal(moodle.requests.length, 1 + 5);
   for (const { method, path, refused } of moodle.requests) {
     assert.deepEqual([method, path, refused], ["GET", CALENDAR, false]);
   }

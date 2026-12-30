@@ -1,8 +1,10 @@
 import { chmodSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Problem } from "./problem.ts";
 
+const INSIST_EVERY_MS = 250;
 const SQLITE_BUSY = 5;
 const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
@@ -117,6 +119,31 @@ function isPrivate(file: string): boolean {
   return (mode & 0o077) === 0;
 }
 
+/** Another process kept the file for longer than `waitMs`. */
+export function isBusy(error: unknown): boolean {
+  if (error instanceof Problem) return error.code === "storeBusy";
+  const { errcode = 0 } = error as { errcode?: number };
+  return (errcode & 0xff) === SQLITE_BUSY;
+}
+
+/**
+ * For what must be written in the end: tries again for as long as another
+ * process holds the file, or until `signal` says to stop.
+ */
+export async function insist<T>(
+  write: () => T | Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  for (;;) {
+    try {
+      return await write();
+    } catch (error) {
+      if (!isBusy(error) || signal?.aborted) throw error;
+    }
+    await sleep(INSIST_EVERY_MS, null, { signal }).catch(() => {});
+  }
+}
+
 /** Explains what the system or SQLite refused to do with this file. */
 export function fileProblem(error: unknown, path: string): unknown {
   if (!(error instanceof Error) || error instanceof Problem) return error;
@@ -127,7 +154,7 @@ export function fileProblem(error: unknown, path: string): unknown {
   };
   if (code === "ERR_SQLITE_ERROR") {
     const reason = (errcode ?? 0) & 0xff;
-    if (reason === SQLITE_BUSY) return new Problem("storeBusy", path);
+    if (isBusy(error)) return new Problem("storeBusy", path);
     const damaged = [SQLITE_CORRUPT, SQLITE_NOTADB].includes(reason);
     return new Problem(damaged ? "storeUnreadable" : "storeUnavailable", path);
   }
