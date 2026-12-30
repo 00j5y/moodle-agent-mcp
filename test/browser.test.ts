@@ -213,6 +213,34 @@ test("a profile is erased for good, however the sign-in ends", {
       }),
     ),
 
+    t.test("does not say it is signed in once signed out", (t) =>
+      trial(t, async (moodle, home) => {
+        // Five seconds for the browser, then five more for its program.
+        const env = {
+          ...(await session(moodle)),
+          FAKE_STUCK: "1",
+          FAKE_DEAF: "1",
+        };
+        let signedOut: ReturnType<Home["try"]> | undefined;
+        const { code, said } = await signIn(
+          moodle,
+          home,
+          env,
+          /slow to close/,
+          () => {
+            signedOut = home.try(["signout"]);
+          },
+        );
+        assert.ok(await signedOut);
+        assert.equal(code, 1, said);
+        assert.match(said, /Not signed in: another command erased/);
+        assert.doesNotMatch(said, /Signed in\./);
+        assertStopped(home, "last");
+        assert.match(await home.ask("connection_status"), /^Not configured/);
+        await assertNothingComesBack(home);
+      }),
+    ),
+
     t.test("started by a script that waits for it", (t) =>
       trial(t, async (moodle, home) => {
         const others = ["renderer", CRASHES];

@@ -473,6 +473,8 @@ destination: one answer on each line, in the order of the questions.`,
     cookieNotEnough: () =>
       "You did sign in, but this site wants more than the session cookie of Moodle, the only one this connector keeps. Nothing was saved. The calendar works without signing in.",
     cancelled: () => "Cancelled. Nothing was saved.",
+    signedOutMeanwhile: () =>
+      `Not signed in: another command erased or replaced the session while the browser was closing. To sign in again: ${run("signin")}`,
     badUsage: () => `This command was not understood. See: ${run("--help")}`,
     secretInArguments: () =>
       "Nothing was done. A link, a key or another secret must not be typed in the command: the terminal keeps it, and other programs can read it. Run the command without it, it will be asked for. If it was a real one, change it where it comes from.",
@@ -933,6 +935,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     cookieNotEnough: () =>
       "La connexion a réussi, mais ce site exige plus que le cookie de session de Moodle, le seul que garde ce connecteur. Rien n'a été enregistré. Le calendrier fonctionne sans connexion.",
     cancelled: () => "Annulé. Rien n'a été enregistré.",
+    signedOutMeanwhile: () =>
+      `Pas de connexion : une autre commande a effacé ou remplacé la session pendant la fermeture du navigateur. Pour se connecter de nouveau : ${run("signin")}`,
     badUsage: () => `Commande non comprise. Voir : ${run("--help")}`,
     secretInArguments: () =>
       "Rien n'a été fait. Un lien, une clé ou un autre secret ne doit pas être écrit dans la commande : le terminal le garde, et d'autres programmes peuvent le lire. Lancer la commande sans lui, il sera demandé. S'il était vrai, le changer là d'où il vient.",

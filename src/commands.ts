@@ -171,6 +171,9 @@ async function signin(context: Context): Promise<void> {
       }),
     );
   });
+  // The browser can take a while to close, and the user sign out meanwhile.
+  const { session } = await connections.vault.read();
+  if (session?.site !== site.url) throw new Problem("signedOutMeanwhile");
   say(messages.signedIn);
   await sayWhereKeyIs(context, connections.vault);
 }
