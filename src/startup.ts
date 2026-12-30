@@ -7,7 +7,13 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { POWERSHELL, type Result, type Run, runProgram } from "./keychain.ts";
+import {
+  moduleOfWindows,
+  POWERSHELL,
+  type Result,
+  type Run,
+  runProgram,
+} from "./keychain.ts";
 import { createPrivately, fileProblem, readText } from "./private-file.ts";
 import { Problem } from "./problem.ts";
 import { configFolder, homeFolder, type Paths } from "./settings.ts";
@@ -236,8 +242,12 @@ function asXml(word: string): string {
   return `<string>${text}</string>`;
 }
 
+const MODULES = ["Microsoft.PowerShell.Utility", "ScheduledTasks"]
+  .map(moduleOfWindows)
+  .join("\n");
 /** What it needs comes from standard input: nothing to escape in the script. */
-const INSTALL_TASK = `$ErrorActionPreference = 'Stop'
+const INSTALL_TASK = `${MODULES}
+$ErrorActionPreference = 'Stop'
 $given = [Console]::In.ReadToEnd() | ConvertFrom-Json
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $action = New-ScheduledTaskAction -Execute $given.command -Argument $given.arguments
@@ -247,7 +257,8 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 Register-ScheduledTask -TaskName '${NAME}' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName '${NAME}'`;
 /** Ours alone: this name, at the root. Another trouble than its absence stops. */
-const FIND_TASK = `$ErrorActionPreference = 'Stop'
+const FIND_TASK = `${MODULES}
+$ErrorActionPreference = 'Stop'
 try {
   $task = Get-ScheduledTask -TaskPath '\\' -TaskName '${NAME}'
 } catch {

@@ -1,12 +1,16 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { POWERSHELL, type Run, runProgram } from "./keychain.ts";
+import {
+  moduleOfWindows,
+  POWERSHELL,
+  type Run,
+  runProgram,
+} from "./keychain.ts";
 
 /**
- * The module is named, as in the script of the keychain, not searched for. What
- * is written passes through the letters of an older time, where an accent can
- * become another letter, or two: a `?` stays what it is.
+ * What is written passes through the letters of an older time, where an accent
+ * can become another letter, or two: a `?` stays what it is.
  */
-export const LIST = `Import-Module "$PSHOME\\Modules\\CimCmdlets" -ErrorAction SilentlyContinue
+export const LIST = `${moduleOfWindows("CimCmdlets")}
 $ErrorActionPreference = 'Stop'
 Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate, CommandLine | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks }) $($_.CommandLine -replace '\\s', ' ' -creplace '[^ -~]', '?')" }`;
 

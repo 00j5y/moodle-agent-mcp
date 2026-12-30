@@ -333,6 +333,9 @@ test("on Windows, a task of this user receives the exact paths", async () => {
   ]) {
     assert.match(script, part);
   }
+  const modules =
+    /^Import-Module .*Utility".*\nImport-Module .*ScheduledTasks"/;
+  assert.match(script, modules, "searched for otherwise: half a minute");
   assert.doesNotMatch(script, /Élodie|l'appli/, "nothing to escape in it");
   assert.match(input, /^[ -~]+$/, "read the same by an old PowerShell");
   assert.deepEqual(JSON.parse(input), {

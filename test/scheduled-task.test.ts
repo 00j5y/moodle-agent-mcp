@@ -11,19 +11,27 @@ import { anyPowershell, withPowershell } from "./system.ts";
 
 /**
  * Put before our scripts: a computer with this task alone, or without any. The
- * tasks of the true one are never read.
+ * tasks of the true one are never read. No command is searched for: only the
+ * modules that a script names are there.
  */
 const fakeTasks = (given: string | null) => `
-function Get-ScheduledTask {
-  param($TaskPath, $TaskName)
-  if ("$TaskPath$TaskName" -ne '\\moodle-agent-mcp') { throw 'not ours' }
-  ${
-    given === null
-      ? "Write-Error 'No such task' -Category ObjectNotFound -ErrorAction Stop"
-      : `@{ Actions = @{ Arguments = '${given.replaceAll("'", "''")}' } }`
+$PSModuleAutoLoadingPreference = 'None'
+function Import-Module {
+  param($Name, $ErrorAction)
+  if ($Name -ne "$PSHOME\\Modules\\ScheduledTasks") {
+    return Microsoft.PowerShell.Core\\Import-Module $Name -Global
   }
+  function global:Get-ScheduledTask {
+    param($TaskPath, $TaskName)
+    if ("$TaskPath$TaskName" -ne '\\moodle-agent-mcp') { throw 'not ours' }
+    ${
+      given === null
+        ? "Write-Error 'No such task' -Category ObjectNotFound -ErrorAction Stop"
+        : `@{ Actions = @{ Arguments = '${given.replaceAll("'", "''")}' } }`
+    }
+  }
+  function global:Unregister-ScheduledTask { 'removed' }
 }
-function Unregister-ScheduledTask { 'removed' }
 `;
 
 const task = (file: string) =>
