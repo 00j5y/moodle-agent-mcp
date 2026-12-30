@@ -436,6 +436,11 @@ destination: one answer on each line, in the order of the questions.`,
   autostartIsOff: `Automatic start: off. To send reminders without a window left open: ${run("autostart on")}`,
   autostartRuns: "Automatic start: on, and running.",
   autostartStopped: `Automatic start: on, but not running now. It starts when you log in to this computer. To start it now: ${run("autostart on")}`,
+  autostartIdle: "Automatic start: not running.",
+  autostartForgotten: `This computer does not start it any more when you log in. To repair it: ${run("autostart on")}`,
+  autostartElsewhere: `When you log in, this computer starts the reminders of another installation of this program, not these. To start these instead: ${run("autostart on")}`,
+  autostartSilent:
+    "The system did not answer: no way to know whether it starts when you log in.",
   autostartGone: (path: string) =>
     `Automatic start: broken, because this is no longer there: ${path}. To repair it: ${run("autostart on")}`,
   autostartHalfOff: `Automatic start: stopped, but the system may still know it. To finish: ${run("autostart off")}`,
@@ -1013,6 +1018,11 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   autostartIsOff: `Démarrage automatique : désactivé. Pour envoyer les rappels sans fenêtre ouverte : ${run("autostart on")}`,
   autostartRuns: "Démarrage automatique : activé, et en marche.",
   autostartStopped: `Démarrage automatique : activé, mais pas en marche. Il démarre à l'ouverture de votre session sur cet ordinateur. Pour le démarrer maintenant : ${run("autostart on")}`,
+  autostartIdle: "Démarrage automatique : pas en marche.",
+  autostartForgotten: `Cet ordinateur ne le démarre plus à l'ouverture de votre session. Pour réparer : ${run("autostart on")}`,
+  autostartElsewhere: `À l'ouverture de votre session, cet ordinateur démarre les rappels d'une autre installation de ce programme, pas ceux-ci. Pour démarrer ceux-ci à la place : ${run("autostart on")}`,
+  autostartSilent:
+    "Le système n'a pas répondu : impossible de savoir s'il démarre à l'ouverture de votre session.",
   autostartGone: (path) =>
     `Démarrage automatique : en panne, car ceci n'est plus là : ${path}. Pour réparer : ${run("autostart on")}`,
   autostartHalfOff: `Démarrage automatique : arrêté, mais le système le connaît peut-être encore. Pour finir : ${run("autostart off")}`,

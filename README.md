@@ -348,6 +348,8 @@ node dist/cli.js autostart on
 
 It uses what each system has for this, for your account only and without the rights of an administrator: a user service of systemd on Linux, a LaunchAgent on macOS, the Task Scheduler on Windows. A Linux without systemd is told so, and `watch` remains.
 
+Your account has room for one automatic start only. If you have this program in two places, `autostart on` takes the place of the other one, while `autostart off` and `signout` leave it alone and tell you that it is there.
+
 All of them use the saved link: one that is only in the settings of your agent is unknown to them.
 
 What to expect:
@@ -427,7 +429,7 @@ Start with `node dist/cli.js status`: it says what works, what does not, and wha
 | No keychain answers                            | Unlock it, or use [`--key-file`](#install)                                                                     |
 | Your agent does not know its Moodle tools      | Open a new conversation. If the folder was moved, run `connect` again: it says which entry to remove first     |
 | A reminder did not arrive                      | `destination test` followed by the name of the service, then `autostart on` if `status` says that nothing runs |
-| The automatic start is broken                  | A new Node.js or a moved folder can do that. `status` says what is gone, and `autostart on` repairs it         |
+| The automatic start is broken                  | A new Node.js, a moved folder or a system that forgot it. `status` says which, and `autostart on` repairs it   |
 | On macOS, the automatic start does not go well | Keep the folder out of Desktop, Documents and Downloads: macOS can refuse them to a program without a window   |
 
 To tell us about a problem, [open an issue](https://github.com/00j5y/moodle-agent-mcp/issues) with what the command wrote. Remove your name and the address of your Moodle first, and never put a link, a key or a token in it. For a security flaw, follow [SECURITY.md](SECURITY.md) instead.

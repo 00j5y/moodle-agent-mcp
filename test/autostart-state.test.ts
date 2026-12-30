@@ -99,8 +99,12 @@ test("the state says why nothing leaves", onLinux, async () => {
     return last.includes(lost);
   }, "the problem");
 
+  // Our file says nothing any more, but the system goes on.
   writeFileSync(file, "{");
-  assert.match(await status(), /Automatic start: off/);
+  assert.match(
+    await status(),
+    /Automatic start: stopped, but the system may still know it/,
+  );
   await off();
   assertNothingLeft();
 });

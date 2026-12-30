@@ -6,7 +6,9 @@ import { test } from "node:test";
 import { readPaths } from "../src/settings.ts";
 import { cli } from "./agent.ts";
 import {
+  forget,
   isThere,
+  off,
   on,
   onLinux,
   ready,
@@ -80,6 +82,11 @@ for (const [what, wasOn] of [
             "its start",
           );
         }
+        assert.match(
+          await status(),
+          /^Automatic start: .* this computer starts the reminders of another installation of this program, not these\. .* autostart on/m,
+        );
+
         const said = await home.run(command);
         assert.match(said, /another installation .*: they were left as they/);
         assert.doesNotMatch(said, /^Stopped/m);
@@ -108,6 +115,11 @@ test("turned on, it takes the place of the other one", onLinux, async () => {
   assert.ok(!started().includes(other));
   assert.match(await status(), /on, and running\. Its last pass/);
 
+  use("other");
+  assert.match(
+    await status(),
+    /^Automatic start: not running\. .* another installation .* Its last pass/m,
+  );
   // The place is taken first: when nothing starts, nothing of it stays.
   const { pid: last } = systemd;
   const late = use("late");
@@ -119,5 +131,30 @@ test("turned on, it takes the place of the other one", onLinux, async () => {
   assert.deepEqual(ours(late), []);
   assert.equal(systemd.isEnabled, false);
   assert.equal(isThere(last), false);
+  assert.match(await status(), /Automatic start: off/);
+});
+
+test("the state is asked to the system", onLinux, async () => {
+  await ready();
+  await on();
+  forget();
+  const forgotten = /does not start it any more .* autostart on/;
+  assert.match(await status(), /on, and running\. This computer does not/);
+  assert.match(await status(), forgotten);
+  systemd.user("logout");
+  const said = await status();
+  assert.match(said, /^Automatic start: not running\. This computer does not/m);
+  assert.match(said, forgotten);
+  assert.doesNotMatch(said, /It starts when you log in/);
+
+  systemd.set("absent");
+  const silent = await status();
+  assert.match(silent, /not running\. The system did not answer: no way to/);
+  assert.match(silent, /^Reminders before each/m, "the rest is still told");
+  systemd.set("usual");
+
+  await on();
+  assert.match(await status(), /on, and running\. Its last pass/);
+  await off();
   assert.match(await status(), /Automatic start: off/);
 });

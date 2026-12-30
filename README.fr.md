@@ -349,6 +349,8 @@ node dist/cli.js autostart on --lang fr
 
 Il utilise ce que chaque système a pour cela, pour ton compte seul et sans droits d'administrateur : un service utilisateur de systemd sous Linux, un LaunchAgent sous macOS, le Planificateur de tâches sous Windows. Un Linux sans systemd reçoit une explication, et `watch` reste possible.
 
+Ton compte n'a de place que pour un seul démarrage automatique. Si tu as ce programme à deux endroits, `autostart on` prend la place de l'autre, tandis que `autostart off` et `signout` n'y touchent pas et te disent qu'il est là.
+
 Tous utilisent le lien enregistré : un lien présent seulement dans les réglages de ton agent leur est inconnu.
 
 À quoi s'attendre :
@@ -428,7 +430,7 @@ Commence par `node dist/cli.js status --lang fr` : il dit ce qui marche, ce qui 
 | Aucun trousseau ne répond                                 | Déverrouille-le, ou utilise [`--key-file`](#installer)                                                                 |
 | Ton agent ne connaît pas ses outils Moodle                | Ouvre une nouvelle conversation. Si le dossier a été déplacé, relance `connect` : il dit quelle entrée enlever d'abord |
 | Un rappel n'est pas arrivé                                | `destination test` suivi du nom du service, puis `autostart on` si `status` dit que rien ne tourne                     |
-| Le démarrage automatique est cassé                        | Un nouveau Node.js ou un dossier déplacé peut suffire. `status` dit ce qui a disparu, et `autostart on` le répare      |
+| Le démarrage automatique est cassé                        | Un nouveau Node.js, un dossier déplacé ou un oubli du système. `status` dit pourquoi, et `autostart on` le répare      |
 | Sous macOS, le démarrage automatique ne se passe pas bien | Garde le dossier hors de Bureau, Documents et Téléchargements : macOS peut les refuser à un programme sans fenêtre     |
 
 Pour nous signaler un problème, [ouvre un ticket](https://github.com/00j5y/moodle-agent-mcp/issues) avec ce que la commande a écrit. Enlève d'abord ton nom et l'adresse de ton Moodle, et n'y mets jamais un lien, une clé ou un jeton. Pour une faille de sécurité, suis plutôt [SECURITY.fr.md](SECURITY.fr.md).
