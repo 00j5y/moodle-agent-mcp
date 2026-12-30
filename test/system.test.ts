@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
+import { Home } from "./agent.ts";
+import { terminal } from "./desktop.ts";
 import { endAll, running, withCleanup } from "./system.ts";
 
 test("programs are found by their arguments, until they have ended", async () => {
@@ -18,6 +20,34 @@ test("programs are found by their arguments, until they have ended", async () =>
   assert.ok(found[0]?.arguments.includes("setInterval"));
   await endAll(mark);
   assert.deepEqual(await running(mark), []);
+});
+
+test("on Windows, a trial leaves out the settings of whoever runs it", (t) => {
+  const home = new Home();
+  t.after(() => home.remove());
+  const { LOCALAPPDATA, APPDATA } = home.env;
+  const link = "https://moodle.example.org/export.php";
+  const own = {
+    Path: "C:\\Windows",
+    USERPROFILE: "C:\\Users\\someone",
+    LocalAppData: "C:\\Users\\someone\\local",
+    AppData: "C:\\Users\\someone\\settings",
+    MOODLE_AGENT_CALENDAR_URL: link,
+    Moodle_Agent_Calendar_Url: link,
+    moodle_agent_timezone: "Asia/Tokyo",
+    MOODLE_AGENT_LANG: "fr",
+    MOODLE_AGENT_BROWSER: "C:\\browser.exe",
+  };
+  const { Path, USERPROFILE } = own;
+  assert.deepEqual(terminal(home, "win32", own), {
+    Path,
+    USERPROFILE,
+    LOCALAPPDATA,
+    APPDATA,
+  });
+  for (const platform of ["linux", "darwin"] as const) {
+    assert.deepEqual(terminal(home, platform, own), home.env, platform);
+  }
 });
 
 test("a failure is not hidden by the cleaning up that fails after it", async () => {

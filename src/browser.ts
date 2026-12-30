@@ -11,9 +11,10 @@ import { rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
+import { type Run, runProgram } from "./keychain.ts";
 import { createPrivately, fileProblem } from "./private-file.ts";
 import { Problem } from "./problem.ts";
-import { isInUse } from "./programs.ts";
+import { isInUse, listPrograms } from "./programs.ts";
 import { environmentForOthers } from "./settings.ts";
 
 const ANSWER_MS = 30_000;
@@ -300,7 +301,9 @@ async function eraseOnceUnused(profile: string): Promise<boolean> {
   while (true) {
     // Looking can be long too: what it saw may be over when it answers.
     const isLast = Date.now() > limit;
-    if (!(await isInUse(basename(profile)))) return removeProfile(profile);
+    if (!isInUse(basename(profile), await listPrograms())) {
+      return removeProfile(profile);
+    }
     if (isLast) return false;
     await sleep(100);
   }
@@ -310,20 +313,30 @@ async function eraseOnceUnused(profile: string): Promise<boolean> {
  * Erases what sign-ins stopped by force left behind. Returns the profiles that
  * stay: one of their programs seems to be running, or the system refused.
  */
-export async function removeProfiles(folder: string): Promise<string[]> {
+export async function removeProfiles(
+  folder: string,
+  platform: NodeJS.Platform = process.platform,
+  run: Run = runProgram,
+): Promise<string[]> {
   if (!existsSync(folder)) return [];
   const left: string[] = [];
+  const alone: string[] = [];
   for (const name of readdirSync(folder)) {
     const [, pid] = PROFILE.exec(name) ?? [];
     if (!pid) continue;
     const profile = join(folder, name);
-    // The browser goes away a moment after the program that opened it. It
-    // takes its link away first, then writes its settings: only the end of
-    // its programs counts. Looked for last: nobody can start one any more.
     const programs = [Number(pid), browserOf(profile)];
-    const isOpen =
-      programs.some((program) => program && isAlive(program)) ||
-      (await isInUse(name));
+    const isOpen = programs.some((program) => program && isAlive(program));
+    (isOpen ? left : alone).push(profile);
+  }
+  if (alone.length === 0) return left;
+  // The browser goes away a moment after the program that opened it. It takes
+  // its link away first, then writes its settings: only the end of its programs
+  // counts. One list is enough for all, but only here: whoever could start a
+  // browser on one of these profiles had already ended.
+  const programs = await listPrograms(platform, run);
+  for (const profile of alone) {
+    const isOpen = isInUse(basename(profile), programs);
     if (isOpen || !(await removeProfile(profile))) left.push(profile);
   }
   return left;

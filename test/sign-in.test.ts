@@ -20,11 +20,18 @@ import {
   PASSWORD,
   profileFolders,
   profiles,
+  terminal,
   trial,
 } from "./desktop.ts";
 import type { FakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
-import { isListening, onRealSystem, running, until } from "./system.ts";
+import {
+  isListening,
+  onRealSystem,
+  running,
+  secondsSince,
+  until,
+} from "./system.ts";
 
 const isLinux = process.platform === "linux";
 
@@ -362,6 +369,14 @@ test("signing in with a browser", {
 
 test("without a browser that works, says it and changes nothing", (t) =>
   trial(t, async (moodle, home) => {
+    home.env = terminal(home);
+    const times: string[] = [];
+    const refused = async (env: NodeJS.ProcessEnv) => {
+      const asked = Date.now();
+      const said = await home.fail(["signin", moodle.url], "", env);
+      times.push(secondsSince(asked));
+      return said;
+    };
     await home.run(["calendar", "--key-file"], moodle.calendarUrl);
     const vault = readFileSync(home.file("vault.db"));
     // It starts, then refuses what a browser would accept.
@@ -377,7 +392,7 @@ test("without a browser that works, says it and changes nothing", (t) =>
       trials.push([{ MOODLE_AGENT_BROWSER: process.execPath }, /no screen/]);
     }
     for (const [env, expected] of trials) {
-      const said = await home.fail(["signin", moodle.url], "", env);
+      const said = await refused(env);
       assert.match(said, expected);
       assert.match(said, /The calendar works without signing in/);
       assert.deepEqual(profiles(home), []);
@@ -392,7 +407,7 @@ test("without a browser that works, says it and changes nothing", (t) =>
       mkdirSync(profile);
       writeFileSync(join(profile, "file"), "");
     }
-    const said = await home.fail(["signin", moodle.url], "", failing);
+    const said = await refused(failing);
     assert.match(said, /An earlier sign-in.* could not be erased/);
     assert.ok(said.includes(ours), "names the one that stays");
     assert.ok(!said.includes(ended), "and no other");
@@ -405,6 +420,7 @@ test("without a browser that works, says it and changes nothing", (t) =>
     rmSync(ours, { recursive: true });
     assert.deepEqual(readFileSync(home.file("vault.db")), vault);
     assert.match(await home.ask("upcoming_deadlines"), /carte du ciel/);
+    t.diagnostic(`signing in: ${times.join(", ")}`);
   }));
 
 test("a browser from Snap cannot be used: it does not see our folder", () => {

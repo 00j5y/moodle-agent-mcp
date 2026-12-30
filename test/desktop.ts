@@ -96,11 +96,47 @@ function desktop(home: Home): NodeJS.ProcessEnv {
   const folders = Object.entries(home.env).filter(
     ([name]) => !isWindows || name === "LOCALAPPDATA",
   );
-  return {
-    ...process.env,
+  const { MOODLE_AGENT_BROWSER } = process.env;
+  return replaceIn(process.env, {
     ...Object.fromEntries(folders),
     ...(process.platform === "linux" && { TMPDIR: home.folder }),
-  };
+    ...(MOODLE_AGENT_BROWSER && { MOODLE_AGENT_BROWSER }),
+  });
+}
+
+/**
+ * The environment of a command typed in a terminal, for those that look at the
+ * programs. With the few variables of an agent, that has taken up to a minute
+ * on Windows: why is not proven. All our data still goes to the folder of the
+ * trial, the file of the key included.
+ */
+export function terminal(
+  { env }: Home,
+  platform: NodeJS.Platform = process.platform,
+  own: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  if (platform !== "win32") return env;
+  const { LOCALAPPDATA, APPDATA } = env;
+  return replaceIn(own, { LOCALAPPDATA, APPDATA });
+}
+
+/**
+ * The environment of whoever runs the tests, with others in place of theirs.
+ * Without our settings: theirs would have the tests read their real calendar.
+ * Windows makes no difference between `Path` and `PATH`.
+ */
+function replaceIn(
+  own: NodeJS.ProcessEnv,
+  others: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const replaced = new Set(
+    Object.keys(others).map((name) => name.toUpperCase()),
+  );
+  const kept = Object.entries(own).filter(([given]) => {
+    const name = given.toUpperCase();
+    return !name.startsWith("MOODLE_AGENT_") && !replaced.has(name);
+  });
+  return { ...Object.fromEntries(kept), ...others };
 }
 
 /** Its programs: the folder of the trial is in their arguments. */
