@@ -28,3 +28,12 @@ test("what reads documents cannot write, start a program or look elsewhere", asy
   assert.deepEqual(readdirSync(folder), ["there"]);
   assert.equal(readFileSync(join(folder, "there"), "utf8"), "before");
 });
+
+test("an answer that is too long is not kept", async (t) => {
+  const home = new Home();
+  t.after(() => home.remove());
+  const read = (max: number) =>
+    new Apart(max, INTRUDER).read<object>(home.folder, "", 60_000);
+  assert.deepEqual(await read(10), { refused: "tooHeavy" });
+  assert.deepEqual(Object.keys(await read(10_000)), ["main", "thread"]);
+});

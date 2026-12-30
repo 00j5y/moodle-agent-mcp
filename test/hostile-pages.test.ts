@@ -117,6 +117,9 @@ for (const way of ["session", "key"] as const) {
   );
 }
 
+/** Its reader then has the whole page, and is far from the end of it. */
+const READING_MS = 1500;
+
 test("nothing goes on reading once the connector is gone", async () => {
   await withAgent("session", inDescription, async (agent) => {
     agent.call("course_content", { course: 2 }).catch(() => {});
@@ -125,9 +128,11 @@ test("nothing goes on reading once the connector is gone", async () => {
       reader = (await startedBy(agent.pid))[0]?.pid ?? 0;
       return reader > 0;
     }, "the page being read");
-    process.kill(agent.pid, "SIGKILL");
     const isOver = async () =>
       !(await running("extraction.")).some(({ pid }) => pid === reader);
+    await sleep(READING_MS);
+    assert.equal(await isOver(), false, "it was still reading");
+    process.kill(agent.pid, "SIGKILL");
     // Windows does not tell that a parent is gone: only the time ends it.
     const limitMs = process.platform === "win32" ? 15_000 : 5000;
     await until(isOver, "the end of the reading", limitMs);
