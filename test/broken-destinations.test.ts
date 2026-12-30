@@ -101,6 +101,16 @@ test("a command left open says that a destination works once it does", async () 
   assert.equal(count(output, BACK), 1, output);
 });
 
+test("a deadline that is over repairs no destination", async () => {
+  moodle.events.length = 0;
+  add("TP1", HOUR / 5);
+  services.trouble("discord", ...Array<Trouble>(20).fill(FAILS));
+  const output = await watch(6);
+  assert.deepEqual(received(), { discord: 3, slack: 1 });
+  assert.match(output, /discord: a message did not leave/);
+  assert.doesNotMatch(output, BACK);
+});
+
 test("Moodle that answers again repairs no destination", async () => {
   moodle.addFault({
     path: "/moodle/calendar/export_execute.php",
