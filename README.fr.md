@@ -172,10 +172,10 @@ Seule la première est active au départ. Les autres sont [à ajouter](#les-envo
 
 Claude, Codex et les autres agents ne peuvent pas t'appeler. Quand tu parles à l'un d'eux, le connecteur lui dit de demander ce que tu ne sais pas encore. S'il oublie, demande-lui quoi de neuf sur Moodle. Deux outils servent à cela :
 
-| Outil               | Ce qu'il fait                                                                                        |
-| ------------------- | ---------------------------------------------------------------------------------------------------- |
-| `pending_reminders` | Donne ce que cet agent n'a pas encore montré, une seule fois. Chaque agent a ses propres rappels     |
-| `mark_as_done`      | Arrête les rappels d'une échéance terminée pour toi, ou les remet. Noté sur cet ordinateur seulement |
+| Outil               | Ce qu'il fait                                                                                                                                                               |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pending_reminders` | Donne ce que cet agent n'a pas encore montré, une seule fois. Chaque agent a ses propres rappels                                                                            |
+| `mark_as_done`      | Arrête les rappels d'une échéance terminée pour toi, ou les remet. Une échéance marquée terminée ne prévient plus, même si sa date bouge. Noté sur cet ordinateur seulement |
 
 Pour choisir comment tu es prévenu :
 

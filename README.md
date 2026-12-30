@@ -171,10 +171,10 @@ Only the first is on from the start. The others are [yours to add](#send-them-so
 
 Claude, Codex and other agents cannot call you. When you talk to one, the connector tells it to ask for what you have not been told yet. If it forgets, ask it what is new on Moodle. Two tools do it:
 
-| Tool                | What it does                                                                                          |
-| ------------------- | ----------------------------------------------------------------------------------------------------- |
-| `pending_reminders` | Gives what this agent has not shown yet, once. Each agent has its own reminders                       |
-| `mark_as_done`      | Stops the reminders of a deadline you are done with, or brings them back. Noted on this computer only |
+| Tool                | What it does                                                                                                                                                                 |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pending_reminders` | Gives what this agent has not shown yet, once. Each agent has its own reminders                                                                                              |
+| `mark_as_done`      | Stops the reminders of a deadline you are done with, or brings them back. A deadline marked as done gives no more alert, even if its date moves. Noted on this computer only |
 
 To choose how you are reminded:
 
