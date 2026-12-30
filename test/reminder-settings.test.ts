@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { writeWhole } from "../src/private-file.ts";
 import { Agent } from "./agent.ts";
 import { add, home } from "./reminder-home.ts";
 import { HOUR } from "./reminders.ts";
@@ -73,6 +82,18 @@ test("a wrong setting is refused with a clear sentence, and changes nothing", as
     }),
   );
   assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("a program that reads during a change never finds half a file", () => {
+  const file = join(home.folder, "kept", "settings.json");
+  writeWhole(file, "old");
+  // Another name for the same content: what a program that reads now would see.
+  const open = join(home.folder, "open");
+  linkSync(file, open);
+  writeWhole(file, "new");
+  assert.equal(readFileSync(open, "utf8"), "old");
+  assert.equal(readFileSync(file, "utf8"), "new");
+  assert.deepEqual(readdirSync(dirname(file)), [basename(file)]);
 });
 
 test("a settings file edited by hand is respected, or refused as a whole", async () => {
