@@ -30,6 +30,8 @@ export interface Received {
   path: string;
   headers: IncomingHttpHeaders;
   body: string;
+  /** What it was answered. 0 when it was not. */
+  status: number;
   /** Whether the other end gave up before the answer. */
   gaveUp: boolean;
 }
@@ -122,15 +124,28 @@ export class FakeServices {
     const { method = "", headers } = req;
     const at = Date.now();
     const body = await text(req);
-    const received = { at, method, host, path, headers, body, gaveUp: false };
+    const received: Received = {
+      at,
+      method,
+      host,
+      path,
+      headers,
+      body,
+      status: 0,
+      gaveUp: false,
+    };
+    const send = (answer: Answer) => {
+      received.status = answer.status;
+      reply(res, answer);
+    };
     this.received.push(received);
     const service = (Object.keys(SERVICES) as Posted[]).find(
       (name) => SERVICES[name].host === host,
     );
-    if (!service) return send(res, { status: 418 });
+    if (!service) return send({ status: 418 });
     const disliked = this.#disliked.get(service);
     if (disliked && body.includes(disliked)) {
-      return send(res, { status: 400, body: { message: "Blocked", code: 20 } });
+      return send({ status: 400, body: { message: "Blocked", code: 20 } });
     }
     const trouble =
       this.#troubles.get(service)?.shift() ??
@@ -144,12 +159,12 @@ export class FakeServices {
       res.writeHead(200, { "content-length": 100 });
       res.write("{", () => res.destroy());
     } else {
-      send(res, trouble);
+      send(trouble);
     }
   }
 }
 
-function send(
+function reply(
   res: ServerResponse,
   { status, body = "", headers = {} }: Answer,
 ): void {

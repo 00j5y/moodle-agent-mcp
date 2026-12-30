@@ -780,8 +780,12 @@ test("many long titles leave in messages that each service accepts", () =>
       ...(await passOf(setting, to(...all))),
     ];
     for (const { name, problem } of reports) assert.equal(problem, null, name);
-    const discord = services
-      .take()
+    // The engine would cut one that is refused: it must not be too long at all.
+    const received = services.take();
+    for (const { host, status } of received) {
+      assert.ok(status >= 200 && status < 300, `${host} ${status}`);
+    }
+    const discord = received
       .filter(({ host }) => host === HOSTS.discord)
       .map((received) => bodyOf(received).content as string);
     assert.ok(discord.length > 1);
