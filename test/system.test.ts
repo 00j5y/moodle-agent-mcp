@@ -6,20 +6,26 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
+import { isHelper } from "../src/browser.ts";
+import { LIST, programsWith } from "../src/programs.ts";
 import { Home } from "./agent.ts";
 import { desktop, terminal } from "./desktop.ts";
 import {
   anyPowershell,
   endAll,
   POWERSHELL,
+  PROGRAMS,
+  programsIn,
   running,
   timesOfPowershell,
   withCleanup,
   withPowershell,
 } from "./system.ts";
 
+const isWindows = process.platform === "win32";
+
 test("programs are found by their arguments, until they have ended", async () => {
-  const mark = randomUUID();
+  const mark = `Élève d'été ${randomUUID()}`;
   const waits = "setInterval(() => {}, 1000)";
   const child = spawn(process.execPath, ["-e", waits, mark]);
   const found = await running(mark);
@@ -30,6 +36,36 @@ test("programs are found by their arguments, until they have ended", async () =>
   assert.ok(found[0]?.arguments.includes("setInterval"));
   await endAll(mark);
   assert.deepEqual(await running(mark), []);
+});
+
+/**
+ * Put before our scripts: a browser of ours, for an account whose name has
+ * accents, and a program that hides its arguments. Windows writes in the letters
+ * of its own country, another PowerShell in those of Western Europe.
+ */
+const TWO_PROGRAMS = `function Get-CimInstance {
+  $name = "$([char]0xC9)l$([char]0xE8)ve $([char]0x141)"
+  [pscustomobject]@{ ProcessId = 12; ParentProcessId = 1; CreationDate = [DateTime]::UtcNow; CommandLine = "C:\\chrome.exe --type=x ""--user-data-dir=C:\\$name\\p""" }
+  [pscustomobject]@{ ProcessId = 13; ParentProcessId = 12; CommandLine = $null }
+}
+${isWindows ? "" : "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(28591)"}
+`;
+
+test("on Windows, accents do not hide a program", withPowershell, async (t) => {
+  const home = new Home();
+  t.after(() => home.remove());
+  const list = async (script: string) =>
+    (await anyPowershell(TWO_PROGRAMS + script, home.env)).stdout;
+  const profile = "C:\\Élève Ł\\p";
+  const command = `C:\\chrome.exe --type=x "--user-data-dir=${profile}"`;
+  assert.deepEqual(programsIn(await list(PROGRAMS)), [
+    { pid: 12, parent: 1, arguments: command },
+    { pid: 13, parent: 12, arguments: "" },
+  ]);
+  const [found, ...others] = programsWith("chrome", await list(LIST));
+  assert.deepEqual([found?.pid, others], [12, []]);
+  const helper = ["C:\\chrome.exe --type="];
+  assert.ok(isHelper(found?.command ?? "", helper, [profile], "win32"));
 });
 
 test("on Windows, a trial leaves out the settings of whoever runs it", (t) => {

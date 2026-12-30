@@ -561,7 +561,7 @@ function separated(command: string): string {
     .replace(/"([^"]*)"|\s+/g, (_, quoted?: string) => quoted ?? "\0");
 }
 
-/** PowerShell writes accents in another encoding. The list has no line break. */
+/** On Windows, the list has a `?` for each accent. It has no line break. */
 function comparable(text: string, platform: NodeJS.Platform): string {
   const shown = text.replace(/\s/g, " ").replace(/[^\0-~]/g, "?");
   return platform === "win32" ? shown.toLowerCase() : shown;

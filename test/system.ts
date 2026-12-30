@@ -48,16 +48,23 @@ async function onUnix(): Promise<Running[]> {
   });
 }
 
+/**
+ * What Windows PowerShell writes to a program has the letters of an older time,
+ * and no accent could be found there: they are written as JSON can.
+ */
+export const PROGRAMS = `$list = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CommandLine | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress
+[regex]::Replace($list, '[^ -~]', { param($one) '\\u{0:x4}' -f [int]$one.Value[0] })`;
+
 async function onWindows(): Promise<Running[]> {
+  return programsIn(await powershell(PROGRAMS));
+}
+
+export function programsIn(json: string): Running[] {
   const list: {
     ProcessId: number;
     ParentProcessId: number;
     CommandLine: string | null;
-  }[] = JSON.parse(
-    await powershell(
-      "Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CommandLine | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress",
-    ),
-  );
+  }[] = JSON.parse(json);
   return list.map(({ ProcessId, ParentProcessId, CommandLine }) => ({
     pid: ProcessId,
     parent: ParentProcessId,
