@@ -14,6 +14,14 @@ import { sendToFakes } from "./to-fake-services.ts";
 
 export type Posted = Exclude<ServiceName, "mail">;
 
+export const HOSTS = {
+  discord: "discord.com",
+  slack: "hooks.slack.com",
+  telegram: "api.telegram.org",
+  whatsapp: "graph.facebook.com",
+  openbot: "hooks.openbot.run",
+} satisfies Record<Posted, string>;
+
 export interface Answer {
   status: number;
   body?: string | object;
@@ -65,6 +73,10 @@ export const SECRETS = Object.values(ACCESS)
   .flatMap((values): string[] => Object.values(values))
   .filter((value) => value.length >= 8 && value !== "moodle_reminder")
   .flatMap((value) => [value, value.split("/").at(-1) ?? value]);
+
+export function bodyOf(received: Received | undefined) {
+  return JSON.parse(received?.body ?? "null");
+}
 
 /** The services, as their documentation says they answer. */
 export class FakeServices {
@@ -181,7 +193,7 @@ const SERVICES: Record<
   { host: string; answer(received: Received): Answer }
 > = {
   discord: {
-    host: "discord.com",
+    host: HOSTS.discord,
     answer({ path, body }) {
       const { pathname } = new URL(ACCESS.discord.discordWebhook);
       if (path !== `${pathname}?wait=true`) {
@@ -195,7 +207,7 @@ const SERVICES: Record<
     },
   },
   slack: {
-    host: "hooks.slack.com",
+    host: HOSTS.slack,
     answer({ path, body }) {
       if (path !== new URL(ACCESS.slack.slackWebhook).pathname) {
         return { status: 403, body: "invalid_token" };
@@ -212,7 +224,7 @@ const SERVICES: Record<
     },
   },
   telegram: {
-    host: "api.telegram.org",
+    host: HOSTS.telegram,
     answer({ path, body }) {
       const fails = (status: number, description: string) => ({
         status,
@@ -232,7 +244,7 @@ const SERVICES: Record<
     },
   },
   whatsapp: {
-    host: "graph.facebook.com",
+    host: HOSTS.whatsapp,
     answer({ path, headers, body }) {
       const { whatsappToken, whatsappSender, whatsappTemplate } =
         ACCESS.whatsapp;
@@ -255,7 +267,7 @@ const SERVICES: Record<
     },
   },
   openbot: {
-    host: "hooks.openbot.run",
+    host: HOSTS.openbot,
     answer({ path, headers, body }) {
       const { openbotWebhook, openbotSecret } = ACCESS.openbot;
       if (path !== new URL(openbotWebhook).pathname) return { status: 404 };
