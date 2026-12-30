@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Problem } from "./problem.ts";
 
 // The same place whether the code runs from its sources or once compiled.
 const PROGRAM = fileURLToPath(
@@ -40,7 +41,8 @@ export class Apart {
     limitMs: number,
   ): Promise<T | Failure> {
     const answer = this.#last.then(() => this.#run<T>(kind, input, limitMs));
-    this.#last = answer;
+    // One that failed says nothing about the next one.
+    this.#last = answer.catch(() => {});
     return answer;
   }
 
@@ -49,17 +51,24 @@ export class Apart {
     input: Uint8Array | string,
     limitMs: number,
   ): Promise<T | Failure> {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const { SystemRoot } = process.env;
       const child = spawn(
         process.execPath,
-        [...rights(), this.#program, kind, `${limitMs}`],
+        [...RIGHTS, this.#program, kind, `${limitMs}`],
         {
           env: SystemRoot ? { SystemRoot } : {},
           stdio: ["pipe", "pipe", "ignore"],
           windowsHide: true,
         },
       );
+      child.on("error", (error: NodeJS.ErrnoException) => {
+        if (child.pid === undefined) {
+          reject(new Problem("cannotStart", error.code));
+        }
+      });
+      // Without a free file descriptor, it does not even have its streams.
+      if (child.pid === undefined) return;
       let isTooHeavy = false;
       const stop = () => {
         isTooHeavy = true;
@@ -76,7 +85,6 @@ export class Apart {
       // It can stop before it has read everything.
       child.stdin.on("error", () => {});
       child.stdin.end(input);
-      child.on("error", () => {});
       child.on("close", (code) => {
         clearTimeout(timer);
         const answer = code === 0 ? parse<T>(Buffer.concat(chunks)) : null;
@@ -85,6 +93,9 @@ export class Apart {
     });
   }
 }
+
+/** Known from the start: finding them later would take a file descriptor. */
+const RIGHTS = rights();
 
 function rights(): string[] {
   const library = fileURLToPath(import.meta.resolve("unpdf")).split(sep);

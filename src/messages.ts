@@ -26,7 +26,7 @@ const english = (run: Command) => ({
     "Lists the Moodle courses of the user, with the id that the other tools need. Listing opens none of them. Read-only: changes nothing on Moodle.",
   contentTitle: "Content of a course",
   contentDescription:
-    "Lists the sections of one Moodle course and their items: name, type, dates, and whether read_course_item can read them. Opens none of these items. A long course comes with some sections by name only: ask for one with `section`.",
+    "Lists the sections of one Moodle course and their items: name, type, dates, and whether read_course_item can read them. Opens none of these items. A long course comes with some sections by name only: ask for one with `section`. That also gives whole the texts that are too long to be shown here.",
   readTitle: "Read an item of a course",
   readDescription:
     "Reads one item of a Moodle course: a document (PDF, Word, PowerPoint, OpenDocument, web page or text), a Moodle page, a folder, or the instructions of an assignment. For a folder, or files attached to a text, it gives their names: ask again with `file` to read one. Use it only for what the user's question needs: like in a browser, opening an item can mark it as seen or completed on Moodle, where teachers can see it. It never submits, answers or downloads to the disk. Quizzes, forums, grades and external links are not read.",
@@ -59,7 +59,13 @@ const english = (run: Command) => ({
   periods: { past: "past", current: "current", future: "not started" },
   emptyCourse: "The course was read, and it has no section.",
   askSection: (section: number) =>
-    `Call course_content with section ${section} to see its items.`,
+    `Call course_content with section ${section} to see its items and all its texts.`,
+  textsCut: (section: number) =>
+    `Texts that end with … are cut here, and can hold a date or an instruction further on. Call course_content with section ${section} to read them whole.`,
+  textsWhole:
+    "Texts that end with … are cut where they stand. They are whole in `longTexts`, in this part or in another.",
+  restrictionCut:
+    "The restriction is cut here. Call course_content with the section of this item to read it whole.",
   askPart: (part: number) => `Call this tool again with part ${part}.`,
   noSuchPart: (parts: number) =>
     `There is no such part. The last one is ${parts}.`,
@@ -273,6 +279,8 @@ A link or a key can also come from standard input, never from the command.`,
       "Moodle answered with something that is not a calendar. Check the export link.",
     truncated: () => "The calendar arrived incomplete.",
     unexpected: () => "Something unexpected went wrong in moodle-agent-mcp.",
+    cannotStart: (code) =>
+      `This computer could not start a program that moodle-agent-mcp needs${code && ` (${code})`}. Too many files or programs may be open. Try again in a moment.`,
     storeUnreadable: (path) =>
       `The local data file is damaged and cannot be read. Nothing was erased. To start again without it, move it elsewhere: ${path}`,
     storeTooNew: (path) =>
@@ -407,7 +415,7 @@ const french = (run: Command): Messages => ({
     "Liste les cours Moodle de l'utilisateur, avec l'identifiant dont les autres outils ont besoin. La liste n'en ouvre aucun. Lecture seule : ne change rien sur Moodle.",
   contentTitle: "Contenu d'un cours",
   contentDescription:
-    "Liste les sections d'un cours Moodle et leurs éléments : nom, type, dates, et si read_course_item peut les lire. N'ouvre aucun de ces éléments. Dans un long cours, certaines sections n'ont que leur nom : en demander une avec `section`.",
+    "Liste les sections d'un cours Moodle et leurs éléments : nom, type, dates, et si read_course_item peut les lire. N'ouvre aucun de ces éléments. Dans un long cours, certaines sections n'ont que leur nom : en demander une avec `section`. Les textes trop longs pour être montrés ici y sont aussi en entier.",
   readTitle: "Lire un élément d'un cours",
   readDescription:
     "Lit un élément d'un cours Moodle : un document (PDF, Word, PowerPoint, OpenDocument, page web ou texte), une page Moodle, un dossier, ou la consigne d'un devoir. Pour un dossier, ou des fichiers joints à un texte, donne leurs noms : redemander avec `file` pour en lire un. À utiliser seulement pour ce que demande la question de l'utilisateur : comme dans un navigateur, ouvrir un élément peut le marquer comme vu ou terminé sur Moodle, où les enseignants peuvent le voir. Ne rend rien, ne répond à rien et n'enregistre rien sur le disque. Les tests, forums, notes et liens externes ne sont pas lus.",
@@ -440,7 +448,13 @@ const french = (run: Command): Messages => ({
   periods: { past: "passé", current: "en cours", future: "pas commencé" },
   emptyCourse: "Le cours a été lu, et il n'a aucune section.",
   askSection: (section) =>
-    `Appeler course_content avec la section ${section} pour voir ses éléments.`,
+    `Appeler course_content avec la section ${section} pour voir ses éléments et tous ses textes.`,
+  textsCut: (section) =>
+    `Les textes qui finissent par … sont coupés ici, et une date ou une consigne peut se trouver plus loin. Appeler course_content avec la section ${section} pour les lire en entier.`,
+  textsWhole:
+    "Les textes qui finissent par … sont coupés à leur place. Ils sont en entier dans `longTexts`, dans cette partie ou dans une autre.",
+  restrictionCut:
+    "La restriction est coupée ici. Appeler course_content avec la section de cet élément pour la lire en entier.",
   askPart: (part) => `Appeler de nouveau cet outil avec la partie ${part}.`,
   noSuchPart: (parts) =>
     `Cette partie n'existe pas. La dernière est la ${parts}.`,
@@ -653,6 +667,8 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
       "Moodle a répondu autre chose qu'un calendrier. Vérifier le lien d'export.",
     truncated: () => "Le calendrier est arrivé incomplet.",
     unexpected: () => "Un problème imprévu est survenu dans moodle-agent-mcp.",
+    cannotStart: (code) =>
+      `Cet ordinateur n'a pas pu lancer un programme dont moodle-agent-mcp a besoin${code && ` (${code})`}. Trop de fichiers ou de programmes sont peut-être ouverts. Réessayer dans un moment.`,
     storeUnreadable: (path) =>
       `Le fichier de données local est abîmé et illisible. Rien n'a été effacé. Pour repartir sans lui, le déplacer ailleurs : ${path}`,
     storeTooNew: (path) =>

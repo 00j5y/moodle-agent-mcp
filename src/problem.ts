@@ -13,6 +13,7 @@ export type ProblemCode =
   | "notCalendar"
   | "truncated"
   | "unexpected"
+  | "cannotStart"
   | "storeUnreadable"
   | "storeTooNew"
   | "storeNotPrivate"

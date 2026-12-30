@@ -69,7 +69,8 @@ export class Browser extends EventEmitter {
     // The exit is what matters, however it comes.
     child.on("error", () => this.#stopped());
     child.on("exit", () => this.#stopped());
-    const [, , , input, output] = child.stdio as unknown as [
+    // Without a free file descriptor, it does not even have its streams.
+    const [, , , input, output] = (child.stdio ?? []) as unknown as [
       null,
       null,
       null,
