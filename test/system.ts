@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { LIST } from "../src/programs.ts";
 
 const execute = promisify(execFile);
 const ENDING_MS = 10_000;
@@ -62,6 +63,33 @@ export const POWERSHELL = join(
   process.env.SystemRoot ?? "C:\\Windows",
   "System32\\WindowsPowerShell\\v1.0\\powershell.exe",
 );
+
+/**
+ * How long PowerShell takes to start, then to start and list the programs, for
+ * a command that has this environment: what is slow on a computer out of reach.
+ */
+export async function timesOfPowershell(env: NodeJS.ProcessEnv) {
+  const time = async (script: string) => {
+    const started = Date.now();
+    const args = ["-NoProfile", "-NonInteractive", "-Command", script];
+    const end = await execute(POWERSHELL, args, {
+      env,
+      timeout: 60_000,
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+    }).then(
+      () => "",
+      ({ code, killed }) => (killed ? " (stopped)" : ` (failed: ${code})`),
+    );
+    return `${secondsSince(started)}${end}`;
+  };
+  // One after the other: together, each would slow the other down.
+  const start = await time("exit 0");
+  return `PowerShell alone: ${start}, with the list: ${await time(LIST)}`;
+}
+
+export const secondsSince = (started: number) =>
+  `${((Date.now() - started) / 1000).toFixed(1)} s`;
 
 function powershell(script: string): Promise<string> {
   const args = ["-NoProfile", "-NonInteractive", "-Command", script];

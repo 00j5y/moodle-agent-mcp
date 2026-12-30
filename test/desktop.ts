@@ -103,6 +103,18 @@ function desktop(home: Home): NodeJS.ProcessEnv {
   };
 }
 
+/**
+ * The environment of a command typed in a terminal, for those that look at the
+ * programs. PowerShell seems to take up to a minute for that on Windows with
+ * the few variables of an agent. All our data still goes to the folder of the
+ * trial, the file of the key included.
+ */
+export function terminal({ env }: Home): NodeJS.ProcessEnv {
+  if (!isWindows) return env;
+  const { LOCALAPPDATA, APPDATA } = env;
+  return { ...process.env, LOCALAPPDATA, APPDATA };
+}
+
 /** Its programs: the folder of the trial is in their arguments. */
 export const browserOf = (home: Home) => running(basename(home.folder));
 
