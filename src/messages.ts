@@ -282,7 +282,7 @@ A link or a key can also come from standard input, never from the command.`,
     storeUnavailable: (path) =>
       `The local data file cannot be used. Check the free space and the access rights: ${path}`,
     storeBusy: () =>
-      "Another moodle-agent-mcp command is still running. Finish it, then try again.",
+      "Another moodle-agent-mcp command is using the data. Try again in a moment. If this lasts, finish that command.",
     interrupted: () =>
       "The connections of this computer were erased or changed while the calendar was being read. Nothing was kept from it. Ask again.",
     keychainMissing: () =>
@@ -662,7 +662,7 @@ Un lien ou une clé peut aussi venir de l'entrée standard, jamais de la command
     storeUnavailable: (path) =>
       `Le fichier de données local est inutilisable. Vérifier la place libre et les droits d'accès : ${path}`,
     storeBusy: () =>
-      "Une autre commande moodle-agent-mcp est encore en cours. La terminer, puis réessayer.",
+      "Une autre commande moodle-agent-mcp utilise les données. Réessayer dans un instant. Si cela dure, terminer cette commande.",
     interrupted: () =>
       "Les connexions de cet ordinateur ont été effacées ou changées pendant la lecture du calendrier. Rien n'en a été gardé. Redemander.",
     keychainMissing: () =>
