@@ -217,9 +217,8 @@ for (const name of NAMES) {
   );
 
   test(`${name}: not found, its command is left to the user`, async () => {
-    const said = await home.run(["connect", name], "", {
-      PATH: dirname(process.execPath),
-    });
+    // Beside Node.js, there can be the true one.
+    const said = await home.run(["connect", name], "", { PATH: "/nowhere" });
     assert.match(said, /not found from here.*nothing was changed/);
     assert.match(said, new RegExp(`^ {2}${name} mcp add `, "m"));
     assert.deepEqual(home.files(), []);

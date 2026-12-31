@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const STATES = ["absent", "refusing", "holding", "idle"] as const;
@@ -30,13 +30,17 @@ export class Systemd {
 
   constructor() {
     symlinkSync(TOOL, join(this.folder, "systemctl"));
+    symlinkSync(process.execPath, join(this.folder, "node"));
     process.once("exit", this.#abandon);
   }
 
-  /** None of the folders of the system: the true one may be there. */
+  /**
+   * None of the folders of the system, nor the one of Node.js, that can be one
+   * of them: the true one may be there.
+   */
   get env(): Record<string, string> {
     return {
-      PATH: [this.folder, dirname(process.execPath)].join(delimiter),
+      PATH: this.folder,
       FAKE_SYSTEMD: this.folder,
     };
   }

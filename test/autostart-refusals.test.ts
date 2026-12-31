@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { cli } from "./agent.ts";
@@ -45,10 +44,7 @@ test(
 
     // Neither this program.
     const missing = await home.fail(["autostart", "on"], "", {
-      PATH:
-        dirname(process.execPath) === "/usr/bin"
-          ? "/nowhere"
-          : dirname(process.execPath),
+      PATH: "/nowhere",
     });
     assert.match(missing, /takes a session with systemd/);
     assertNothingLeft("missing");
