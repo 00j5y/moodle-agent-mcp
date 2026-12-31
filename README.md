@@ -268,7 +268,7 @@ Your institution may not want a session kept open this way: its rules come first
 
 ### Without a calendar link
 
-Once signed in, the dates are read from the calendar pages of Moodle, up to a year ahead, with the same changes and reminders. `setup` then asks for no link: run `signin https://moodle.example.org` first, then `setup`. The link stays the better choice when your site gives one: it does not end with the session.
+Once signed in, the dates are read from the calendar pages of Moodle, up to a year ahead, with the same changes and reminders. Long events still under way can make this reading take more requests, and a date that could not be read is counted and said. `setup` then asks for no link: run `signin https://moodle.example.org` first, then `setup`. The link stays the better choice when your site gives one: it does not end with the session.
 
 ### On a server without a screen
 

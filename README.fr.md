@@ -109,7 +109,7 @@ Pour prendre toi-même le lien d'export : sur Moodle, ouvre le calendrier, puis 
 La clé de chiffrement est dans le trousseau de macOS ou de Windows, ou dans le porte-clés d'un bureau Linux, atteint par `secret-tool`. Quand aucun ne répond, rien n'est enregistré, et le guide le dit et propose un fichier réservé à ton compte. Tu peux aussi le demander toi-même :
 
 ```sh
-node dist/cli.js setup --key-file
+node dist/cli.js setup --key-file --lang fr
 ```
 
 Cela protège moins : qui peut lire tes fichiers peut tout lire. Pour une machine sans écran, voir [Sur un serveur sans écran](#sur-un-serveur-sans-écran).
@@ -269,7 +269,7 @@ Ton établissement peut ne pas vouloir d'une session gardée ouverte ainsi : ses
 
 ### Sans lien de calendrier
 
-Une fois connecté, les dates sont lues sur les pages du calendrier de Moodle, jusqu'à un an à l'avance, avec les mêmes changements et les mêmes rappels. `setup` ne demande alors aucun lien : lance d'abord `signin https://moodle.example.org`, puis `setup`. Le lien reste le meilleur choix quand ton site en donne un : il ne s'arrête pas avec la session.
+Une fois connecté, les dates sont lues sur les pages du calendrier de Moodle, jusqu'à un an à l'avance, avec les mêmes changements et les mêmes rappels. De longs événements en cours peuvent demander plus de requêtes à cette lecture, et une date qui n'a pas pu être lue est comptée et signalée. `setup` ne demande alors aucun lien : lance d'abord `signin https://moodle.example.org`, puis `setup`. Le lien reste le meilleur choix quand ton site en donne un : il ne s'arrête pas avec la session.
 
 ### Sur un serveur sans écran
 
