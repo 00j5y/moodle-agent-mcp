@@ -1,16 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { CalendarLink } from "./calendar-link.ts";
 import type { KnownEvent } from "./changes.ts";
 import { clean, cleanLine, isCut } from "./cleaning.ts";
+import type { DateSource } from "./date-source.ts";
 import { type DestinationState, nextTry } from "./deliveries.ts";
 import type { Refusal } from "./engine.ts";
 import type { CalendarEvent } from "./ical.ts";
 import type { Messages } from "./messages.ts";
-import { isFinal, type ProblemCode } from "./problem.ts";
+import { isFinal, Problem, type ProblemCode } from "./problem.ts";
 import { type Message, type MessageItem, quote } from "./reminder-message.ts";
 import type { ReminderSettings } from "./reminder-settings.ts";
 import type { Notice } from "./reminders.ts";
-import type { CalendarState, DetectedChange } from "./store.ts";
+import { READ_EVERY_MS, REQUEST_EVERY_MS } from "./spacing.ts";
+import { type CalendarState, type DetectedChange, isGoingOn } from "./store.ts";
 import {
   addDays,
   type EventTime,
@@ -41,18 +42,23 @@ interface Described {
 }
 
 /** Turns what the store knows into what an agent reads. */
+/** Whether there are dates that the last reading could not give. */
+function lacksDates({ unreadable, incomplete }: CalendarState): boolean {
+  return unreadable > 0 || incomplete;
+}
+
 export class Presentation {
   readonly #messages: Messages;
   readonly #zone: TimeZone;
   readonly #now: number;
-  readonly #link: CalendarLink | null;
+  readonly #link: DateSource | null;
 
   /** Dates come with the `link` of their calendar. */
   constructor(
     messages: Messages,
     zone: TimeZone,
     now: number,
-    link: CalendarLink | null = null,
+    link: DateSource | null = null,
   ) {
     this.#messages = messages;
     this.#zone = zone;
@@ -80,7 +86,11 @@ export class Presentation {
   ): string {
     const upcoming = this.upcoming(events, days);
     const { noDeadlines, noReadableDeadlines } = this.#messages;
-    const message = state.unreadable ? noReadableDeadlines : noDeadlines;
+    const message = state.incomplete
+      ? this.#messages.incomplete
+      : state.unreadable
+        ? noReadableDeadlines
+        : noDeadlines;
     const deadlines = upcoming.slice(0, MAX_ITEMS).map((event) => ({
       id: event.id,
       ...this.#describe(event, event.description),
@@ -98,7 +108,7 @@ export class Presentation {
   changes(state: CalendarState, changes: DetectedChange[]): string {
     const { kinds, noChanges, noVisibleChanges, onlyReference } =
       this.#messages;
-    const nothing = state.unreadable ? noVisibleChanges : noChanges;
+    const nothing = lacksDates(state) ? noVisibleChanges : noChanges;
     const message =
       state.firstReadAt === state.readAt ? onlyReference : nothing;
     const shown = changes.slice(0, MAX_ITEMS).map((change) => ({
@@ -295,13 +305,15 @@ export class Presentation {
     return [
       this.#failure(state) ?? text.connected,
       text.lastRead(this.#readable(state.readAt ?? this.#now)),
-      present.length > 0 || state.unreadable
+      present.length > 0 || lacksDates(state)
         ? text.known(upcoming.length)
         : text.emptyCalendar,
       ...(unconfirmed.length > 0
         ? [text.unconfirmedCount(unconfirmed.length)]
         : []),
       ...(state.unreadable ? [text.unreadable(state.unreadable)] : []),
+      ...(state.incomplete ? [text.incomplete] : []),
+      ...this.#spacedOut(state),
       text.timezone(this.#zone.name),
       text.dataFile(path),
     ].join("\n");
@@ -337,7 +349,7 @@ export class Presentation {
 
   /** JSON keeps texts from Moodle inside quotes: they cannot fake the rest. */
   #answer(state: CalendarState, content: object): string {
-    const { dataNotice, unreadable } = this.#messages;
+    const { dataNotice, unreadable, incomplete } = this.#messages;
     const readAt = state.readAt ?? this.#now;
     return JSON.stringify(
       {
@@ -350,11 +362,27 @@ export class Presentation {
         timezone: this.#zone.name,
         warning: this.#failure(state),
         leftOut: state.unreadable ? unreadable(state.unreadable) : undefined,
+        incomplete: state.incomplete ? incomplete : undefined,
+        readLessOften: this.#spacedOut(state)[0],
         ...content,
       },
       null,
       1,
     );
+  }
+
+  /** Why there is no date to show while the first reading is not over. */
+  notReadYet(state: CalendarState): Problem {
+    if (isGoingOn(state, this.#now)) return new Problem("notReadYet");
+    const next = state.attemptedAt + state.requests * REQUEST_EVERY_MS;
+    return new Problem("notReadYet", this.#readable(next));
+  }
+
+  /** Said when a reading takes so many pages that the next one waits. */
+  #spacedOut({ requests }: CalendarState): string[] {
+    const wait = requests * REQUEST_EVERY_MS;
+    if (wait <= READ_EVERY_MS) return [];
+    return [this.#messages.spacedOut(Math.ceil(wait / 60_000))];
   }
 
   #failure({ problem, readAt }: CalendarState): string | undefined {

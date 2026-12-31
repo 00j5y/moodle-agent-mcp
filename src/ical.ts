@@ -16,6 +16,8 @@ export interface Calendar {
   events: CalendarEvent[];
   /** Entries left out because their date or identifier made no sense. */
   unreadable: number;
+  /** Dates are missing, and nobody knows how many. */
+  incomplete?: boolean;
 }
 
 interface Property {

@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
 import { withoutSecret } from "./cleaning.ts";
+import type { DateSource } from "./date-source.ts";
+import { dayPage } from "./day-page.ts";
 import { get, isSafe } from "./http.ts";
+import { type Calendar, parseCalendar } from "./ical.ts";
 import { Problem } from "./problem.ts";
-import { MoodleSite } from "./site.ts";
+import type { TimeZone } from "./timezone.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -10,7 +13,8 @@ const DAY_MS = 86_400_000;
  * Moodle's calendar export link. It opens the user's calendar to anyone who
  * has it, so it stays in this object: nothing else can read or print it.
  */
-export class CalendarLink {
+export class CalendarLink implements DateSource {
+  readonly isSession = false;
   readonly #url: URL;
   /** Tells calendars apart in the local data, without giving the link away. */
   readonly id: string;
@@ -52,6 +56,12 @@ export class CalendarLink {
     return body;
   }
 
+  async read(zone: TimeZone): Promise<Calendar> {
+    const hide = (text: string) => this.hideIn(text);
+    // People do paste the link of their calendar in a date of their own.
+    return parseCalendar(await this.download(), zone, hide);
+  }
+
   /** Takes the key of this link out of a text, in case Moodle repeats it. */
   hideIn(text: string): string {
     const key = this.#url.searchParams.get("authtoken");
@@ -63,9 +73,7 @@ export class CalendarLink {
    * description. It holds nothing of the key: the user has to be signed in.
    */
   pageOf(startMs: number): string {
-    const seconds = Math.floor(startMs / 1000);
-    const page = `/calendar/view.php?view=day&time=${seconds}`;
-    return new MoodleSite(this.site).page(page).href;
+    return dayPage(this.site, startMs);
   }
 
   /** The Moodle site this calendar comes from. */

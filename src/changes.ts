@@ -1,4 +1,4 @@
-import type { CalendarLink } from "./calendar-link.ts";
+import type { DateSource } from "./date-source.ts";
 import type { Calendar, CalendarEvent } from "./ical.ts";
 import { instantOf, type TimeZone } from "./timezone.ts";
 
@@ -44,7 +44,7 @@ export interface Comparison {
 export interface Context {
   now: number;
   zone: TimeZone;
-  link: Pick<CalendarLink, "dropsFutureDates" | "lookaheadMs">;
+  link: Pick<DateSource, "dropsFutureDates" | "lookaheadMs">;
   /** The last good reading, however old. */
   previous: { readAt: number | null; unreadable: number };
 }
@@ -74,7 +74,9 @@ export function compare(
   }
 
   // An entry we could not read may be the very one that seems to be missing.
-  if (calendar.unreadable > 0) return { changes, missing };
+  if (calendar.unreadable > 0 || calendar.incomplete) {
+    return { changes, missing };
+  }
 
   const present = new Set(calendar.events.map(({ uid }) => uid));
   for (const event of known.values()) {

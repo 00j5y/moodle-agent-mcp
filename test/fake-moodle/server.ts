@@ -8,6 +8,7 @@ import {
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isAllowed } from "./allowlist.ts";
+import { calendarPage } from "./calendar-pages.ts";
 import { CoursePages, escapeHtml, notice } from "./course-pages.ts";
 import {
   type FakeCourse,
@@ -70,6 +71,15 @@ export interface FakeMoodle {
   signInByItself: boolean | "wrong password";
   /** What the sign-on service gives to the address that it shares with Moodle. */
   signOnCookies: { name: string; path: string }[];
+  /**
+   * Seconds without a request after which a session ends, told by the pages
+   * as M.cfg does. Never, and not told, when zero.
+   */
+  sessionTimeout: number;
+  /** How many dates the list of upcoming events shows at once. */
+  upcomingLimit: number;
+  /** The id of a date that its month lists but the page of its day lacks. */
+  hiddenFromDays: number;
   /** Change these freely during a test: pages follow. */
   courses: FakeCourse[];
   events: FakeEvent[];
@@ -120,6 +130,8 @@ export async function startFakeMoodle(
   let faults: Fault[] = [];
 
   const sessions = new Set<string>();
+  /** When each session last asked for a page, by the site's clock. */
+  const seen = new Map<string, number>();
   const signOns = new Set<string>();
   const tickets = new Set<string>();
   const forms = new Set<string>();
@@ -274,6 +286,7 @@ export async function startFakeMoodle(
       return downloadWithKey(url);
     }
     const session = cookie(req, "MoodleSession");
+    endIdle(session);
     const signedIn = sessions.has(session);
     if (url.pathname === "/moodle/login/index.php") {
       return moodleLogin(url, signedIn);
@@ -287,8 +300,28 @@ export async function startFakeMoodle(
     sessions.delete(session);
     const renewed = secret();
     sessions.add(renewed);
+    seen.set(renewed, fake.now().getTime());
     const headers = { ...reply.headers, "set-cookie": sessionCookie(renewed) };
     return { ...reply, headers };
+  }
+
+  function endIdle(session: string): void {
+    if (!sessions.has(session)) return;
+    const time = fake.now().getTime();
+    const last = seen.get(session) ?? time;
+    if (fake.sessionTimeout && time - last > fake.sessionTimeout * 1000) {
+      sessions.delete(session);
+      return;
+    }
+    seen.set(session, time);
+  }
+
+  function preferences(): Reply {
+    const { sessionTimeout: timeout } = fake;
+    const config = timeout
+      ? `<script>M.cfg = {"sessiontimeout":"${timeout}","sessiontimeoutwarning":"60"};</script>`
+      : "";
+    return memberPage("Preferences", config);
   }
 
   function signedInPage(url: URL): Reply {
@@ -296,6 +329,24 @@ export async function startFakeMoodle(
     switch (url.pathname) {
       case "/moodle/my/":
         return dashboard();
+      case "/moodle/user/preferences.php":
+        return preferences();
+      case "/moodle/calendar/view.php": {
+        const { events, courses, upcomingLimit: limit } = fake;
+        const shown = {
+          events:
+            url.searchParams.get("view") === "month"
+              ? events
+              : events.filter(({ id }) => id !== fake.hiddenFromDays),
+          courses,
+          limit,
+          now: fake.now(),
+        };
+        return memberPage(
+          "Calendar",
+          calendarPage(site, url.searchParams, shown),
+        );
+      }
       case "/moodle/user/profile.php":
         return memberPage("Demo Student", pages.profile(myCourses()));
       case "/moodle/course/view.php":
@@ -388,6 +439,7 @@ form.submit();
     if (!tickets.delete(ticket)) return page(401, "Authentication failed");
     const session = secret();
     sessions.add(session);
+    seen.set(session, fake.now().getTime());
     return redirect(`${site}/my/`, { "set-cookie": sessionCookie(session) });
   }
 
@@ -545,6 +597,9 @@ form.submit();
     filesInQuery: false,
     renewSessions: false,
     openToVisitors: false,
+    sessionTimeout: 0,
+    upcomingLimit: 10,
+    hiddenFromDays: 0,
     signInByItself: false,
     signOnCookies: [{ name: "JSESSIONID", path: "/" }],
     courses,

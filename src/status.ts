@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { isRunning, readAutostart, readLastPass } from "./autostart-files.ts";
-import type { CalendarLink } from "./calendar-link.ts";
 import type { Connections } from "./connections.ts";
+import type { DateSource } from "./date-source.ts";
 import { hasServices } from "./destinations.ts";
 import { setAside } from "./engine.ts";
 import type { Messages } from "./messages.ts";
@@ -18,7 +18,7 @@ export interface Calendar {
   store: Store;
   state: CalendarState;
   id: string;
-  link: CalendarLink;
+  link: DateSource;
   dropsFutureDates: boolean;
   zone: TimeZone;
   now: number;
@@ -44,10 +44,13 @@ export async function withCalendar<T>(
     );
   return Store.use(dataFile, async (store) => {
     const state = await updateCalendar(store, link, zone, clock, isCurrent);
-    if (state.readAt === null) throw state.problem ?? new Problem("unexpected");
     const { id, dropsFutureDates } = link;
     const now = clock();
     const present = new Presentation(messages, zone, now, link);
+    if (state.readAt === null) {
+      if (state.running) throw present.notReadYet(state);
+      throw state.problem ?? new Problem("unexpected");
+    }
     return use({
       store,
       state,
@@ -68,13 +71,6 @@ export async function connectionStatus(
   messages: Messages,
 ): Promise<string> {
   const present = new Presentation(messages, settings.zone, Date.now());
-  const others = connections.check().then(
-    ({ session, key }) => {
-      if (!session && !key) return [];
-      return [present.session(session), present.key(key)];
-    },
-    (error) => [messages.vaultFailing(explain(messages, error))],
-  );
   const startup = autostartStatus(settings, messages, present);
   const calendar = await withCalendar(
     connections,
@@ -83,6 +79,7 @@ export async function connectionStatus(
     (calendar) => {
       const { store, state, id, present } = calendar;
       return [
+        ...(calendar.link.isSession ? [messages.datesFromSession] : []),
         present.status(state, store.events(id), settings.dataFile),
         ...reminderStatus(calendar, settings, messages),
       ].join("\n");
@@ -91,6 +88,14 @@ export async function connectionStatus(
     const text = explain(messages, error);
     return isNotSet(error) ? text : messages.calendarFailing(text);
   });
+  // After the calendar, whose reading may find the session over.
+  const others = connections.check().then(
+    ({ session, key }) => {
+      if (!session && !key) return [];
+      return [present.session(session), present.key(key)];
+    },
+    (error) => [messages.vaultFailing(explain(messages, error))],
+  );
   return [calendar, ...(await others), ...(await startup)].join("\n");
 }
 

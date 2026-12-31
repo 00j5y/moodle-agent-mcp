@@ -13,7 +13,7 @@ import {
   readReminderSettings,
   SERVICE_NAMES,
 } from "./reminder-settings.ts";
-import { readSettings } from "./settings.ts";
+import { isUtcByDefault, readSettings } from "./settings.ts";
 import { describe, settingFrom } from "./settings-command.ts";
 import { MoodleSite } from "./site.ts";
 import { connectionStatus, explain } from "./status.ts";
@@ -32,6 +32,7 @@ export async function setup(context: Context): Promise<void> {
   const guide = new Guide({ ...context, ask: interview }, interview);
   try {
     say(messages.setupStarts);
+    if (isUtcByDefault(process.env)) say(messages.utcZone);
     await guide.calendar();
     await guide.connection();
     await guide.reminders();
@@ -66,6 +67,8 @@ class Guide {
       const { site } = await connections.calendarLink();
       const { url } = new MoodleSite(site);
       if (await this.#agrees(messages.askKeepCalendar(url), true)) return;
+    } else if (known.session) {
+      return say(messages.datesFromSession);
     }
     await this.#prepareVault();
     const site = await this.#ask(messages.askSite, "badSite", (address) => {

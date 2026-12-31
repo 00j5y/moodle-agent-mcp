@@ -23,6 +23,15 @@ Tout est sur ton ordinateur, dans deux dossiers de ton compte, plus ce qui dit �
 - **Supprimés à la main :** sans ces deux dossiers, il reste la clé dans le trousseau, le démarrage automatique et les entrées de tes agents. Rien de cela ne donne accès à ton Moodle, sauf si tu as écrit `MOODLE_AGENT_CALENDAR_URL` dans les réglages d'un agent : ils contiennent alors le lien du calendrier. `signout` enlève le démarrage automatique même dans ce cas.
 - **Jamais gardés :** ton mot de passe, les documents de cours, et les cookies de tout autre site que ton Moodle.
 
+## Une session gardée en continu
+
+`watch` et le démarrage automatique entretiennent la session Moodle jusqu'à ce que le site la coupe : des jours ou des semaines, au lieu de quelques heures. Avec `--key-file`, qui peut lire tes fichiers, une sauvegarde ou un disque du serveur peut déchiffrer cette session et **agir sur Moodle à ta place**, pas seulement lire : le connecteur n'écrit rien, mais le cookie n'est pas limité à la lecture. Avec un trousseau, un programme qui tourne sous ton compte peut faire de même.
+
+- Pour y mettre fin : déconnecte-toi sur Moodle même, ou change de mot de passe si ton établissement coupe alors les sessions ouvertes. `signout` ne fait que l'effacer sur cette machine.
+- N'utilise pas `--key-file` sur une machine que d'autres administrent ou dont tu ne maîtrises pas les sauvegardes.
+- `signin --print-session` écrit la session seulement dans un tube, et ne garde rien : l'écran et une redirection vers un fichier sont refusés. Un programme au bout du tube pourrait encore l'écrire, et PowerShell fait passer `>` par son propre tube : envoie-la directement à SSH, nulle part ailleurs.
+- Ton mot de passe et le cookie de la page de connexion de ton établissement ne sont jamais gardés.
+
 ## Ce qui sort de ton ordinateur
 
 | Vers                            | Quoi                                                                                                      |

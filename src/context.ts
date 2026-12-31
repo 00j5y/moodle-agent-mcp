@@ -11,6 +11,8 @@ export interface Context {
   paths: Paths;
   connections: Connections;
   place: KeyPlaceName | undefined;
+  /** For `signin`: the session goes to, or comes from, another computer. */
+  session?: "print" | "receive" | undefined;
   /** What follows the name of the command. */
   given: string[];
   ask: Asker;
