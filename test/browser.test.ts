@@ -405,7 +405,10 @@ test("a profile is erased for good, however the sign-in ends", {
         assert.match(said, /slow to close.*Signed in/s);
         // Stopping the script does not stop the browser, that ends after them.
         const [closing] = closingsOf(home);
-        assert.deepEqual(closing?.late.sort(), ["another", ...others].sort());
+        assert.deepEqual(
+          closing?.late.sort(),
+          ["another (main)", ...others].sort(),
+        );
         assert.deepEqual(closing?.stopped.sort(), others.sort());
         assert.deepEqual(await browserOf(home), [], "none is left");
         await assertNothingComesBack(home);
@@ -541,7 +544,13 @@ require("node:child_process").spawn(process.execPath, given, { argv0 })`,
         assert.ok(existsSync(profile));
         assert.match(said, /could not be erased.*Signed in/s);
         const [closing] = closingsOf(home);
-        assert.deepEqual(closing?.late.sort(), ["another", "last"]);
+        assert.deepEqual(closing?.late.sort(), [
+          "another (main)",
+          "another (not a browser)",
+          "another (usual)",
+          "another (x)",
+          "last",
+        ]);
         assert.deepEqual(closing?.stopped, ["last"]);
         for (const { exitCode, signalCode } of strangers) {
           assert.deepEqual([exitCode, signalCode], [null, null], "left alone");
@@ -1391,7 +1400,11 @@ test("what is left of a program that has ended does not keep a profile", {
       assert.ok(!isErased);
       assert.deepEqual(erasing, { tries: 0, code: "" }, "not even tried");
       assert.deepEqual(it.asked, [21]);
-      assert.deepEqual(late, ["renderer", "another"]);
+      assert.deepEqual(late, [
+        "renderer",
+        "another (main)",
+        "another (renderer)",
+      ]);
     }),
 
     t.test("left when a program appears once it was erased", async (t) => {
@@ -1523,6 +1536,21 @@ test("a browser that has ended is known by its number and its start", {
       }
     }),
 
+    t.test("held for a few lists, then still shown", async (t) => {
+      const mains = [20];
+      const during = () => {
+        // Later than the usual time: its end was slow to be told.
+        if (it.told.lists === 4) mains.pop();
+      };
+      const given = [MAIN, { pid: 21 }, { pid: 22, type: "utility" }];
+      const it = onWindows(t, given, { mains, during, patienceMs: 400 });
+      const { isErased, late, stopped } = await it.erase();
+      assert.ok(isErased);
+      assert.deepEqual(it.asked.sort(), [20, 21, 22]);
+      assert.deepEqual(late, ["main", "renderer", "utility"]);
+      assert.equal(stopped.length, 3);
+    }),
+
     t.test("left when nothing tells that it is the same", async (t) => {
       const now = Date.now();
       const doubts: [string, Map<number, number>][] = [
@@ -1543,7 +1571,11 @@ test("a browser that has ended is known by its number and its start", {
           assert.ok(!isErased, startedAt);
           assert.equal(erasing.tries, 0, startedAt);
           assert.deepEqual(it.asked, [], startedAt);
-          assert.deepEqual(late, ["another"], startedAt);
+          assert.deepEqual(
+            late,
+            ["another (main)", "another (renderer)"],
+            startedAt,
+          );
         }),
       );
     }),
@@ -1566,7 +1598,11 @@ test("a browser that has ended is known by its number and its start", {
       assert.equal(erasing.tries, 0);
       // What the one that ended left behind is still its own.
       assert.deepEqual(it.asked, [21]);
-      assert.deepEqual(late, ["another", "renderer"]);
+      assert.deepEqual(late, [
+        "another (main)",
+        "renderer",
+        "another (renderer)",
+      ]);
     }),
   ]);
 });

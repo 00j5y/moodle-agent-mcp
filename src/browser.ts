@@ -637,7 +637,8 @@ export async function eraseOnceUnused(
       }
       if (stopped.size === 0) {
         for (const program of programs) {
-          late.add(own.includes(program) ? describe(program) : "another");
+          const kind = describe(program);
+          late.add(own.includes(program) ? kind : `another (${kind})`);
         }
         if (own.length > 0) slow();
       }
@@ -701,7 +702,9 @@ function realPathOf(path: string): string {
 /** What it does in the browser, without any path. */
 function describe({ command }: { command: string }): string {
   const [, type] = /\W--type=([\w-]+)/.exec(command) ?? [];
-  return type ?? (/\W--database=/.test(command) ? CRASHES : "main");
+  if (type) return type;
+  if (/\W--database=/.test(command)) return CRASHES;
+  return /\W--user-data-dir=/.test(command) ? "main" : "not a browser";
 }
 
 /** Stops them, and keeps what came of it for the tests. */

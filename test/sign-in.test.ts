@@ -380,7 +380,7 @@ test("signing in with a browser", {
           assert.ok(usual.every(isRunning), "still open");
           const [closing] = closingsOf(home);
           assert.ok(closing && !closing.isErased);
-          assert.ok(closing.late.includes("another"));
+          assert.ok(closing.late.includes("another (main)"));
           const everyone = await running("");
           const parents = new Map(
             everyone.map(({ pid, parent }) => [pid, parent]),
