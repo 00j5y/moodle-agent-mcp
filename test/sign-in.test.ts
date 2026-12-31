@@ -17,6 +17,7 @@ import {
   closingsOf,
   dataOf,
   KEY_PLACE,
+  note,
   onDesktop,
   PASSWORD,
   profileFolders,
@@ -88,11 +89,16 @@ async function startSignIn(moodle: FakeMoodle, home: Home) {
     "the sign-in",
   );
   assert.equal(child.exitCode, null, said);
+  note(home, "window ready");
   return {
     child,
     stop: async (signal?: NodeJS.Signals) => {
-      if (signal) child.kill(signal);
+      if (signal) {
+        child.kill(signal);
+        note(home, `command sent ${signal}`);
+      }
       const [code] = await closed;
+      note(home, "command over");
       moodle.clearFaults();
       return { code, said };
     },
@@ -180,7 +186,8 @@ async function assertCalendarWorks(moodle: FakeMoodle, home: Home) {
 
 test("signing in with a browser", {
   ...onRealSystem,
-  concurrency: 3,
+  // The trials of the other files run meanwhile: a small Mac has gone too slow.
+  concurrency: process.platform === "darwin" ? 2 : 3,
 }, async (t) => {
   await Promise.all([
     t.test("keeps the session, and only the session", (t) =>

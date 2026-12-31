@@ -6,11 +6,11 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { isHelper } from "../src/browser.ts";
 import { LIST, listPrograms, programsWith } from "../src/programs.ts";
 import { Home } from "./agent.ts";
-import { desktop, terminal } from "./desktop.ts";
+import { browserGone, desktop, note, terminal, trial } from "./desktop.ts";
 import {
   active,
   activeIn,
@@ -290,6 +290,42 @@ test("a failure is not hidden by the cleaning up that fails after it", async () 
     "alone, it is a failure too",
   );
   assert.ok(isClosed, "the next steps are done all the same");
+});
+
+test("a trial fails when a program stays, and says since when", async () => {
+  const told: string[] = [];
+  const context = {
+    name: "a trial",
+    diagnostic: (text: string) => void told.push(text),
+  };
+  let folder = "";
+  await assert.rejects(
+    trial(context as unknown as TestContext, async (_, home) => {
+      folder = home.folder;
+      const start = (...given: string[]) => {
+        const waits = "setInterval(() => {}, 1000)";
+        return spawn(process.execPath, ["-e", waits, "--", folder, ...given]);
+      };
+      const both = [start(), start("--type=renderer")];
+      const listed = async () => (await running(folder)).length;
+      await until(async () => (await listed()) === both.length, "both");
+      note(home, "window ready");
+      both[0]?.kill("SIGKILL");
+      // Windows can list one for a while after its end.
+      await until(async () => (await listed()) === 1, "the end of the first");
+      await browserGone(home, 1_000);
+    }),
+    /still waiting after 1 s: the end of the browser/,
+  );
+  const said = told.join("\n");
+  assert.match(
+    said,
+    /itself was gone for \d+\.\d s;.*"programs":\["renderer"\]/,
+  );
+  assert.match(said, /steps: window ready at .*, browser itself gone at /);
+  assert.doesNotMatch(said, /nothing left/);
+  assert.ok(!said.includes(folder), "no path");
+  assert.deepEqual(await running(folder), [], "stopped afterwards");
 });
 
 test("a file of tests that cannot end is stopped, and says why", async () => {

@@ -10,7 +10,9 @@ import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import {
   active,
   endAll,
+  type Running,
   running,
+  secondsSince,
   untilOver,
   windowTitles,
   withCleanup,
@@ -21,9 +23,22 @@ const isWindows = process.platform === "win32";
 
 /**
  * A trial that waits for ever must still fail with its name. Each use of the
- * keychain of Windows takes seconds.
+ * keychain of Windows takes seconds. On a slow Mac, a trial has taken 45 s: what
+ * waits 30 s for the window, then 30 s for its end, must say it first.
  */
-export const LIMIT_MS = isWindows ? 110_000 : 45_000;
+const LIMITS_MS: { [platform: string]: number } = {
+  win32: 110_000,
+  darwin: 90_000,
+};
+export const LIMIT_MS = LIMITS_MS[process.platform] ?? 45_000;
+/**
+ * On a slow Mac, the last trials of a file start late: they must fail with their
+ * name before `limit.ts` stops the whole file, after 180 s.
+ */
+const limitNow = () =>
+  process.platform === "darwin"
+    ? Math.min(LIMIT_MS, Math.max(165_000 - performance.now(), 10_000))
+    : LIMIT_MS;
 /** A browser that has asked for nothing by then is in trouble. */
 const SILENCE_MS = 20_000;
 
@@ -44,15 +59,24 @@ export async function trial(
   const home = new Home();
   home.env = reporting(home, home.env);
   const started = Date.now();
+  const steps = new Map<string, number>();
+  histories.set(home, steps);
   const report = async () => {
-    const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    t.diagnostic(`${t.name}, ${seconds} s: ${await situation(moodle, home)}`);
+    const seconds = secondsSince(started);
+    // Looking at the programs takes time.
+    const goneAt = steps.get(GONE);
+    const gone = goneAt ? `gone for ${secondsSince(goneAt)}` : "not seen to go";
+    const now = await situation(moodle, home, started);
+    t.diagnostic(
+      `${t.name}, ${seconds}: the browser itself was ${gone}; ${now}`,
+    );
   };
   const over = new AbortController();
   const { signal } = over;
   // A failure of these two is that of the trial, or comes after it.
-  const limit = sleep(LIMIT_MS, null, { signal }).then(() => {
-    throw new Error(`not over after ${LIMIT_MS / 1000} s`);
+  const limitMs = limitNow();
+  const limit = sleep(limitMs, null, { signal }).then(() => {
+    throw new Error(`not over after ${Math.round(limitMs / 1000)} s`);
   });
   sleep(SILENCE_MS, null, { signal })
     .then(() => (moodle.requests.length === 0 ? report() : undefined))
@@ -69,6 +93,11 @@ export async function trial(
       } finally {
         over.abort();
         for (const closing of closingsOf(home)) t.diagnostic(shown(closing));
+        // Of a success too: it tells how far from its limits it was.
+        const times = [...steps]
+          .sort(([, one], [, other]) => one - other)
+          .map(([step, at]) => `${step} at ${timeBetween(started, at)}`);
+        if (times.length > 0) t.diagnostic(`steps: ${times.join(", ")}`);
       }
     },
     [
@@ -155,6 +184,19 @@ function replaceIn(
   return { ...Object.fromEntries(kept), ...others };
 }
 
+/** When each step of a trial was, to tell a slow computer from a stuck program. */
+const histories = new WeakMap<Home, Map<string, number>>();
+/** The first time that the browser itself, not its other programs, was over. */
+const GONE = "browser itself gone";
+
+/** Keeps when this happened, for the log. */
+export function note(home: Home, step: string): void {
+  histories.get(home)?.set(step, Date.now());
+}
+
+const timeBetween = (started: number, at: number) =>
+  `${((at - started) / 1000).toFixed(1)} s`;
+
 /** Not in the home folder: many trials look at all that is there. */
 const closingsFile = (home: Home) => `${home.folder}.closings`;
 
@@ -224,8 +266,23 @@ const listed = (home: Home) => running(basename(home.folder));
 export const browserOf = async (home: Home) => active(await listed(home));
 
 /** It goes away by itself when the program that drives it is no more. */
-export const browserGone = (home: Home, limitMs?: number) =>
-  untilOver(() => listed(home), "the end of the browser", limitMs);
+export async function browserGone(home: Home, limitMs?: number): Promise<void> {
+  const look = async () => {
+    const programs = await listed(home);
+    const steps = histories.get(home);
+    if (programs.some((program) => kindOf(program) === "main")) {
+      steps?.delete(GONE);
+    } else if (!steps?.has(GONE)) note(home, GONE);
+    return programs;
+  };
+  await untilOver(look, "the end of the browser", limitMs);
+  note(home, "nothing left");
+}
+
+/** What it does in the browser. */
+const kindOf = ({ arguments: given }: Running) =>
+  /--type=([\w-]+)/.exec(given)?.[1] ??
+  (given.includes("--database=") ? "crashpad-handler" : "main");
 
 /** The temporary profiles of the browser, even empty. */
 export const profileFolders = (home: Home) =>
@@ -238,19 +295,20 @@ export const profiles = (home: Home) =>
   home.files().filter((path) => /[\\/]browser-\d+-/.test(path));
 
 /** What to know about a failure on a computer out of reach. No secret. */
-async function situation(moodle: FakeMoodle, home: Home): Promise<string> {
+async function situation(
+  moodle: FakeMoodle,
+  home: Home,
+  started: number,
+): Promise<string> {
   const programs = await listed(home);
   const alive = await active(programs);
   const kinds = programs.map((program) => {
-    const { arguments: given } = program;
-    const kind =
-      /--type=([\w-]+)/.exec(given)?.[1] ??
-      (given.includes("--database=") ? "crashpad-handler" : "main");
+    const kind = kindOf(program);
     return alive.includes(program) ? kind : `${kind} (over)`;
   });
   const requests = moodle.requests.map(
-    ({ method, path, connector }) =>
-      `${connector ? "connector" : "browser"} ${method} ${path}`,
+    ({ method, path, connector, at }) =>
+      `${connector ? "connector" : "browser"} ${method} ${path} at ${timeBetween(started, at)}`,
   );
   return JSON.stringify({
     requests,
