@@ -45,6 +45,13 @@ export function readTimeZone(env: NodeJS.ProcessEnv): TimeZone {
   }
 }
 
+/** Nothing says where the user lives: a server often runs in UTC. */
+export function isUtcByDefault(env: NodeJS.ProcessEnv): boolean {
+  if (env.MOODLE_AGENT_TIMEZONE?.trim()) return false;
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  return ["UTC", "Etc/UTC", "Etc/Unknown"].includes(timeZone);
+}
+
 export function readPaths(env: NodeJS.ProcessEnv): Paths {
   const folder = join(dataFolder(env), "moodle-agent-mcp");
   const settings = join(configFolder(env), "moodle-agent-mcp");

@@ -46,6 +46,11 @@ export async function runCommand(args: string[]): Promise<number> {
     }
     const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
     if (!command) throw new Problem("badUsage");
+    const sends = values["print-session"] === true;
+    const receives = values["from-stdin"] === true;
+    if ((sends || receives) && (name !== "signin" || (sends && receives))) {
+      throw new Problem("badUsage");
+    }
     const paths = readPaths(process.env);
     // `status` reports a wrong link like any other trouble; `signout` works.
     const link =
@@ -55,6 +60,7 @@ export async function runCommand(args: string[]): Promise<number> {
       paths,
       connections: new Connections({ link, ...paths }),
       place: values["key-file"] ? "file" : undefined,
+      session: sends ? "print" : receives ? "receive" : undefined,
       given,
       ask: alone,
       say: (text) => console.info(text),
@@ -75,6 +81,8 @@ function parse(args: string[]) {
         "key-file": { type: "boolean" },
         lang: { type: "string" },
         help: { type: "boolean", short: "h" },
+        "print-session": { type: "boolean" },
+        "from-stdin": { type: "boolean" },
       },
     });
   } catch {

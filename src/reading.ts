@@ -1,13 +1,15 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { CalendarLink } from "./calendar-link.ts";
 import { compare } from "./changes.ts";
-import { type Calendar, parseCalendar } from "./ical.ts";
+import type { DateSource } from "./date-source.ts";
+import type { Calendar } from "./ical.ts";
 import { isBusy } from "./private-file.ts";
 import { Problem } from "./problem.ts";
-import type { CalendarState, Store } from "./store.ts";
+import { type CalendarState, isGoingOn, type Store } from "./store.ts";
 import type { TimeZone } from "./timezone.ts";
 
 const POLL_MS = 200;
+/** Less than an agent waits for an answer. */
+const PATIENCE_MS = 20_000;
 
 /**
  * Reads the calendar again if the last reading is old enough. A failed reading
@@ -17,11 +19,12 @@ const POLL_MS = 200;
  */
 export async function updateCalendar(
   store: Store,
-  link: CalendarLink,
+  link: DateSource,
   zone: TimeZone,
   clock: () => number = Date.now,
   isCurrent: () => Promise<boolean> = async () => true,
 ): Promise<CalendarState> {
+  const until = performance.now() + PATIENCE_MS;
   for (let isFirst = true; ; isFirst = false) {
     let claimedAt: number | null;
     try {
@@ -39,15 +42,17 @@ export async function updateCalendar(
         throw error;
       }
       try {
-        await readCalendar(store, link, zone, claimedAt);
+        await readCalendar(store, link, zone, claimedAt, clock);
       } catch (error) {
         return knownDespite(error, store, link.id);
       }
     }
     const state = store.state(link.id);
     if (!state) throw new Problem("interrupted");
-    // Another agent is doing the very first reading: nothing to show before.
     if (!state.running || state.readAt !== null) return state;
+    // Another agent is doing the very first reading: nothing to show before.
+    // It is not waited for long, nor at all once its process is silent.
+    if (!isGoingOn(state, clock()) || performance.now() > until) return state;
     await sleep(POLL_MS);
   }
 }
@@ -61,15 +66,24 @@ function knownDespite(error: unknown, store: Store, id: string): CalendarState {
 
 async function readCalendar(
   store: Store,
-  link: CalendarLink,
+  link: DateSource,
   zone: TimeZone,
   now: number,
+  clock: () => number,
 ): Promise<void> {
   let calendar: Calendar;
+  let requests = 0;
+  const count = () => {
+    requests += 1;
+    try {
+      store.keepReading(link.id, now, requests, clock());
+    } catch (error) {
+      // Another process holds the file: the next request will say it.
+      if (!isBusy(error)) throw error;
+    }
+  };
   try {
-    // People do paste the link of their calendar in a date of their own.
-    const hide = (text: string) => link.hideIn(text);
-    calendar = parseCalendar(await link.download(), zone, hide);
+    calendar = await link.read(zone, count);
   } catch (error) {
     const problem =
       error instanceof Problem ? error : new Problem("unexpected");

@@ -6,10 +6,10 @@ import {
   type ServerContext,
 } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import type { CalendarLink } from "./calendar-link.ts";
 import { Connections } from "./connections.ts";
 import { CourseAnswers } from "./course-answers.ts";
 import { Courses } from "./courses.ts";
+import type { DateSource } from "./date-source.ts";
 import type { Deliveries } from "./deliveries.ts";
 import { MAX_NOTICES, pending } from "./engine.ts";
 import type { Messages } from "./messages.ts";
@@ -83,7 +83,7 @@ export function createServer(
    */
   function datesFrom<Found>(find: (calendar: Calendar) => Found) {
     let last:
-      | { link: CalendarLink; state: CalendarState; found: Found }
+      | { link: DateSource; state: CalendarState; found: Found }
       | undefined;
 
     async function read() {

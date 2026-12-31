@@ -231,7 +231,7 @@ test("two processes writing, then killed, leave whole readings", {
   for (let round = 0; round < 6 || new Set(cut).size < 2; round++) {
     assert.ok(round < 20, "each must be stopped during a write");
     const target = round % 2;
-    const args = names.map((name) => [file, "200", name]);
+    const args = names.map((name) => [file, "2000", name]);
     await programs.run(args, async (writers) => {
       await Promise.all(writers.map((writer) => writer.next("wrote")));
       await writers[target]?.isWriting(((round >> 1) % 3) / 4 + 0.2);

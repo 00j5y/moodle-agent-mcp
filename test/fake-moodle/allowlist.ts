@@ -13,6 +13,16 @@ const allowed: { method: string; path: RegExp; params: string[] }[] = [
   { method: "GET", path: /^\/moodle\/my\/$/, params: [] },
   {
     method: "GET",
+    path: /^\/moodle\/user\/preferences\.php$/,
+    params: [],
+  },
+  {
+    method: "GET",
+    path: /^\/moodle\/calendar\/view\.php$/,
+    params: ["view", "time", "lookahead"],
+  },
+  {
+    method: "GET",
     path: /^\/moodle\/user\/profile\.php$/,
     params: ["showallcourses"],
   },

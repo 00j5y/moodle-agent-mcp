@@ -263,3 +263,134 @@ function isPageOf(
     numberIn(url, "id") === id
   );
 }
+
+/** One date, as a calendar page of Moodle shows it. Times are in seconds. */
+export interface PageEvent {
+  id: number;
+  title: string;
+  description: string;
+  course: string;
+  start: number;
+  /** Null for a deadline. */
+  end: number | null;
+}
+
+export interface CalendarPage {
+  events: PageEvent[];
+  /** Entries left out because their date made no sense. */
+  unreadable: number;
+}
+
+/** The "upcoming events" and "day" pages of the calendar. */
+export function readCalendarPage(
+  nodes: Nodes,
+  site: MoodleSite,
+  now: number,
+): CalendarPage | null {
+  const isCalendar = find(
+    nodes,
+    (element) =>
+      hasClass(element, "calendarwrapper") || hasClass(element, "eventlist"),
+  );
+  if (!isCalendar) return null;
+  const events: PageEvent[] = [];
+  let unreadable = 0;
+  const blocks = findAll(
+    nodes,
+    ({ attribs }) => attribs["data-type"] === "event",
+  );
+  for (const block of blocks) {
+    const id = Number(block.attribs["data-event-id"]);
+    const cell = find(block.children, (element) => hasClass(element, "col-11"));
+    const times = cell && timesOf(cell, site, now);
+    const title = block.attribs["data-event-title"]?.trim();
+    if (!Number.isInteger(id) || id <= 0 || !title || !times) {
+      unreadable += 1;
+      continue;
+    }
+    const description = find(block.children, (element) =>
+      hasClass(element, "description-content"),
+    );
+    const course = find(block.children, ({ name, attribs }) => {
+      const url = name === "a" ? pageAt(site, attribs.href) : null;
+      return url !== null && site.pathOf(url) === "/course/view.php";
+    });
+    events.push({
+      id,
+      title,
+      description: textOf(description),
+      course: textOf(course, "line"),
+      ...times,
+    });
+  }
+  return { events, unreadable };
+}
+
+export interface CalendarMonth {
+  /** Each day of the month, with the dates that start on it. */
+  days: { time: number; ids: number[] }[];
+}
+
+/** The month of the calendar: every date of it, but without its times. */
+export function readCalendarMonth(nodes: Nodes): CalendarMonth | null {
+  if (!find(nodes, (element) => hasClass(element, "calendarmonth")))
+    return null;
+  const cells = findAll(
+    nodes,
+    ({ attribs }) => attribs["data-day-timestamp"] !== undefined,
+  );
+  const days = cells.flatMap(({ attribs, children }) => {
+    const time = Number(attribs["data-day-timestamp"]);
+    const ids = findAll(
+      children,
+      (element) => element.attribs["data-event-id"] !== undefined,
+    ).map((element) => Number(element.attribs["data-event-id"]));
+    return time > 0 ? [{ time, ids: ids.filter((id) => id > 0) }] : [];
+  });
+  return days.length > 0 ? { days } : null;
+}
+
+const CLOCK = /(\d{1,2})[:h](\d\d)(?:\s*([ap])\.?\s?m\.?)?/gi;
+const DAY_S = 86_400;
+
+/**
+ * Moodle only writes some instants for machines, in its links to a day. The
+ * others are read from the times it shows, in the time zone of the account.
+ */
+function timesOf(
+  cell: HtmlElement,
+  site: MoodleSite,
+  now: number,
+): Pick<PageEvent, "start" | "end"> | null {
+  const links = findAll(cell.children, ({ name }) => name === "a").flatMap(
+    (link) => {
+      const url = pageAt(site, link.attribs.href);
+      const time = url && numberIn(url, "time");
+      return time ? [{ time, text: htmlToLine(link.children) }] : [];
+    },
+  );
+  const [first, second] = links;
+  if (!first) return null;
+  if (second) return { start: first.time, end: second.time };
+  const text = htmlToLine(cell.children);
+  const arrow = text.indexOf("»");
+  if (arrow < 0) return { start: first.time, end: null };
+  const [from, to] = [...text.matchAll(CLOCK)].slice(-2).map(minutesOf);
+  if (from === undefined || to === undefined) return null;
+  const end = first.time;
+  // Both on one day, and the link gives its end.
+  if (text.indexOf(first.text) < arrow) {
+    return { start: end - ((to - from + 1440) % 1440) * 60, end };
+  }
+  // Started today, ends another day.
+  const offset = ((to - Math.floor(end / 60) + 1440 * 2000 + 720) % 1440) - 720;
+  const today = Math.floor((now / 1000 + offset * 60) / DAY_S);
+  return { start: today * DAY_S + (from - offset) * 60, end };
+}
+
+function minutesOf([, hour, minute, half]: RegExpMatchArray): number {
+  const hours = half
+    ? (Number(hour) % 12) + (half.toLowerCase() === "p" ? 12 : 0)
+    : Number(hour);
+  return hours * 60 + Number(minute);
+}

@@ -216,7 +216,7 @@ test("signing in with a browser", {
         moodle.expireSignOn();
         assert.match(
           await home.ask("connection_status"),
-          /Moodle session .*: active\./,
+          /Moodle session .*: expired or refused\./,
         );
         assert.match(await home.run(["signin", ...KEY_PLACE]), /Signed in/);
       }),

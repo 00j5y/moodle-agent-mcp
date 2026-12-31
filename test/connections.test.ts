@@ -180,7 +180,8 @@ test("a late answer does not replace what the user set meanwhile", async () => {
 test("the environment comes first, without opening the vault", async () => {
   const saved = `${moodle.calendarUrl}&saved`;
   const agent = await signIn();
-  await assert.rejects(agent.calendarLink(), { code: "calendarNotSet" });
+  // Without a link, the session gives the dates.
+  assert.equal((await agent.calendarLink()).isSession, true);
   await agent.vault.update((secrets) => {
     secrets.calendar = saved;
   });

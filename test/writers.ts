@@ -105,7 +105,9 @@ export class Writer {
   /** Waits until it has done this part, from 0 to 1, of a write. */
   async isWriting(part: number): Promise<void> {
     await this.next("writing");
-    await sleep(this.#lastWriteMs * part);
+    // Not a timer: Windows wakes it up to 16 ms late, often after the write.
+    const at = performance.now() + this.#lastWriteMs * part;
+    while (performance.now() < at);
   }
 
   /** Waits until this is true, or the program has ended. */

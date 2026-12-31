@@ -126,9 +126,14 @@ test("the first reading is the reference, then each change is told once", async 
 });
 
 /** Gives the file the shape that an older version of the connector made. */
-function goBackTo(version: 1 | 2 | 3 | 4): DatabaseSync {
+function goBackTo(version: 1 | 2 | 3 | 4 | 5): DatabaseSync {
   const db = new DatabaseSync(file);
-  db.exec(`DROP TABLE refused; PRAGMA user_version = ${version}`);
+  db.exec(`ALTER TABLE calendar DROP COLUMN requests;
+    ALTER TABLE calendar DROP COLUMN alive_at;
+    ALTER TABLE calendar DROP COLUMN incomplete;
+    PRAGMA user_version = ${version}`);
+  if (version === 5) return db;
+  db.exec("DROP TABLE refused");
   if (version === 4) return db;
   db.exec("DROP TABLE pause");
   if (version === 3) return db;
@@ -163,7 +168,7 @@ test("the history of older versions is kept whole", async () => {
       [true, true],
     ],
   );
-  for (const version of [2, 3, 4] as const) {
+  for (const version of [2, 3, 4, 5] as const) {
     goBackTo(version).close();
     assert.deepEqual(await everything(), before);
   }
@@ -649,3 +654,30 @@ test("accepts https links only, except on this machine", () => {
   assert.equal(refused("https://me:key@moodle.example.org/"), "badLink");
   assert.equal(refused("moodle.example.org/calendar"), "badLink");
 });
+
+for (const [name, silent, detail] of [
+  ["killed", 60_000, /\d/],
+  ["still going on", 0, /^$/],
+] as const) {
+  test(`a first reading ${name} is not waited for`, {
+    timeout: 45_000,
+  }, async () => {
+    const link = new CalendarLink(moodle.calendarUrl);
+    const then = Date.now() - silent;
+    await Store.use(file, (store) => {
+      const claimedAt = store.claimReading(link.id, () => then) as number;
+      store.keepReading(link.id, claimedAt, 56, then);
+    });
+    const connections = {
+      calendarLink: async () => link,
+    } as unknown as Connections;
+    const settings = { zone, dataFile: file } as Settings;
+    const started = performance.now();
+    await assert.rejects(
+      withCalendar(connections, settings, messagesFor("en"), () => "read"),
+      { code: "notReadYet", detail },
+    );
+    assert.ok(performance.now() - started < 30_000);
+    assert.deepEqual(moodle.requests, [], "nothing more asked of Moodle");
+  });
+}
