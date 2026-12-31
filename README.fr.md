@@ -1,6 +1,9 @@
 <div align="center">
 
-<h1>moodle-agent-mcp</h1>
+<img alt="MoodleMaxxing" src="docs/banner.svg" width="100%">
+
+<p><b>Connecteur Moodle non officiel</b><br>
+<code>moodle-agent-mcp</code></p>
 
 <h3>Tes échéances et tes cours, à portée de ton agent.</h3>
 
@@ -492,6 +495,6 @@ Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGE
 
 <div align="center">
 
-<sub><b>moodle-agent-mcp</b> · Tes échéances et tes cours, à portée de ton agent.</sub>
+<sub><b>MoodleMaxxing</b> · Tes échéances et tes cours, à portée de ton agent.</sub>
 
 </div>

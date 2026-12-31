@@ -1,6 +1,9 @@
 <div align="center">
 
-<h1>moodle-agent-mcp</h1>
+<img alt="MoodleMaxxing" src="docs/banner.svg" width="100%">
+
+<p><b>Unofficial Moodle connector</b><br>
+<code>moodle-agent-mcp</code></p>
 
 <h3>Your deadlines and courses, within your agent's reach.</h3>
 
@@ -491,6 +494,6 @@ After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST
 
 <div align="center">
 
-<sub><b>moodle-agent-mcp</b> · Your deadlines and courses, within your agent's reach.</sub>
+<sub><b>MoodleMaxxing</b> · Your deadlines and courses, within your agent's reach.</sub>
 
 </div>
