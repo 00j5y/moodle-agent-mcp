@@ -486,7 +486,7 @@ After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST
 
 ## License
 
-[MIT](LICENSE). An independent project, neither affiliated with nor endorsed by Moodle.
+[MIT](LICENSE). An independent project, neither affiliated with nor endorsed by Moodle. Moodle is a trademark of Moodle Pty Ltd, named here only to say what this tool works with.
 
 ## Project notes
 

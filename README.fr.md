@@ -487,7 +487,7 @@ Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGE
 
 ## Licence
 
-[MIT](LICENSE). Projet indépendant, ni affilié à Moodle ni approuvé par Moodle.
+[MIT](LICENSE). Projet indépendant, ni affilié à Moodle ni approuvé par Moodle. Moodle est une marque de Moodle Pty Ltd, citée ici seulement pour dire avec quoi cet outil fonctionne.
 
 ## Documents du projet
 
