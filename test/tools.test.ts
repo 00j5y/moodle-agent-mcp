@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 import { Agent, Home } from "./agent.ts";
@@ -42,15 +41,9 @@ async function start(env: Record<string, string> = {}): Promise<Agent> {
   return agent;
 }
 
-function files(): string[] {
-  return readdirSync(home.folder, { recursive: true, encoding: "utf8" })
-    .map((name) => join(home.folder, name))
-    .filter((path) => statSync(path).isFile());
-}
-
 /** Lets the next call read the calendar again without waiting 15 minutes. */
 function forgetLastReading(): void {
-  const db = new DatabaseSync(files().find((f) => f.endsWith(".db")) ?? "");
+  const db = new DatabaseSync(home.file("calendar.db"));
   db.exec("PRAGMA busy_timeout = 5000; UPDATE calendar SET attempted_at = 0");
   db.close();
 }
@@ -262,7 +255,7 @@ test("the status tells what works, what does not, and since when", async () => {
 
 test("a damaged data file is explained, and kept", async () => {
   await (await start()).call("connection_status");
-  const [file = ""] = files();
+  const [file = ""] = home.files();
   writeFileSync(file, "damaged ".repeat(1000));
   const agent = await start();
   const { text, isError } = await agent.call("upcoming_deadlines");
@@ -275,7 +268,7 @@ test("a damaged data file is explained, and kept", async () => {
 test("a damaged history is explained, and the deadlines still answer", async () => {
   const agent = await start();
   await ask(agent, "upcoming_deadlines");
-  const [file = ""] = files();
+  const [file = ""] = home.files();
   const event = { uid: "1", title: "", description: "", course: "", end: null };
   for (const after of [
     "{cut",
@@ -344,7 +337,7 @@ test("the calendar link never gets out, even when everything fails", async () =>
     await callAll({ MOODLE_AGENT_CALENDAR_URL: link });
   }
   await callAll({ MOODLE_AGENT_TIMEZONE: moodle.calendarUrl });
-  const written = files();
+  const written = home.files();
   assert.ok(written.length > 0);
   for (const path of written) output += readFileSync(path, "latin1");
   writeFileSync(written[0] ?? "", "damaged ".repeat(1000));

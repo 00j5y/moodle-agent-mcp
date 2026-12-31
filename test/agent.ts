@@ -16,6 +16,16 @@ const compiled = fileURLToPath(
   new URL("../node_modules/.cache/moodle-agent-mcp", import.meta.url),
 );
 
+/** The names in a folder. None when it has just been erased. */
+export function namesIn(folder: string): string[] {
+  try {
+    return readdirSync(folder);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return [];
+  }
+}
+
 /** A computer of its own for a test: an empty home folder. */
 export class Home {
   readonly folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-home-"));
@@ -78,11 +88,32 @@ export class Home {
     return { code, output };
   }
 
-  /** The path of every file in it. */
+  /**
+   * The path of everything in it. Our programs and the browser may be running:
+   * a folder erased during the search is no failure. It is one for Node.js,
+   * with the `recursive` option.
+   */
+  paths(): string[] {
+    const paths: string[] = [];
+    const folders = [this.folder];
+    // Those found on the way are searched in turn.
+    for (const folder of folders) {
+      for (const name of namesIn(folder)) {
+        const path = join(folder, name);
+        paths.push(path);
+        if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+          folders.push(path);
+        }
+      }
+    }
+    return paths;
+  }
+
+  /** The path of every file in it, without those erased during the search. */
   files(): string[] {
-    return readdirSync(this.folder, { recursive: true, encoding: "utf8" })
-      .map((name) => join(this.folder, name))
-      .filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile());
+    return this.paths().filter((path) =>
+      statSync(path, { throwIfNoEntry: false })?.isFile(),
+    );
   }
 
   /** The path of the file with this name. Empty when there is none. */
