@@ -32,6 +32,8 @@ export class SessionDates implements DateSource {
   readonly #connections: Connections;
   readonly #pace: Pace;
   readonly #secrets: string[];
+  #onRequest: (() => void) | undefined;
+  #incomplete = false;
 
   constructor(session: Session, connections: Connections, pace: Pace) {
     this.site = session.site;
@@ -44,7 +46,9 @@ export class SessionDates implements DateSource {
     this.#secrets = session.cookies.map(({ value }) => value);
   }
 
-  async read(): Promise<Calendar> {
+  async read(_?: unknown, onRequest?: () => void): Promise<Calendar> {
+    this.#onRequest = onRequest;
+    this.#incomplete = false;
     const hide = await this.#connections.secretHider();
     const events = new Map<number, PageEvent>();
     const from = Math.floor(Date.now() / 1000);
@@ -56,12 +60,14 @@ export class SessionDates implements DateSource {
         .filter(({ start }) => start <= limit)
         .map((event) => toEvent(event, host, hide)),
       unreadable,
+      incomplete: this.#incomplete,
     };
   }
 
   /**
    * Fills `events` with the dates, and returns how many are known to be
-   * missing: a date is never left out without being counted.
+   * missing: a date is never left out without being counted, or the list
+   * being called incomplete when the limit of pages stops the reading.
    *
    * The "upcoming events" page shows as many dates as the account asks for,
    * which is not known here, from a whole hour on, the oldest start first.
@@ -76,7 +82,10 @@ export class SessionDates implements DateSource {
     let full = 0;
     let time = from;
     for (let pages = 0; time <= limit; pages += 1) {
-      if (pages >= MAX_PAGES) return unreadable + 1;
+      if (pages >= MAX_PAGES) {
+        this.#incomplete = true;
+        break;
+      }
       let page: CalendarPage;
       try {
         page = await this.#page("upcoming", time);
@@ -141,10 +150,13 @@ export class SessionDates implements DateSource {
     }
     let missing = 0;
     for (const [id, time] of listed) {
-      if (!events.has(id) && requests < MAX_PAGES) {
-        requests += 1;
-        await this.#day(events, time);
+      if (events.has(id)) continue;
+      if (requests >= MAX_PAGES) {
+        this.#incomplete = true;
+        break;
       }
+      requests += 1;
+      await this.#day(events, time);
       if (!events.has(id)) missing += 1;
     }
     return Math.max(failed, missing);
@@ -196,11 +208,12 @@ export class SessionDates implements DateSource {
 
   async #html(url: URL): Promise<string> {
     try {
-      const reply = await this.#pace.turn(() =>
-        this.#connections.withSession(this.#signedInAt, (site, jar) =>
+      const reply = await this.#pace.turn(() => {
+        this.#onRequest?.();
+        return this.#connections.withSession(this.#signedInAt, (site, jar) =>
           ask(site, jar, url),
-        ),
-      );
+        );
+      });
       if (isForVisitors(reply.body) && !reply.next) {
         throw new Problem("sessionExpired");
       }
@@ -212,12 +225,15 @@ export class SessionDates implements DateSource {
       if (code === "signInAgain") throw new Problem("sessionCut");
       if (code !== "sessionExpired") throw error;
       // Or only this page leads elsewhere: the check of the session tells.
-      await this.#pace.turn(() =>
-        this.#connections.confirmSession(this.#signedInAt).catch((failure) => {
-          const isCut = (failure as Partial<Problem>).code === "signInAgain";
-          throw isCut ? new Problem("sessionCut") : failure;
-        }),
-      );
+      await this.#pace.turn(() => {
+        this.#onRequest?.();
+        return this.#connections
+          .confirmSession(this.#signedInAt)
+          .catch((failure) => {
+            const isCut = (failure as Partial<Problem>).code === "signInAgain";
+            throw isCut ? new Problem("sessionCut") : failure;
+          });
+      });
       throw new Problem("pageUnknown");
     }
   }

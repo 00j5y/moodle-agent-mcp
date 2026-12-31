@@ -23,9 +23,9 @@ import {
   removeDatabase,
 } from "./private-file.ts";
 import { Problem, type ProblemCode } from "./problem.ts";
-import { isDue, wasSetBack } from "./spacing.ts";
+import { isDue, REQUEST_EVERY_MS, wasSetBack } from "./spacing.ts";
 
-/** Longer than a download can last: past this, its process has died. */
+/** Longer than one request can last: silent past this, its process has died. */
 const ABANDONED_AFTER_MS = 30_000;
 
 // The reminder engine uses this file from another process. Instants are in
@@ -69,9 +69,17 @@ UPDATE event SET absent = 1
   WHERE seen_at IS NOT (SELECT read_at FROM calendar WHERE id = calendar);
 ALTER TABLE event DROP COLUMN seen_at;
 `;
+/** A reading of many pages takes its time, and spaces the next one. */
+const LONG_READINGS = `
+ALTER TABLE calendar ADD COLUMN requests INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE calendar ADD COLUMN alive_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE calendar ADD COLUMN incomplete INTEGER NOT NULL DEFAULT 0;
+UPDATE calendar SET alive_at = attempted_at;
+`;
 const SCHEMA = {
-  version: 5,
-  tables: TABLES + REMINDER_TABLES + PAUSE_TABLE + REFUSED_TABLE,
+  version: 6,
+  tables:
+    TABLES + LONG_READINGS + REMINDER_TABLES + PAUSE_TABLE + REFUSED_TABLE,
   upgrade: (db: DatabaseSync, from: number) => {
     if (from < 2) decodeTitles(db);
     if (from < 3) {
@@ -79,7 +87,8 @@ const SCHEMA = {
       db.exec(REMINDER_TABLES);
     }
     if (from < 4) db.exec(PAUSE_TABLE);
-    db.exec(REFUSED_TABLE);
+    if (from < 5) db.exec(REFUSED_TABLE);
+    db.exec(LONG_READINGS);
   },
   waitMs: 5000,
 };
@@ -133,6 +142,12 @@ export interface CalendarState {
   firstReadAt: number | null;
   readAt: number | null;
   unreadable: number;
+  /** There were too many dates to read them all. */
+  incomplete: boolean;
+  /** Pages the last reading asked for. None for a calendar link. */
+  requests: number;
+  /** When the last reading last showed it was still going on. */
+  aliveAt: number;
   /** Why the last reading failed. Null when it went well. */
   problem: Problem | null;
 }
@@ -204,6 +219,9 @@ export class Store {
       firstReadAt: row.first_read_at as number | null,
       readAt: row.read_at as number | null,
       unreadable: Number(row.unreadable),
+      incomplete: row.incomplete === 1,
+      requests: Number(row.requests),
+      aliveAt: Number(row.alive_at),
       problem: row.problem
         ? new Problem(row.problem as ProblemCode, `${row.problem_detail ?? ""}`)
         : null,
@@ -265,13 +283,29 @@ export class Store {
       if (state ? !isReadingDue(state, now) : !mayCreate) return null;
       this.#db
         .prepare(
-          `INSERT INTO calendar (id, attempted_at, running) VALUES (?, ?, 1)
-            ON CONFLICT (id) DO UPDATE
-            SET attempted_at = excluded.attempted_at, running = 1`,
+          `INSERT INTO calendar (id, attempted_at, running, alive_at)
+            VALUES (?, ?, 1, ?) ON CONFLICT (id) DO UPDATE
+            SET attempted_at = excluded.attempted_at, running = 1,
+              alive_at = excluded.alive_at`,
         )
-        .run(calendar, now);
+        .run(calendar, now, now);
       return now;
     });
+  }
+
+  /** The reading booked at `claimedAt` is asking for one more page. */
+  keepReading(
+    calendar: string,
+    claimedAt: number,
+    requests: number,
+    now: number,
+  ): void {
+    this.#db
+      .prepare(
+        `UPDATE calendar SET requests = ?, alive_at = ?
+          WHERE id = ? AND attempted_at = ? AND running = 1`,
+      )
+      .run(requests, now, calendar, claimedAt);
   }
 
   /** Undoes `claimReading`, as if nobody had asked. */
@@ -312,7 +346,7 @@ export class Store {
   saveReading(
     calendar: string,
     claimedAt: number,
-    { events, unreadable }: Calendar,
+    { events, unreadable, incomplete = false }: Calendar,
     compareWith: (
       known: Map<string, KnownEvent>,
       previous: CalendarState,
@@ -332,9 +366,10 @@ export class Store {
         .prepare(
           `UPDATE calendar SET running = 0, problem = NULL,
             problem_detail = NULL, read_at = attempted_at, unreadable = ?,
+            incomplete = ?,
             first_read_at = coalesce(first_read_at, attempted_at) WHERE id = ?`,
         )
-        .run(unreadable, calendar);
+        .run(unreadable, Number(incomplete), calendar);
       const saveEvent = this.#db.prepare(
         `INSERT INTO event
           (calendar, uid, title, description, course, start, "end")
@@ -393,8 +428,10 @@ function shortId(calendar: string, uid: string): string {
 }
 
 function isReadingDue(state: CalendarState, now: number): boolean {
-  if (state.running && !wasSetBack(state.attemptedAt, now)) {
-    return now - state.attemptedAt >= ABANDONED_AFTER_MS;
-  }
-  return isDue(state.attemptedAt, state.problem !== null, now);
+  const { attemptedAt, aliveAt, requests } = state;
+  if (wasSetBack(attemptedAt, now)) return true;
+  // However it ended, what it asked of Moodle is waited for.
+  if (now - attemptedAt < requests * REQUEST_EVERY_MS) return false;
+  if (state.running) return now - aliveAt >= ABANDONED_AFTER_MS;
+  return isDue(attemptedAt, state.problem !== null, now);
 }

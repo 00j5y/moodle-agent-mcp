@@ -39,7 +39,7 @@ export async function updateCalendar(
         throw error;
       }
       try {
-        await readCalendar(store, link, zone, claimedAt);
+        await readCalendar(store, link, zone, claimedAt, clock);
       } catch (error) {
         return knownDespite(error, store, link.id);
       }
@@ -64,10 +64,21 @@ async function readCalendar(
   link: DateSource,
   zone: TimeZone,
   now: number,
+  clock: () => number,
 ): Promise<void> {
   let calendar: Calendar;
+  let requests = 0;
+  const count = () => {
+    requests += 1;
+    try {
+      store.keepReading(link.id, now, requests, clock());
+    } catch (error) {
+      // Another process holds the file: the next request will say it.
+      if (!isBusy(error)) throw error;
+    }
+  };
   try {
-    calendar = await link.read(zone);
+    calendar = await link.read(zone, count);
   } catch (error) {
     const problem =
       error instanceof Problem ? error : new Problem("unexpected");

@@ -74,7 +74,9 @@ export function compare(
   }
 
   // An entry we could not read may be the very one that seems to be missing.
-  if (calendar.unreadable > 0) return { changes, missing };
+  if (calendar.unreadable > 0 || calendar.incomplete) {
+    return { changes, missing };
+  }
 
   const present = new Set(calendar.events.map(({ uid }) => uid));
   for (const event of known.values()) {

@@ -20,6 +20,9 @@ const state: CalendarState = {
   firstReadAt: NOW,
   readAt: NOW,
   unreadable: 0,
+  incomplete: false,
+  requests: 0,
+  aliveAt: NOW,
   problem: null,
 };
 

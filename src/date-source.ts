@@ -11,8 +11,11 @@ export interface DateSource {
   readonly dropsFutureDates: boolean;
   /** How far ahead of a reading it looks. Null when unknown. */
   readonly lookaheadMs: number | null;
-  /** Reads all the dates. Throws only `Problem`s. */
-  read(zone: TimeZone): Promise<Calendar>;
+  /**
+   * Reads all the dates. Throws only `Problem`s. A source that takes many
+   * requests calls `onRequest` before each of them.
+   */
+  read(zone: TimeZone, onRequest?: () => void): Promise<Calendar>;
   /** Takes its secrets out of a text, in case Moodle repeats them. */
   hideIn(text: string): string;
   /** The page of Moodle that shows the dates of a day. */

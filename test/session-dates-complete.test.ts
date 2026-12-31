@@ -58,8 +58,8 @@ async function assertAllRead(atMost: number) {
   );
   const asked = moodle.requests
     .slice(before)
-    .filter(({ path }) => path === "/calendar/view.php").length;
-  assert.ok(asked <= atMost, `${asked} requests`);
+    .filter(({ path }) => path.endsWith("/calendar/view.php")).length;
+  assert.ok(asked > 0 && asked <= atMost, `${asked} requests`);
 }
 
 test("a long date under way does not stop the reading", async () => {

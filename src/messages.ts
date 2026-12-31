@@ -214,6 +214,10 @@ const english = (run: Command) => ({
     "The calendar has been read only once. That reading is the reference: changes will show from the next one.",
   unreadable: (count: number) =>
     `Calendar entries left out because they could not be understood: ${count}. As long as there are any, removed dates cannot be detected.`,
+  incomplete:
+    "The list is incomplete: there are too many dates to read them all. Removed dates cannot be detected.",
+  spacedOut: (minutes: number) =>
+    `Reading these dates takes many pages. To spare Moodle, they are read every ${minutes} minutes at most: a change can take that long to show.`,
   oldData: (problem: string, date: string) =>
     `The last reading failed, so this data dates from ${date}. ${problem}`,
 
@@ -816,6 +820,10 @@ const french = (run: Command): Messages => ({
     "Le calendrier n'a été lu qu'une fois. Cette lecture sert de référence : les changements apparaîtront à partir de la prochaine.",
   unreadable: (count) =>
     `Éléments du calendrier laissés de côté, car incompréhensibles : ${count}. Tant qu'il y en a, les dates retirées ne peuvent pas être détectées.`,
+  incomplete:
+    "La liste est incomplète : il y a trop de dates pour toutes les lire. Les dates retirées ne peuvent pas être détectées.",
+  spacedOut: (minutes) =>
+    `Lire ces dates demande beaucoup de pages. Pour ménager Moodle, elles sont relues toutes les ${minutes} minutes au plus : un changement peut mettre ce temps à apparaître.`,
   oldData: (problem, date) =>
     `La dernière lecture a échoué, ces données datent donc du ${date}. ${problem}`,
 
