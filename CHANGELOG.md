@@ -2,6 +2,15 @@
 
 [English](CHANGELOG.md) · [Français](CHANGELOG.fr.md)
 
+## 1.1.0
+
+- **Sign in once:** `watch` and the automatic start keep the Moodle session alive as long as the site does not cut it. When it does, each destination gets one message with the command to run.
+- **Dates without a calendar link:** read from the calendar pages of Moodle once signed in.
+- **Server without a screen:** `signin --print-session` on your computer, piped to `signin --from-stdin` on the server.
+- **Time zone:** `setup` and `watch` warn on a machine set to UTC.
+
+With `--key-file`, a session kept alive lets whoever reads your files use your account for longer: see [Security](SECURITY.md#a-session-kept-alive).
+
 ## 1.0.0
 
 First version, for Linux, macOS and Windows, with Node.js 22.18 or newer.

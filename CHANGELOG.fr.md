@@ -2,6 +2,15 @@
 
 [English](CHANGELOG.md) · [Français](CHANGELOG.fr.md)
 
+## 1.1.0
+
+- **Une seule connexion :** `watch` et le démarrage automatique entretiennent la session Moodle tant que le site ne la coupe pas. Quand il la coupe, chaque destination reçoit un message avec la commande à lancer.
+- **Dates sans lien de calendrier :** lues sur les pages du calendrier de Moodle une fois connecté.
+- **Serveur sans écran :** `signin --print-session` sur ton ordinateur, envoyé par un tube à `signin --from-stdin` sur le serveur.
+- **Fuseau horaire :** `setup` et `watch` préviennent sur une machine réglée en UTC.
+
+Avec `--key-file`, une session entretenue permet à qui lit tes fichiers d'utiliser ton compte plus longtemps : voir [Sécurité](SECURITY.fr.md#une-session-gardée-en-continu).
+
 ## 1.0.0
 
 Première version, pour Linux, macOS et Windows, avec Node.js 22.18 ou plus récent.
