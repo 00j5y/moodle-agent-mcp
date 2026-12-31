@@ -84,27 +84,64 @@ export function programsWith(name: string, programs: string): Program[] {
 /** Older than this, what a system said of a number may be over. */
 const FRESH_MS = 1_000;
 
+/** What came of stopping a program. */
+export interface Stop {
+  pid: number;
+  /**
+   * `ending`: it was already told to, and has not finished. `another`: its
+   * number is now that of another one. `unsure`: the system did not tell.
+   */
+  outcome: "stopped" | "ending" | "over" | "another" | "refused" | "unsure";
+  /** What the system answered, when it is not a yes. */
+  code: string;
+  /** When it was seen to end. Null when it was not, or was not waited for. */
+  endedMs: number | null;
+}
+
+export interface Stops {
+  stops: Stop[];
+  /** Every program that is left, as `listPrograms`. Only Windows tells it. */
+  programs: string | null;
+}
+
 /**
  * Stops these programs by force. The system gives the number of one that has
  * ended to another: each is looked at again just before, and left alone unless
  * it is still the same.
+ *
+ * Starting PowerShell can take seconds, and a program that is stopped does not
+ * end at once: on Windows, a single one stops them, waits for their end for half
+ * of the time it has, then lists what is left.
  */
 export async function stopPrograms(
   programs: Program[],
   platform: NodeJS.Platform = process.platform,
   run: Run = runProgram,
   timeoutMs = 30_000,
-): Promise<void> {
-  if (programs.length === 0) return;
+): Promise<Stops> {
+  if (programs.length === 0) return { stops: [], programs: null };
   // For all of them: a system that does not answer must not take it each time.
   const limit = Date.now() + timeoutMs;
   if (platform === "win32") {
-    await run(POWERSHELL, powershell(stopScript(programs)), "", timeoutMs);
-    return;
+    const script = `${stopScript(programs, timeoutMs / 2)}\n${LIST}`;
+    const answer = await run(POWERSHELL, powershell(script), "", timeoutMs);
+    const lines = (answer?.stdout ?? "").split(/\r?\n/);
+    const isStop = (line: string) => line.startsWith("stop ");
+    const left = lines.filter((line) => !isStop(line)).join("\n");
+    return {
+      stops: lines.filter(isStop).map(stopIn),
+      programs: answer?.code === 0 && left.trim() ? left : null,
+    };
   }
+  const stops: Stop[] = [];
   for (const { pid, command } of programs) {
+    const tell = (outcome: Stop["outcome"], code = "") =>
+      stops.push({ pid, outcome, code, endedMs: null });
     const asked = Date.now();
-    if (asked >= limit) return;
+    if (asked >= limit) {
+      tell("unsure");
+      continue;
+    }
     const now =
       platform === "linux"
         ? commandOf(pid)
@@ -114,14 +151,22 @@ export async function stopPrograms(
             limit - asked,
           ).then((answer) => answer?.stdout);
     // macOS gives its numbers in turn: it takes far longer to come back to one.
-    const isSame = now?.trimEnd() === command.trimEnd();
-    if (!isSame || Date.now() - asked > FRESH_MS) continue;
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // It ended meanwhile.
+    if (now === undefined || Date.now() - asked > FRESH_MS) tell("unsure");
+    else if (!now.trim()) tell("over");
+    else if (now.trimEnd() !== command.trimEnd()) tell("another");
+    else {
+      try {
+        process.kill(pid, "SIGKILL");
+        tell("stopped");
+      } catch (error) {
+        const { code = "" } = error as NodeJS.ErrnoException;
+        // It ended meanwhile.
+        if (code === "ESRCH") tell("over");
+        else tell("refused", code);
+      }
     }
   }
+  return { stops, programs: null };
 }
 
 /**
@@ -130,19 +175,63 @@ export async function stopPrograms(
  * round that time, so one second is allowed: the browser had ended for far longer
  * when the list was made, and a new program can only have started after it. Only
  * numbers go into this script.
+ *
+ * PowerShell hides the failure of a property, not that of its `get_`: one that
+ * cannot be held is left alone. One that is held can be stopped: when Windows
+ * refuses all the same (5), it is already ending. Each is let go before the list.
  */
-function stopScript(programs: Program[]): string {
+export function stopScript(programs: Program[], waitMs: number): string {
   const given = programs.map(
     ({ pid, startedAt }) => `'${pid}:${Number(startedAt) ? startedAt : 0}'`,
   );
-  return `foreach ($one in ${given.join(", ")}) {
+  return `$clock = [Diagnostics.Stopwatch]::StartNew()
+$all = @(foreach ($one in ${given.join(", ")}) {
   $id, $ticks = $one -split ':'
+  $told = @{ Id = $id; Outcome = 'over'; Code = ''; Program = $null }
+  $isHeld = $false
   try {
-    $program = [Diagnostics.Process]::GetProcessById([int]$id)
-    $null = $program.Handle
-    if ([Math]::Abs($program.StartTime.ToUniversalTime().Ticks - [long]$ticks) -lt 10000000) { $program.Kill() }
-  } catch { }
+    $told.Program = $program = [Diagnostics.Process]::GetProcessById([int]$id)
+    $null = $program.get_Handle()
+    $isHeld = $true
+    if ([Math]::Abs($program.get_StartTime().ToUniversalTime().Ticks - [long]$ticks) -lt 10000000) {
+      $program.Kill()
+      $told.Outcome = 'stopped'
+    } else { $told.Outcome = 'another' }
+  } catch {
+    $why = $_.Exception.GetBaseException()
+    if ($why -is [ComponentModel.Win32Exception]) {
+      $told.Code = $why.NativeErrorCode
+      $told.Outcome = if ($isHeld -and $told.Code -eq 5) { 'ending' } else { 'refused' }
+    } elseif ($why -isnot [ArgumentException] -and $why -isnot [InvalidOperationException]) {
+      $told.Code = $why.HResult
+      $told.Outcome = 'refused'
+    }
+  }
+  $told
+})
+foreach ($told in $all) {
+  $ended = ''
+  if ($told.Outcome -in 'stopped', 'ending') {
+    try {
+      $left = [Math]::Max(${Math.round(waitMs)} - $clock.ElapsedMilliseconds, 0)
+      if ($told.Program.WaitForExit([int]$left)) { $ended = $clock.ElapsedMilliseconds }
+    } catch { }
+  }
+  if ($told.Program) { $told.Program.Dispose() }
+  "stop $($told.Id) $($told.Outcome) code=$($told.Code) ended=$ended"
 }`;
+}
+
+/** What the script says of one program. */
+function stopIn(line: string): Stop {
+  const [, pid, outcome, code = "", ended] =
+    /^stop (\d+) (\w+) code=(-?\d*) ended=(\d*)$/.exec(line) ?? [];
+  return {
+    pid: Number(pid),
+    outcome: (outcome ?? "unsure") as Stop["outcome"],
+    code,
+    endedMs: ended ? Number(ended) : null,
+  };
 }
 
 function powershell(script: string): string[] {

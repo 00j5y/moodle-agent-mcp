@@ -21,6 +21,8 @@ import {
   listPrograms,
   type Program,
   programsWith,
+  type Stop,
+  type Stops,
   stopPrograms,
 } from "./programs.ts";
 import { environmentForOthers } from "./settings.ts";
@@ -65,6 +67,17 @@ export interface Closing {
   late: string[];
   stopped: string[];
   isErased: boolean;
+  /** What the system was asked meanwhile, in turn. */
+  rounds: Round[];
+}
+
+/** How long it took to answer, and what came of each program to stop. */
+export interface Round {
+  asked: "list" | "stop";
+  ms: number;
+  isAnswered: boolean;
+  /** Each one by what it does in the browser. */
+  stops: (Omit<Stop, "pid"> & { type: string })[];
 }
 
 /** Nothing listens to it but the tests: they show it for a computer out of reach. */
@@ -280,11 +293,22 @@ export class Browser extends EventEmitter {
     let grace = 0;
     const late = new Set<string>();
     const stopped = new Set<string>();
+    const rounds: Round[] = [];
     let isErased = false;
+    // On Windows, stopping them also tells what is left.
+    let left: string | null = null;
     while (true) {
       const isLate = Date.now() > patience;
       const timeLeft = () => Math.max(limit - HELD_MS - Date.now(), 1);
-      const list = await listPrograms(undefined, undefined, timeLeft());
+      const asked = Date.now();
+      const list =
+        left ?? (await listPrograms(undefined, undefined, timeLeft()));
+      if (left === null) {
+        const ms = Date.now() - asked;
+        const isAnswered = list !== null;
+        rounds.push({ asked: "list", ms, isAnswered, stops: [] });
+      }
+      left = null;
       if (!isInUse(name, list)) {
         isErased = await removeProfile(this.#profile);
         break;
@@ -308,15 +332,17 @@ export class Browser extends EventEmitter {
         }
         if (timeLeft() === 1) break;
         if (own.length === 0 && Date.now() > grace) break;
-        for (const program of own) stopped.add(describe(program));
-        await stopPrograms(own, undefined, undefined, timeLeft()).catch(
-          () => {},
-        );
-        if (own.length > 0) grace = Date.now() + HELD_MS;
+        if (own.length > 0) {
+          for (const program of own) stopped.add(describe(program));
+          const { round, programs } = await stopRound(own, timeLeft());
+          rounds.push(round);
+          left = programs;
+          grace = Date.now() + HELD_MS;
+        }
       }
-      await sleep(100);
+      if (left === null) await sleep(100);
     }
-    return { late: [...late], stopped: [...stopped], isErased };
+    return { late: [...late], stopped: [...stopped], isErased, rounds };
   }
 
   async #onPage(targetId: string, method: string, params: object) {
@@ -579,6 +605,29 @@ function realPathOf(path: string): string {
 function describe({ command }: { command: string }): string {
   const [, type] = /\W--type=([\w-]+)/.exec(command) ?? [];
   return type ?? (/\W--database=/.test(command) ? "crashpad-handler" : "main");
+}
+
+/** Stops them, and keeps what came of it for the tests. */
+async function stopRound(programs: Program[], timeoutMs: number) {
+  const asked = Date.now();
+  const nothing: Stops = { stops: [], programs: null };
+  const answer = await stopPrograms(
+    programs,
+    undefined,
+    undefined,
+    timeoutMs,
+  ).catch(() => nothing);
+  const types = new Map(programs.map((each) => [each.pid, describe(each)]));
+  const round: Round = {
+    asked: "stop",
+    ms: Date.now() - asked,
+    isAnswered: answer.stops.length === programs.length,
+    stops: answer.stops.map(({ pid, ...stop }) => ({
+      type: types.get(pid) ?? "another",
+      ...stop,
+    })),
+  };
+  return { round, programs: answer.programs };
 }
 
 /**

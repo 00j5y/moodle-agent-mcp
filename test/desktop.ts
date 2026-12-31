@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { CLOSINGS, type Closing } from "../src/browser.ts";
+import { CLOSINGS, type Closing, type Round } from "../src/browser.ts";
 import { Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { endAll, running, until, windowTitles, withCleanup } from "./system.ts";
@@ -177,14 +177,27 @@ export function closingsOf(home: Home): Closing[] {
 }
 
 /** For the log: no path, and nothing of what was on the pages. */
-function shown(closing: Closing): string {
+export function shown(closing: Closing): string {
   const { browserMs, wasStopped, othersMs, late, stopped, isErased } = closing;
+  const each = (asked: Round["asked"]) =>
+    closing.rounds.filter((round) => round.asked === asked);
+  const time = ({ ms, isAnswered }: Round) =>
+    `${ms}${isAnswered ? "" : " (no answer)"}`;
+  const stops = each("stop").map((round) => {
+    const programs = round.stops.map(
+      ({ type, outcome, code, endedMs }) =>
+        `${type} ${outcome}${code && ` (${code})`}${endedMs === null ? "" : `, ended by ${endedMs} ms`}`,
+    );
+    return `${time(round)} ms [${programs.join("; ")}]`;
+  });
   return [
     `closed: browser ${browserMs} ms${wasStopped ? " (stopped)" : ""}`,
     `others ${othersMs} ms`,
     `still there after the usual time: ${late.join(", ") || "none"}`,
-    `stopped: ${stopped.join(", ") || "none"}`,
+    `to be stopped: ${stopped.join(", ") || "none"}`,
     `profile ${isErased ? "erased" : "LEFT"}`,
+    `${each("list").length} lists: ${each("list").map(time).join(", ")} ms`,
+    `${stops.length} stops: ${stops.join(", ") || "none"}`,
   ].join("; ");
 }
 

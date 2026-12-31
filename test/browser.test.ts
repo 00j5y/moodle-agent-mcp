@@ -27,9 +27,11 @@ import {
 import type { Result, Run } from "../src/keychain.ts";
 import {
   isInUse,
+  LIST,
   listPrograms,
   programsWith,
   stopPrograms,
+  stopScript,
 } from "../src/programs.ts";
 import { Vault } from "../src/vault.ts";
 import { cli, type Home } from "./agent.ts";
@@ -38,11 +40,19 @@ import {
   browserOf,
   closingsOf,
   profileFolders,
+  shown,
   trial,
 } from "./desktop.ts";
 import { Browser } from "./fake-moodle/browser.ts";
 import type { FakeMoodle } from "./fake-moodle/server.ts";
-import { endAll, running, until } from "./system.ts";
+import {
+  anyPowershell,
+  endAll,
+  freeze,
+  running,
+  until,
+  withPowershell,
+} from "./system.ts";
 
 const CRASHES = "crashpad-handler";
 const isLinux = process.platform === "linux";
@@ -159,6 +169,14 @@ function assertStopped(home: Home, ...expected: string[]) {
   assert.deepEqual(closing.late.sort(), expected.sort());
   assert.deepEqual(closing.stopped.sort(), expected.sort());
   assert.ok(closing.isErased);
+  // For a computer out of reach: what came of each one, and no path.
+  const report = shown(closing);
+  for (const type of expected) assert.ok(report.includes(`${type} stopped`));
+  assert.ok(
+    closing.rounds.every(({ isAnswered }) => isAnswered),
+    report,
+  );
+  assert.doesNotMatch(report, /[\\/]/);
 }
 
 async function assertNothingComesBack(home: Home) {
@@ -924,11 +942,129 @@ test("a number that now belongs to another program stops nothing", async (t) => 
   assert.match(scripts[0] ?? "", /in '12:639000000000000000', '34:0'\)/);
   assert.match(
     scripts[0] ?? "",
-    /if \(\[Math\]::Abs\(\$program\.StartTime\.ToUniversalTime\(\)\.Ticks - \[long\]\$ticks\) -lt 10000000\) \{ \$program\.Kill\(\) \}/,
+    /if \(\[Math\]::Abs\(\$program\.get_StartTime\(\)\.ToUniversalTime\(\)\.Ticks - \[long\]\$ticks\) -lt 10000000\) \{\s+\$program\.Kill\(\)/,
     "stopped only if it started then",
   );
   assert.equal(scripts[0]?.match(/Kill/g)?.length, 1);
   assert.doesNotMatch(scripts[0] ?? "", /exit|b\.exe/, "only numbers");
+});
+
+test("on Windows, one answer tells what was stopped and what is left", async () => {
+  const program = { pid: 12, parent: 4, startedAt: "639", command: "" };
+  const list = '4 0  \r\n56 4 639 "C:\\b.exe" stop 12 over\r\n';
+  const said = "stop 12 stopped code= ended=40\r\nstop 34 ending code=5 ended=";
+  const given: unknown[] = [];
+  const stop = (code: number | null, stdout: string) =>
+    stopPrograms(
+      [program],
+      "win32",
+      async (_, args, __, timeoutMs) => {
+        given.push(timeoutMs, args.at(-1));
+        return { code, stdout, stderr: "" };
+      },
+      9_000,
+    );
+  const stops = [
+    { pid: 12, outcome: "stopped", code: "", endedMs: 40 },
+    { pid: 34, outcome: "ending", code: "5", endedMs: null },
+  ];
+  const full = await stop(0, `${said}\r\n${list}`);
+  assert.deepEqual(full.stops, stops);
+  assert.deepEqual(
+    programsWith("", full.programs ?? "").map(({ pid }) => pid),
+    [4, 56],
+  );
+  // The wait leaves as much for the rest, the list included.
+  const [timeoutMs, script] = given;
+  assert.equal(timeoutMs, 9_000);
+  assert.match(`${script}`, /Max\(4500 - \$clock/);
+  assert.ok(`${script}`.endsWith(LIST));
+  // Cut, or without its list: what is left is not known.
+  assert.deepEqual(await stop(null, `${said}\r\n${list}`), {
+    stops,
+    programs: null,
+  });
+  assert.deepEqual(await stop(0, `${said}\r\n`), { stops, programs: null });
+  assert.deepEqual(await stop(1, ""), { stops: [], programs: null });
+});
+
+test("what stops programs on Windows says what came of each one", {
+  ...withPowershell,
+  timeout: 90_000,
+}, async (t) => {
+  const start = async () => {
+    const child = spawn(
+      process.execPath,
+      ["-e", "console.log(1); setInterval(() => {}, 1e3)"],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    );
+    t.after(() => child.kill("SIGKILL"));
+    await once(child.stdout, "data");
+    return child;
+  };
+  const isRunning = ({ exitCode, signalCode }: ChildProcess) =>
+    exitCode === null && signalCode === null;
+  const home = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-stop-"));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
+  const env = { ...process.env, HOME: home };
+  const says = async (script: string) => {
+    const { stdout } = await anyPowershell(script, env);
+    return stdout.trim().split(/\r?\n/);
+  };
+  const children = [await start(), await start(), await start()] as const;
+  const [own, frozen, other] = children;
+  await freeze([{ pid: frozen.pid ?? 0, parent: 0, arguments: "" }]);
+  const started = await says(
+    children
+      .map(
+        ({ pid }) =>
+          `([Diagnostics.Process]::GetProcessById(${pid})).StartTime.ToUniversalTime().Ticks`,
+      )
+      .join("\n"),
+  );
+  const programs = children.map(({ pid = 0 }, index) => ({
+    pid,
+    parent: 0,
+    startedAt: started[index] ?? "",
+    command: "",
+  }));
+  const [first, second, third] = programs;
+  assert.ok(first && second && third);
+  // It had not started yet.
+  third.startedAt = `${BigInt(third.startedAt) - 20_000_000n}`;
+  // No system gives such a number to a program.
+  const over = { ...first, pid: 99_999_900 };
+
+  // Windows refuses: nothing is stopped, whatever the reason.
+  const script = stopScript([first], 1_000);
+  const refusing = (call: string, code: number) =>
+    script.replace(
+      call,
+      () => `& { throw [ComponentModel.Win32Exception]::new(${code}) }`,
+    );
+  assert.deepEqual(
+    [
+      ...(await says(refusing("$program.get_Handle()", 5))),
+      ...(await says(refusing("$program.Kill()", 5))),
+      ...(await says(refusing("$program.Kill()", 87))),
+    ],
+    [
+      `stop ${own.pid} refused code=5 ended=`,
+      `stop ${own.pid} ending code=5 ended=`,
+      `stop ${own.pid} refused code=87 ended=`,
+    ],
+  );
+  assert.ok(isRunning(own));
+
+  const lines = await says(stopScript([first, second, third, over], 30_000));
+  assert.match(lines[0] ?? "", /^stop \d+ stopped code= ended=\d+$/);
+  assert.match(lines[1] ?? "", /^stop \d+ stopped code= ended=\d+$/);
+  assert.deepEqual(lines.slice(2), [
+    `stop ${other.pid} another code= ended=`,
+    `stop ${over.pid} over code= ended=`,
+  ]);
+  await until(() => !isRunning(own) && !isRunning(frozen), "their end");
+  assert.ok(isRunning(other), "not the one that was meant");
 });
 
 test("a system that does not answer is not waited for each time", async () => {
