@@ -15,7 +15,8 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { ProblemCode } from "../src/problem.ts";
+import type { KeyPlace } from "../src/keychain.ts";
+import { Problem, type ProblemCode } from "../src/problem.ts";
 import { type Secrets, Vault } from "../src/vault.ts";
 import { Home } from "./agent.ts";
 import { leaked } from "./leaks.ts";
@@ -31,16 +32,35 @@ const KEY = {
 let home: Home;
 let file: string;
 let keyFile: string;
+/** What the keychain was asked for, and whether it refuses. */
+let asked: string[];
+let isLocked: boolean;
 
 beforeEach(() => {
   home = new Home();
+  asked = [];
+  isLocked = false;
   file = join(home.folder, "data", "vault.db");
   keyFile = join(home.folder, "settings", "vault.key");
 });
 
 afterEach(() => home.remove());
 
-const open = () => new Vault(file, keyFile);
+/** Never the true one of this computer: see `keychain.test.ts`. */
+const open = () => new Vault(file, keyFile, keychain);
+
+function keychain(account: string): KeyPlace {
+  const answer = async (action: string) => {
+    asked.push(`${action} ${account}`);
+    if (isLocked) throw new Problem("keychainRefused");
+    return null;
+  };
+  return {
+    read: () => answer("read"),
+    write: async () => assert.fail("no key goes there"),
+    erase: async () => void (await answer("erase")),
+  };
+}
 
 async function filled(content: Secrets = { calendar: LINK }): Promise<Vault> {
   const vault = open();
@@ -268,10 +288,14 @@ test("a new key is not taken for the one still being read", async () => {
 });
 
 test("a file beyond use is kept, until the user erases everything", async () => {
-  for (const [content, code] of [
-    ["damaged ".repeat(1000), "vaultDamaged"],
-    [null, "storeTooNew"],
+  for (const [content, code, refusal] of [
+    ["damaged ".repeat(1000), "vaultDamaged", null],
+    ["damaged ".repeat(1000), "vaultDamaged", "keychainRefused"],
+    [null, "storeTooNew", null],
+    [null, "storeTooNew", "keychainRefused"],
   ] as const) {
+    asked = [];
+    isLocked = refusal !== null;
     await filled();
     if (content) writeFileSync(file, content);
     else {
@@ -283,8 +307,10 @@ test("a file beyond use is kept, until the user erases everything", async () => 
     await fails(open().read(), code);
     await fails(open().prepare("file"), code);
     assert.deepEqual(readFileSync(file), before);
-    // Its key can be in either place: the keychain may refuse to answer here.
-    await open().erase();
+    assert.deepEqual(asked, []);
+    // Its key can be in either place, and the keychain may refuse to answer.
+    assert.equal((await open().erase())?.code ?? null, refusal);
+    assert.match(asked.join(), /^erase vault-[0-9a-f]{16}$/);
     assert.equal(existsSync(file), false);
     assert.equal(existsSync(keyFile), false);
   }

@@ -17,6 +17,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { Home } from "./agent.ts";
 import { terminal } from "./desktop.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
+import { preloaded } from "./fast-clock.ts";
 import { leaked } from "./leaks.ts";
 import { POWERSHELL, secondsSince, timesOfPowershell } from "./system.ts";
 
@@ -48,6 +49,21 @@ process.stdin.resume().on("end", () => {
   writeFileSync(folder + "/Preferences", "");
 });
 console.log("ready");`;
+
+/**
+ * Loaded before a command: the keychain of macOS or Windows answers that it
+ * keeps nothing of ours, and the true one is never asked. On Linux, a command
+ * of a test finds none.
+ */
+const EMPTY_KEYCHAIN = `
+import programs from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+const { spawn } = programs;
+programs.spawn = (command, args, options) =>
+  command === "/usr/bin/security" || /Vault\\.Entry/.test(args)
+    ? spawn(process.execPath, ["-e", "process.exit(44)"], options)
+    : spawn(command, args, options);
+syncBuiltinESMExports();`;
 
 let moodle: FakeMoodle;
 let home: Home;
@@ -203,7 +219,10 @@ test("signing out works even when nothing can be read any more", async () => {
   }
   const damaged = await home.fail(["calendar"], moodle.calendarUrl);
   assert.match(damaged, /saved secrets was damaged.*erase it.* signout\b/);
-  assert.match(await home.run(["signout"]), /^Erased from this computer/);
+  // Its key can be in either place.
+  const env = { NODE_OPTIONS: preloaded(EMPTY_KEYCHAIN) };
+  const erased = await home.run(["signout"], "", env);
+  assert.match(erased, /^Erased from this computer/);
   assert.deepEqual(home.files(), []);
   await home.run(["calendar", "--key-file"], moodle.calendarUrl);
   rmSync(home.file("vault.key"));

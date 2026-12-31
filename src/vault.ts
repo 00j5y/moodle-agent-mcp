@@ -91,12 +91,18 @@ export type Secrets = z.infer<typeof secrets>;
 export class Vault {
   readonly path: string;
   readonly #keyFile: string;
+  readonly #keychain: (account: string) => KeyPlace;
   /** Keys read, or being read, so that the keychain is asked only once. */
   readonly #keys = new Map<string, Promise<Buffer>>();
 
-  constructor(path: string, keyFilePath: string) {
+  constructor(
+    path: string,
+    keyFilePath: string,
+    keychain: (account: string) => KeyPlace = systemKeychain,
+  ) {
     this.path = path;
     this.#keyFile = keyFilePath;
+    this.#keychain = keychain;
   }
 
   async read(): Promise<Secrets> {
@@ -275,7 +281,7 @@ export class Vault {
     // One entry per data folder: found again even if the vault is damaged.
     const folder = realpathSync(dirname(this.path));
     const account = createHash("sha256").update(folder).digest("hex");
-    return systemKeychain(`vault-${account.slice(0, 16)}`);
+    return this.#keychain(`vault-${account.slice(0, 16)}`);
   }
 
   /** Null when the vault is empty. */
