@@ -409,7 +409,8 @@ destination: one answer on each line, in the order of the questions.`,
   messagesSent: (name: string, count: number) =>
     `${name}: messages sent: ${count}.`,
   notSent: (name: string) => `${name}: a message did not leave.`,
-  sessionSent: "Session sent. Nothing was kept on this computer.",
+  sessionSent:
+    "Session sent. Nothing was kept on this computer. The server says whether it accepted it.",
   sessionCutTitle: "Moodle: the session is over",
   sessionCutNote: (hasLink: boolean) =>
     `The site ended the session, and courses can no longer be read. ${hasLink ? "Reminders from the calendar link go on." : "New dates and changes are no longer seen; known dates are still reminded."} To sign in again: ${run("signin")} (on a server without a screen, see the README).`,
@@ -604,7 +605,7 @@ destination: one answer on each line, in the order of the questions.`,
     sessionCut: () =>
       `The Moodle session is over, so the dates cannot be read any more. Those already known are still reminded. To sign in again: ${run("signin")}. On a server without a screen, see the README.`,
     pipeNeeded: () =>
-      `The session must go straight from one computer to the other, never to the screen or a file typed by hand: ${run("signin --print-session")} | ssh server '… signin --from-stdin --key-file'`,
+      `The session must go straight from one computer to the other, never to the screen or to a file: ${run("signin --print-session")} | ssh server '… signin --from-stdin --key-file'`,
     badSessionInput: () =>
       `What was received is not a session. Send it with: ${run("signin --print-session")}`,
     sessionRefused: () =>
@@ -1009,7 +1010,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   nothingToSend: "Rien à envoyer pour l'instant.",
   messagesSent: (name, count) => `${name} : messages envoyés : ${count}.`,
   notSent: (name) => `${name} : un message n'est pas parti.`,
-  sessionSent: "Session envoyée. Rien n'a été gardé sur cet ordinateur.",
+  sessionSent:
+    "Session envoyée. Rien n'a été gardé sur cet ordinateur. C'est le serveur qui dit s'il l'a acceptée.",
   sessionCutTitle: "Moodle : la session est terminée",
   sessionCutNote: (hasLink) =>
     `Le site a mis fin à la session, les cours ne peuvent plus être lus. ${hasLink ? "Les rappels du lien de calendrier continuent." : "Les nouvelles dates et les changements ne sont plus vus ; les dates connues sont toujours rappelées."} Pour se reconnecter : ${run("signin")} (sur un serveur sans écran, voir le README).`,
@@ -1200,7 +1202,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     sessionCut: () =>
       `La session Moodle est terminée : les dates ne peuvent plus être lues. Celles déjà connues sont toujours rappelées. Pour se reconnecter : ${run("signin")}. Sur un serveur sans écran, voir le README.`,
     pipeNeeded: () =>
-      `La session doit passer directement d'un ordinateur à l'autre, jamais à l'écran ni dans un fichier recopié : ${run("signin --print-session")} | ssh serveur '… signin --from-stdin --key-file'`,
+      `La session doit passer directement d'un ordinateur à l'autre, jamais à l'écran ni dans un fichier : ${run("signin --print-session")} | ssh serveur '… signin --from-stdin --key-file'`,
     badSessionInput: () =>
       `Ce qui a été reçu n'est pas une session. L'envoyer avec : ${run("signin --print-session")}`,
     sessionRefused: () =>

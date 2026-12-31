@@ -29,7 +29,7 @@ Everything is on your computer, in two folders of your account, plus what tells 
 
 - To end it: sign out on Moodle itself, or change your password if your institution then ends the open sessions. `signout` only erases it on this machine.
 - Do not use `--key-file` on a machine that others administer or whose backups you do not control.
-- `signin --print-session` writes the session to a pipe, never to the screen, and keeps nothing. Send it only through an encrypted link such as SSH, never to a file.
+- `signin --print-session` writes the session to a pipe only, and keeps nothing: the screen and a file redirect are refused. A program at the other end of the pipe could still write it down, and PowerShell passes `>` through a pipe of its own: send it straight to SSH, nowhere else.
 - Your password and the cookie of your institution's sign-on page are never kept.
 
 ## What leaves your computer

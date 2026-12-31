@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, fstatSync } from "node:fs";
 import { z } from "zod";
 import { CalendarLink } from "./calendar-link.ts";
 import { type Connections, healthy } from "./connections.ts";
@@ -88,7 +88,7 @@ export async function signin(context: Context): Promise<void> {
  */
 async function printSession(context: Context): Promise<void> {
   const { messages, paths } = context;
-  if (process.stdout.isTTY) throw new Problem("pipeNeeded");
+  if (!isPipe(process.stdout.fd)) throw new Problem("pipeNeeded");
   const site = await chooseSite(context, "session");
   // The output is the session alone.
   const tell = (text: string) => console.error(text);
@@ -105,6 +105,19 @@ async function printSession(context: Context): Promise<void> {
     }),
   );
   tell(messages.sessionSent);
+}
+
+/**
+ * Not a screen, and not a file, where the cookies would stay. Some programs,
+ * Node among them, make their pipes with sockets.
+ */
+function isPipe(descriptor: number): boolean {
+  try {
+    const stats = fstatSync(descriptor);
+    return stats.isFIFO() || stats.isSocket();
+  } catch {
+    return false;
+  }
 }
 
 const received = z.object({

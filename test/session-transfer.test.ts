@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  openSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -96,6 +102,27 @@ test("signing in for a server writes the session alone, and keeps nothing", {
   } finally {
     server.remove();
   }
+});
+
+test("the session never goes to a file", async () => {
+  const file = join(home.folder, "session.json");
+  const output = openSync(file, "w");
+  const child = spawn(
+    process.execPath,
+    [cli, "signin", moodle.url, "--print-session"],
+    // No browser here: it must be refused before one is looked for.
+    { env: home.env, stdio: ["ignore", output, "pipe"] },
+  );
+  closeSync(output);
+  let said = "";
+  child.stderr?.setEncoding("utf8").on("data", (text) => {
+    said += text;
+  });
+  const [code] = await once(child, "close");
+  assert.equal(code, 1, said);
+  assert.match(said, /never to the screen or to a file/);
+  assert.equal(readFileSync(file, "utf8"), "");
+  assert.equal(moodle.requests.length, 0);
 });
 
 test("a session sent through a pipe is checked, then kept", async () => {

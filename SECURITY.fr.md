@@ -29,7 +29,7 @@ Tout est sur ton ordinateur, dans deux dossiers de ton compte, plus ce qui dit �
 
 - Pour y mettre fin : déconnecte-toi sur Moodle même, ou change de mot de passe si ton établissement coupe alors les sessions ouvertes. `signout` ne fait que l'effacer sur cette machine.
 - N'utilise pas `--key-file` sur une machine que d'autres administrent ou dont tu ne maîtrises pas les sauvegardes.
-- `signin --print-session` écrit la session dans un tube, jamais à l'écran, et ne garde rien. Ne l'envoie que par un lien chiffré comme SSH, jamais dans un fichier.
+- `signin --print-session` écrit la session seulement dans un tube, et ne garde rien : l'écran et une redirection vers un fichier sont refusés. Un programme au bout du tube pourrait encore l'écrire, et PowerShell fait passer `>` par son propre tube : envoie-la directement à SSH, nulle part ailleurs.
 - Ton mot de passe et le cookie de la page de connexion de ton établissement ne sont jamais gardés.
 
 ## Ce qui sort de ton ordinateur
