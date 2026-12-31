@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) · [Français](CHANGELOG.fr.md)
 
-## 1.0.0, not released yet
+## 1.0.0
 
 First version, for Linux, macOS and Windows, with Node.js 22.18 or newer.
 

@@ -1616,12 +1616,15 @@ test("the end of the browser itself is noted for its closing", async (t) => {
     syncBuiltinESMExports();
   };
   const folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-noted-"));
+  const another = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-noted-"));
   t.after(() => {
     use(real);
     Object.defineProperty(process, "platform", platform);
     if (chosen === undefined) delete process.env.MOODLE_AGENT_BROWSER;
     else process.env.MOODLE_AGENT_BROWSER = chosen;
-    rmSync(folder, { recursive: true, force: true });
+    for (const one of [folder, another]) {
+      rmSync(one, { recursive: true, force: true });
+    }
   });
   // A Windows where nothing is started for real. It is never run.
   const browser = process.execPath;
@@ -1647,8 +1650,10 @@ test("the end of the browser itself is noted for its closing", async (t) => {
     });
     return { child, input, output };
   };
+  const browsers: ReturnType<typeof imitated>["child"][] = [];
   const startBrowser = () => {
-    const { child, input, output } = imitated(20);
+    const { child, input, output } = imitated(browsers.length === 0 ? 20 : 30);
+    browsers.push(child);
     const tell = (message: object) =>
       output.write(`${JSON.stringify(message)}\0`);
     input.setEncoding("utf8").on("data", (text: string) => {
@@ -1682,13 +1687,34 @@ test("the end of the browser itself is noted for its closing", async (t) => {
   );
 
   const left: string[] = [];
-  const window = await WindowsBrowser.open(folder, new URL("https://x.test"), {
-    slow: () => {},
-    left: (profile) => left.push(profile),
-    older: (profile) => left.push(profile),
-  });
-  const [name = ""] = readdirSync(folder);
-  const profile = join(folder, name);
+  const open = async (folder: string) => {
+    const window = await WindowsBrowser.open(
+      folder,
+      new URL("https://x.test"),
+      {
+        slow: () => {},
+        left: (profile) => left.push(profile),
+        older: (profile) => left.push(profile),
+      },
+    );
+    const [name = ""] = readdirSync(folder);
+    return { window, profile: join(folder, name) };
+  };
+  const { window, profile } = await open(folder);
+  const early = await open(another);
+  // This one ends long before it is closed. The usual browser of the user, given
+  // its profile as a text, then takes its number.
+  const [, ended] = browsers;
+  if (ended) ended.exitCode = 0;
+  ended?.emit("exit", 0, null);
+  const usual = {
+    pid: 30,
+    parent: 4,
+    startedAt: ticksOf(Date.now() + 100),
+    command: `"${browser}" --user-data-dir=D:\\me "${early.profile}"`,
+  };
+  // More than the second that does not tell which one started first.
+  await sleep(1_300);
   const command = `"${browser}" "--user-data-dir=PROFILE"`;
   const startedAt = ticksOf(Date.now() - 2_000);
   // Windows shows it all along, though it ends as soon as it is asked to.
@@ -1697,12 +1723,15 @@ test("the end of the browser itself is noted for its closing", async (t) => {
     [
       { pid: 20, parent: 4, startedAt, command },
       { pid: 21, startedAt: ticksOf(Date.now()) },
+      usual,
     ],
     { browser: `"${browser}"`, profile },
   );
-  await window.close();
+  await Promise.all([window.close(), early.window.close()]);
+  assert.ok(!system.asked.includes(usual.pid), "another one has its number");
   assert.deepEqual(system.asked, [21, 20]);
-  assert.deepEqual(left, []);
+  assert.deepEqual(left, [early.profile]);
+  assert.ok(existsSync(early.profile));
   assert.ok(!existsSync(profile));
 });
 

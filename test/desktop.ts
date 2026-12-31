@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { subscribe } from "node:diagnostics_channel";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CLOSINGS, type Closing, type Round } from "../src/browser.ts";
-import { Home } from "./agent.ts";
+import { Home, namesIn } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import {
   active,
@@ -286,9 +286,7 @@ const kindOf = ({ arguments: given }: Running) =>
 
 /** The temporary profiles of the browser, even empty. */
 export const profileFolders = (home: Home) =>
-  readdirSync(home.folder, { recursive: true, encoding: "utf8" })
-    .filter((path) => /(^|[\\/])browser-\d+-[^\\/]+$/.test(path))
-    .map((path) => join(home.folder, path));
+  home.paths().filter((path) => /[\\/]browser-\d+-[^\\/]+$/.test(path));
 
 /** The files of the temporary profiles of the browser. */
 export const profiles = (home: Home) =>
@@ -315,7 +313,7 @@ async function situation(
     programs: kinds,
     windows: await windowTitles(programs),
     // An empty one is not the same as none.
-    profiles: profileFolders(home).map((folder) => readdirSync(folder)),
+    profiles: profileFolders(home).map(namesIn),
     files: home.files().length,
   });
 }

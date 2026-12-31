@@ -1,6 +1,9 @@
 <div align="center">
 
-<h1>moodle-agent-mcp</h1>
+<img alt="MoodleMaxxing" src="docs/banner.svg" width="100%">
+
+<p><b>Unofficial Moodle connector</b><br>
+<code>moodle-agent-mcp</code></p>
 
 <h3>Your deadlines and courses, within your agent's reach.</h3>
 
@@ -12,7 +15,7 @@ It never submits or writes anything for you.</p>
 <img alt="Node.js 22.18 or newer" src="https://img.shields.io/badge/Node.js-22.18%2B-0b0b12?style=flat-square">
 <img alt="MCP server" src="https://img.shields.io/badge/MCP-server-0b0b12?style=flat-square">
 <img alt="Read only" src="https://img.shields.io/badge/Moodle-read%20only-0b0b12?style=flat-square">
-<img alt="In development" src="https://img.shields.io/badge/Status-in%20development-c6b2ff?style=flat-square">
+<img alt="Version 1.0.0" src="https://img.shields.io/badge/Version-1.0.0-c6b2ff?style=flat-square">
 </p>
 
 <p><b>English</b> · <a href="README.fr.md"><b>Français</b></a></p>
@@ -26,7 +29,7 @@ It never submits or writes anything for you.</p>
 </div>
 
 > [!IMPORTANT]
-> In development, and not on npm: it installs from GitHub, as shown below. It has been tried against a fake Moodle, and against a test Moodle 4.5 with invented courses, never against the site of an institution.
+> Not on npm: it installs from GitHub, as shown below. It has been tried against a fake Moodle, and against a test Moodle 4.5 with invented courses, never against the site of an institution.
 
 ## What it does
 
@@ -464,7 +467,9 @@ After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST
 
 **Works today, tried on Linux:** the guided installation, upcoming deadlines, changes and reminders, courses and their documents with a session or a key. Tried with a fake Moodle and a test Moodle 4.5. Other themes and versions can have pages that the connector does not understand: it then says so.
 
-**Checked without an account:** the real Claude Code and Codex, connected by the guide, see its eight tools.
+**Checked by the automatic tests, on ten computers lent by GitHub:** Linux, macOS and Windows, each with Node.js 22, 24 and 26, and Linux with 22.18.0. On all three systems, against a fake Moodle, they sign in with a real browser, keep the key in the real keychain, and have the system itself start the reminders. Some tests run on Linux only, such as those that imitate a system that refuses. On Windows, those that connect an agent are left out too.
+
+**Checked without an account, on Linux:** the real Claude Code and Codex, connected by the guide, see its eight tools.
 
 **Tried only against imitations:** sending to Discord, mail, Slack, Telegram, WhatsApp and OpenBot.
 
@@ -474,11 +479,14 @@ After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST
 - a real message to one of the six services, and above all WhatsApp, which needs a business account;
 - a conversation with the model of an agent;
 - macOS and Windows in the hands of a person: only the automatic tests run there;
+- Windows with an ordinary account: the one of the automatic tests is an administrator;
+- the real Claude Code and Codex on macOS and Windows;
+- Edge and Brave;
 - the automatic start after a real login.
 
 ## License
 
-[MIT](LICENSE). An independent project, neither affiliated with nor endorsed by Moodle.
+[MIT](LICENSE). An independent project, neither affiliated with nor endorsed by Moodle. Moodle is a trademark of Moodle Pty Ltd, named here only to say what this tool works with.
 
 ## Project notes
 
@@ -486,6 +494,6 @@ After a build, `node dist/cli.js` starts the MCP server. With `MOODLE_AGENT_TEST
 
 <div align="center">
 
-<sub><b>moodle-agent-mcp</b> · Your deadlines and courses, within your agent's reach.</sub>
+<sub><b>MoodleMaxxing</b> · Your deadlines and courses, within your agent's reach.</sub>
 
 </div>
