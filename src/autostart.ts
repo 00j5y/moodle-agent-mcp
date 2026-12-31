@@ -159,7 +159,7 @@ export async function turnOff(
     writeAutostart(file, { id: "", node, program, env: {} });
   }
   // The system itself can take seconds to say that it has nothing of ours.
-  const isToStop = wasOn || isRunning(file);
+  const isToStop = wasOn || mayRun(file);
   const slow = setTimeout(() => {
     if (isToStop) say(messages.autostartEnds);
   }, QUICK_STOP_MS);
@@ -181,6 +181,16 @@ export async function turnOff(
     return wasOn || owner === "ours" ? "done" : "none";
   } finally {
     clearTimeout(slow);
+  }
+}
+
+/** This file goes once all is stopped: beyond use, it still tells that one ran. */
+function mayRun(file: string): boolean {
+  try {
+    return isRunning(file);
+  } catch {
+    // The system has to know first: the trouble is told after.
+    return true;
   }
 }
 

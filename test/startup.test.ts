@@ -6,12 +6,13 @@ import {
   readFileSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { turnOff } from "../src/autostart.ts";
-import { writeAutostart } from "../src/autostart-files.ts";
+import { takeTurn, writeAutostart } from "../src/autostart-files.ts";
 import type { Result } from "../src/keychain.ts";
 import { messagesFor } from "../src/messages.ts";
 import { Problem } from "../src/problem.ts";
@@ -254,6 +255,37 @@ test("a slow system is not told as a stop when there is nothing to stop", async 
   assert.deepEqual(await told(true), [], "a first start");
   writeAutostart(paths.autostartFile, { id: "1", ...STARTED, env: {} });
   assert.deepEqual(await told(), [messages.autostartEnds]);
+});
+
+test("a file beyond use does not keep the system from being told", async () => {
+  const paths = readPaths(home.env);
+  const messages = messagesFor("en", (name) => name);
+  const { autostartFile } = paths;
+  // Left without what was turned on, that someone deleted.
+  takeTurn(autostartFile)?.close();
+  const [held = ""] = home.files();
+  writeFileSync(held, "damaged ".repeat(1000));
+  const asked: string[] = [];
+  const startup: Startup = {
+    install: async () => {},
+    owner: async () => {
+      asked.push("owner");
+      return "ours";
+    },
+    uninstall: async () => {
+      asked.push("uninstall");
+      return sleep(1_500, true);
+    },
+    forget: () => void asked.push("forget"),
+  };
+  const told: string[] = [];
+  const say = (text: string) => void told.push(text);
+  await assert.rejects(turnOff({ messages, paths, say }, startup), {
+    code: "storeUnreadable",
+    detail: held,
+  });
+  assert.deepEqual(asked, ["owner", "uninstall"]);
+  assert.deepEqual(told, [messages.autostartEnds], "it takes seconds");
 });
 
 test("on macOS, an agent of this user holds the exact paths", async () => {
