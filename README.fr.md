@@ -12,7 +12,7 @@ Il ne rend et n'écrit jamais rien à ta place.</p>
 <img alt="Node.js 22.18 ou plus récent" src="https://img.shields.io/badge/Node.js-22.18%2B-0b0b12?style=flat-square">
 <img alt="Serveur MCP" src="https://img.shields.io/badge/MCP-serveur-0b0b12?style=flat-square">
 <img alt="Lecture seule" src="https://img.shields.io/badge/Moodle-lecture%20seule-0b0b12?style=flat-square">
-<img alt="En développement" src="https://img.shields.io/badge/%C3%89tat-en%20d%C3%A9veloppement-c6b2ff?style=flat-square">
+<img alt="Version 1.0.0" src="https://img.shields.io/badge/Version-1.0.0-c6b2ff?style=flat-square">
 </p>
 
 <p><a href="README.md"><b>English</b></a> · <b>Français</b></p>
@@ -26,7 +26,7 @@ Il ne rend et n'écrit jamais rien à ta place.</p>
 </div>
 
 > [!IMPORTANT]
-> En développement, et pas sur npm : il s'installe depuis GitHub, comme ci-dessous. Il a été essayé sur un faux Moodle, et sur un Moodle 4.5 de test avec des cours inventés, jamais sur le site d'un établissement.
+> Pas sur npm : il s'installe depuis GitHub, comme ci-dessous. Il a été essayé sur un faux Moodle, et sur un Moodle 4.5 de test avec des cours inventés, jamais sur le site d'un établissement.
 
 ## Ce qu'il fait
 
@@ -465,7 +465,9 @@ Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGE
 
 **Fonctionne aujourd'hui, essayé sous Linux :** l'installation guidée, les prochaines échéances, les changements et les rappels, les cours et leurs documents avec une session ou une clé. Essayé avec un faux Moodle et un Moodle 4.5 de test. D'autres thèmes et versions peuvent avoir des pages que le connecteur ne comprend pas : il le dit alors.
 
-**Vérifié sans compte :** les vrais Claude Code et Codex, reliés par le guide, voient ses huit outils.
+**Vérifié par les essais automatiques, sur dix ordinateurs prêtés par GitHub :** Linux, macOS et Windows, chacun avec Node.js 22, 24 et 26, et Linux avec 22.18.0. Sur les trois systèmes, contre un faux Moodle, ils se connectent avec un vrai navigateur, gardent la clé dans le vrai trousseau, et font démarrer les rappels par le système lui-même. Certains essais ne tournent que sous Linux, comme ceux qui imitent un système qui refuse. Sur Windows, ceux qui relient un agent sont laissés de côté aussi.
+
+**Vérifié sans compte, sous Linux :** les vrais Claude Code et Codex, reliés par le guide, voient ses huit outils.
 
 **Essayé seulement contre des imitations :** l'envoi vers Discord, mail, Slack, Telegram, WhatsApp et OpenBot.
 
@@ -475,6 +477,9 @@ Après compilation, `node dist/cli.js` démarre le serveur MCP. Avec `MOODLE_AGE
 - un vrai message vers un des six services, et surtout WhatsApp, qui demande un compte professionnel ;
 - une conversation avec le modèle d'un agent ;
 - macOS et Windows entre les mains d'une personne : seuls les essais automatiques y tournent ;
+- Windows avec un compte ordinaire : celui des essais automatiques est administrateur ;
+- les vrais Claude Code et Codex sur macOS et Windows ;
+- Edge et Brave ;
 - le démarrage automatique après une vraie ouverture de session.
 
 ## Licence
