@@ -7,9 +7,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 /**
  * What such a program says, one line at a time: that it had to wait for the
- * file, that it is now writing in it, and that this is over.
+ * file, that it is now writing in it, that this is over, or that it stands still
+ * in the middle of it.
  */
-type Said = "waited" | "writing" | "wrote";
+type Said = "waited" | "writing" | "wrote" | "held";
 
 /** For the programs that write in a file which others write in too. */
 export class Turns {
@@ -59,7 +60,7 @@ function say(what: Said, ms = 0): void {
 /** Such a program, seen from the test. */
 export class Writer {
   /** The longest times it has told, in milliseconds. */
-  readonly longest = { waited: 0, writing: 0, wrote: 0 };
+  readonly longest = { waited: 0, writing: 0, wrote: 0, held: 0 };
   /** Fails when the program does, with what it wrote about it. */
   readonly ended: Promise<void>;
   readonly #name: string;
