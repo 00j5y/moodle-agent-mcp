@@ -5,7 +5,7 @@
 ## 1.1.0
 
 - **Sign in once:** `watch` and the automatic start keep the Moodle session alive as long as the site does not cut it. When it does, each destination gets one message with the command to run.
-- **Dates without a calendar link:** read from the calendar pages of Moodle once signed in.
+- **Dates without a calendar link:** read from the calendar pages of Moodle once signed in. A calendar that takes many pages is read less often, to spare the site.
 - **Server without a screen:** `signin --print-session` on your computer, piped to `signin --from-stdin` on the server.
 - **Time zone:** `setup` and `watch` warn on a machine set to UTC.
 

@@ -446,6 +446,8 @@ Courses are read one request at a time, at least one second apart, for all the a
 
 Each connection is checked at most once every 15 minutes, or one minute after a failure, and only when an agent asks a question, when you run `status`, or when reminders are looked for. `calendar`, `signin` and `key` check what you give them once, right away.
 
+Without a calendar link, the dates are read from the pages of the calendar, at most once every 15 minutes. A calendar that takes more than nine pages is read less often, 100 seconds more for each page, and the answer says so: a date that changes can then take that long to show, up to a few hours in the worst case. With the visits that keep the session, this stays under about 1,500 requests a day, as long as the site keeps a session five minutes or more. When there are too many dates to read them all, the answer calls the list incomplete.
+
 They are in two folders, and the automatic start adds one thing outside of them:
 
 | System  | The files above                                              | `settings.json`, and `vault.key` if there is one          | Automatic start                                                                                                                       |

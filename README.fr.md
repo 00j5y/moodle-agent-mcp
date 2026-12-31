@@ -447,6 +447,8 @@ Les cours sont lus une requête à la fois, à une seconde d'écart au moins, po
 
 Chaque connexion est vérifiée au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question, quand tu lances `status`, ou quand des rappels sont cherchés. `calendar`, `signin` et `key` vérifient une fois, tout de suite, ce que tu leur donnes.
 
+Sans lien de calendrier, les dates sont lues sur les pages du calendrier, au plus une fois toutes les 15 minutes. Un calendrier qui demande plus de neuf pages est lu moins souvent, 100 secondes de plus par page, et la réponse le dit : une date qui change peut alors mettre ce temps à apparaître, jusqu'à quelques heures dans le pire cas. Avec les visites qui entretiennent la session, on reste sous environ 1 500 requêtes par jour, tant que le site garde une session cinq minutes ou plus. Quand il y a trop de dates pour toutes les lire, la réponse dit que la liste est incomplète.
+
 Ils sont dans deux dossiers, et le démarrage automatique ajoute une chose en dehors :
 
 | Système | Les fichiers ci-dessus                                      | `settings.json`, et `vault.key` s'il existe              | Démarrage automatique                                                                                                                       |
