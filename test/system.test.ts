@@ -325,7 +325,9 @@ test("a trial fails when a program stays, and says since when", async () => {
   assert.match(said, /steps: window ready at .*, browser itself gone at /);
   assert.doesNotMatch(said, /nothing left/);
   assert.ok(!said.includes(folder), "no path");
-  assert.deepEqual(await running(folder), [], "stopped afterwards");
+  // Windows can list one for a while after its end, here too.
+  const left = await active(await running(folder));
+  assert.deepEqual(left, [], "stopped afterwards");
 });
 
 test("a file of tests that cannot end is stopped, and says why", async () => {
