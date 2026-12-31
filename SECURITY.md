@@ -23,6 +23,15 @@ Everything is on your computer, in two folders of your account, plus what tells 
 - **Deleted by hand:** without these two folders, the key in the keychain, the automatic start and the entries of your agents stay. None of them gives access to your Moodle, unless you wrote `MOODLE_AGENT_CALENDAR_URL` in the settings of an agent: they hold the calendar link then. `signout` removes the automatic start even then.
 - **Never kept:** your password, course documents, and the cookies of any site other than your Moodle.
 
+## A session kept alive
+
+`watch` and the automatic start keep the Moodle session alive until the site ends it: days or weeks, instead of hours. With `--key-file`, whoever can read your files, a backup or a disk of the server can decrypt that session and **act on Moodle as you**, not only read: the connector writes nothing, but the cookie itself is not limited to reading. With a keychain, a program that runs under your account can do the same.
+
+- To end it: sign out on Moodle itself, or change your password if your institution then ends the open sessions. `signout` only erases it on this machine.
+- Do not use `--key-file` on a machine that others administer or whose backups you do not control.
+- `signin --print-session` writes the session to a pipe, never to the screen, and keeps nothing. Send it only through an encrypted link such as SSH, never to a file.
+- Your password and the cookie of your institution's sign-on page are never kept.
+
 ## What leaves your computer
 
 | To                            | What                                                                                             |
