@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { CalendarLink } from "./calendar-link.ts";
 import type { KnownEvent } from "./changes.ts";
 import { clean, cleanLine, isCut } from "./cleaning.ts";
+import type { DateSource } from "./date-source.ts";
 import { type DestinationState, nextTry } from "./deliveries.ts";
 import type { Refusal } from "./engine.ts";
 import type { CalendarEvent } from "./ical.ts";
@@ -45,14 +45,14 @@ export class Presentation {
   readonly #messages: Messages;
   readonly #zone: TimeZone;
   readonly #now: number;
-  readonly #link: CalendarLink | null;
+  readonly #link: DateSource | null;
 
   /** Dates come with the `link` of their calendar. */
   constructor(
     messages: Messages,
     zone: TimeZone,
     now: number,
-    link: CalendarLink | null = null,
+    link: DateSource | null = null,
   ) {
     this.#messages = messages;
     this.#zone = zone;

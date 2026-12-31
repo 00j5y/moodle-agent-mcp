@@ -236,6 +236,7 @@ test("every command the texts give exists", () => {
       "remind",
       "setup",
       "signin",
+      "signin --print-session",
       "signout",
       "status",
       "watch",

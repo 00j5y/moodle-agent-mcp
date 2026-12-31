@@ -16,6 +16,7 @@ import {
 } from "./autostart-files.ts";
 import { type Context, commandLine, sayIfInCache } from "./context.ts";
 import { hasServices } from "./destinations.ts";
+import { Keeper } from "./keeping.ts";
 import { nodePath, settingsToGive } from "./launch.ts";
 import { messagesFor } from "./messages.ts";
 import { Presentation } from "./presentation.ts";
@@ -65,8 +66,9 @@ export function isAtWork({ autostartFile }: Paths): boolean {
 
 export async function turnOn(context: Context): Promise<void> {
   const { messages, paths, connections, say } = context;
-  const { calendar } = await connections.vault.read();
-  if (calendar === undefined) throw new Problem("calendarNotSet");
+  const { calendar, session } = await connections.vault.read();
+  // Without a link, the session gives the dates.
+  if (calendar === undefined && !session) throw new Problem("calendarNotSet");
   if (!hasServices(readReminderSettings(paths.settingsFile).destinations))
     throw new Problem("nothingToStart");
   sayIfInCache(context);
@@ -228,6 +230,7 @@ async function run(file: string): Promise<void> {
     await untilCancelled(async (stopped) => {
       const signal = AbortSignal.any([stopped, changed.signal]);
       let refusals = 0;
+      const keeper = new Keeper();
       for (;;) {
         const problem = await troubleOf(() =>
           pass(messages, signal, (name) => name !== "terminal"),
@@ -243,7 +246,12 @@ async function run(file: string): Promise<void> {
         if (code === "storeTooNew") throw problem;
         refusals = code === "keychainRefused" ? refusals + 1 : 0;
         const minutes = refusals > 1 ? LOCKED_EVERY_MIN : PASS_EVERY_MIN;
-        await sleep(minutes * 60_000, null, { signal }).catch(() => {});
+        // A locked keychain is left alone until the next pass.
+        if (minutes === LOCKED_EVERY_MIN) {
+          await sleep(minutes * 60_000, null, { signal }).catch(() => {});
+        } else {
+          await keeper.wait(minutes * 60_000, signal);
+        }
         if (signal.aborted) return;
       }
     });

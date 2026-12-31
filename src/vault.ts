@@ -65,6 +65,10 @@ const session = z.object({
     .transform((all) => all.filter(({ name }) => isSessionCookie(name))),
   signedInAt: z.number(),
   health,
+  /** Seconds without a visit after which the site ends it; 0 if not told. */
+  timeout: z.number().optional(),
+  /** The destinations that were told that the site ended it. */
+  cutTold: z.array(z.string()).optional(),
 });
 export type Session = z.infer<typeof session>;
 

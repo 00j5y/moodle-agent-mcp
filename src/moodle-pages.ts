@@ -2,6 +2,7 @@ import type { Failure } from "./apart.ts";
 import {
   isNotice,
   readAssignment,
+  readCalendarPage,
   readCourse,
   readFolder,
   readPage,
@@ -23,6 +24,10 @@ const READERS = {
   page: page(readPage),
   folder: page(readFolder),
   assign: page(readAssignment),
+  calendar: (html: string, site: MoodleSite) =>
+    readCalendarPage(parseHtml(html), site, Date.now()) ?? {
+      refused: "pageUnknown" as const,
+    },
   // What Moodle gives to those who have a key.
   keyCourses: coursesFrom,
   keySections: sectionsFrom,

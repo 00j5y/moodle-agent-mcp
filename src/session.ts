@@ -71,25 +71,42 @@ export async function ask(
   return { next: null, contentType, body };
 }
 
+/** A light page that Moodle does not record as a visit of anything. */
+export const QUIET_PAGE = "/user/preferences.php";
+
+export interface Checked {
+  cookies: Cookie[];
+  problem: Problem | null;
+  /** See `Session.timeout`. Absent when the page does not tell it. */
+  timeout?: number;
+}
+
 /**
- * Opens the dashboard to see if the session still works. Returns the cookies
- * to use from now on: Moodle can renew them, even when something fails later.
+ * Opens one page, the dashboard by default, to see if the session still works,
+ * which also keeps it alive. Returns the cookies to use from now on: Moodle can
+ * renew them, even when something fails later.
  */
 export async function checkSession(
   site: MoodleSite,
   cookies: Cookie[],
   cancelled?: AbortSignal,
-): Promise<{ cookies: Cookie[]; problem: Problem | null }> {
+  page = "/my/",
+): Promise<Checked> {
   const jar = new Jar(cookies);
   try {
-    let url = site.page("/my/");
+    let url = site.page(page);
     for (let hops = 0; hops <= MAX_REDIRECTS; hops += 1) {
       const { next, body } = await ask(site, jar, url, { cancelled });
       if (!next) {
         if (isForVisitors(body)) {
           throw new Problem("sessionExpired", FOR_VISITORS);
         }
-        return { cookies: jar.cookies, problem: null };
+        const timeout = timeoutIn(body);
+        return {
+          cookies: jar.cookies,
+          problem: null,
+          ...(timeout && { timeout }),
+        };
       }
       url = next;
     }
@@ -119,6 +136,12 @@ function nextPage(site: MoodleSite, from: URL, location: string): URL {
   if (SIGN_IN.test(path)) throw new Problem("sessionExpired", OWN_PAGE);
   if (REQUIRED_STEP.test(path)) throw new Problem("stepRequired");
   return next;
+}
+
+/** Every page tells its scripts how long a session lasts without a visit. */
+function timeoutIn(body: Buffer): number {
+  const found = /"sessiontimeout":"?(\d{1,9})/.exec(body.toString());
+  return Number(found?.[1] ?? 0);
 }
 
 /** Some sites show the dashboard to visitors, with a link to sign in. */

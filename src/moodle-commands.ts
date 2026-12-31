@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { z } from "zod";
 import { CalendarLink } from "./calendar-link.ts";
 import { type Connections, healthy } from "./connections.ts";
 import { type Context, keep, sayWhereKeyIs } from "./context.ts";
@@ -7,11 +8,14 @@ import type { Messages } from "./messages.ts";
 import { checkKey } from "./moodle-key.ts";
 import { isPassing, Problem } from "./problem.ts";
 import { untilCancelled } from "./prompt.ts";
+import { checkSession, isSessionCookie } from "./session.ts";
 import { readTimeZone } from "./settings.ts";
 import { signIn } from "./sign-in.ts";
 import { MoodleSite } from "./site.ts";
 import { explain } from "./status.ts";
 import { Store } from "./store.ts";
+
+const MAX_SESSION = 8192;
 
 export async function calendar(context: Context): Promise<void> {
   const { messages, connections, paths, given, ask, say } = context;
@@ -46,6 +50,8 @@ export async function calendar(context: Context): Promise<void> {
 }
 
 export async function signin(context: Context): Promise<void> {
+  if (context.session === "print") return printSession(context);
+  if (context.session === "receive") return receiveSession(context);
   const { messages, connections, paths, say } = context;
   const site = await chooseSite(context, "session");
   await keep(context, async (save) => {
@@ -73,6 +79,88 @@ export async function signin(context: Context): Promise<void> {
   if (session?.site !== site.url) throw new Problem("signedOutMeanwhile");
   say(messages.signedIn);
   await sayWhereKeyIs(context, connections.vault);
+}
+
+/**
+ * For a server without a screen: the user signs in here, and the session goes
+ * to it through a pipe. Nothing is kept here, and nothing shows on screen,
+ * where an agent or anyone else could read it.
+ */
+async function printSession(context: Context): Promise<void> {
+  const { messages, paths } = context;
+  if (process.stdout.isTTY) throw new Problem("pipeNeeded");
+  const site = await chooseSite(context, "session");
+  // The output is the session alone.
+  const tell = (text: string) => console.error(text);
+  await untilCancelled((signal) =>
+    signIn(site, paths.folder, signal, {
+      opened: () => tell(messages.signInOpens(site.host)),
+      accepted: async (cookies) => {
+        const line = JSON.stringify({ site: site.url, cookies });
+        process.stdout.write(`${line}\n`);
+      },
+      slow: () => tell(messages.browserSlow),
+      left: (profile) => tell(messages.browserLeft(profile)),
+      older: (profile) => tell(messages.olderBrowserLeft(profile)),
+    }),
+  );
+  tell(messages.sessionSent);
+}
+
+const received = z.object({
+  site: z.string(),
+  cookies: z
+    .array(
+      z.object({
+        name: z.string().refine(isSessionCookie),
+        // Nothing that could add a header, or another cookie.
+        value: z.string().regex(/^[\w%,.+/=-]{1,256}$/),
+      }),
+    )
+    .min(1)
+    .max(4),
+});
+
+async function receiveSession(context: Context): Promise<void> {
+  const { messages, connections, given, say } = context;
+  if (given.length > 0) throw new Problem("badUsage");
+  if (process.stdin.isTTY) throw new Problem("pipeNeeded");
+  const { site, cookies } = await readSession();
+  await keep(context, async (save) => {
+    const checked = await checkSession(site, cookies);
+    if (checked.problem) {
+      const { code } = checked.problem;
+      throw code === "sessionExpired"
+        ? new Problem("sessionRefused")
+        : checked.problem;
+    }
+    const now = Date.now();
+    await save((secrets) => {
+      secrets.session = {
+        site: site.url,
+        cookies: checked.cookies,
+        signedInAt: now,
+        health: healthy(now),
+      };
+    });
+  });
+  say(messages.signedIn);
+  await sayWhereKeyIs(context, connections.vault);
+}
+
+/** The reason of a refusal would quote what was received: it is not told. */
+async function readSession() {
+  let text = "";
+  for await (const chunk of process.stdin) {
+    text += chunk;
+    if (text.length > MAX_SESSION) throw new Problem("badSessionInput");
+  }
+  try {
+    const { site, cookies } = received.parse(JSON.parse(text));
+    return { site: new MoodleSite(site), cookies };
+  } catch {
+    throw new Problem("badSessionInput");
+  }
 }
 
 export async function key(context: Context): Promise<void> {

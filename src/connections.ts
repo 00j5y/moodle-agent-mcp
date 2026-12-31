@@ -1,12 +1,16 @@
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { CalendarLink } from "./calendar-link.ts";
 import { withoutSecret } from "./cleaning.ts";
+import type { DateSource } from "./date-source.ts";
 import { checkKey } from "./moodle-key.ts";
+import { Pace } from "./pace.ts";
 import { Problem } from "./problem.ts";
-import { checkSession, Jar } from "./session.ts";
+import { type Checked, checkSession, Jar, QUIET_PAGE } from "./session.ts";
+import { SessionDates } from "./session-dates.ts";
 import type { Settings } from "./settings.ts";
 import { MoodleSite } from "./site.ts";
-import { isDue } from "./spacing.ts";
+import { isDue, RETRY_AFTER_MS, wasSetBack } from "./spacing.ts";
 import {
   type Cookie,
   type Health,
@@ -24,10 +28,53 @@ const MIN_SECRET = 16;
 /** Many more than Moodle gives while a page is in memory. */
 const MAX_OLD = 100;
 
+/** Without knowing how long the site keeps an idle session. */
+const PRUDENT_MS = 5 * 60_000;
+const MIN_KEEP_MS = 20_000;
+const MAX_KEEP_MS = 30 * 60_000;
+
+/** How often to visit the site: three times before it would end the session. */
+export function keepEveryMs(timeout: number): number {
+  if (!timeout) return PRUDENT_MS;
+  const third = (timeout * 1000) / 3;
+  return Math.min(Math.max(third, MIN_KEEP_MS), MAX_KEEP_MS);
+}
+
+interface Due {
+  session(session: Session, now: number): boolean;
+  key(key: MoodleKey, now: number): boolean;
+  page?: string;
+}
+
+const WHEN_ASKED: Due = {
+  session: ({ health }, now) => isCheckDue(health, now),
+  key: ({ health }, now) => isCheckDue(health, now),
+};
+
+const TO_KEEP_ALIVE: Due = {
+  session: (session, now) => keepWaitMs(session, now) === 0,
+  key: () => false,
+  page: QUIET_PAGE,
+};
+
+/** How long before the next visit. Null when the site has ended it. */
+function keepWaitMs(
+  { health: { attemptedAt, problem }, timeout }: Session,
+  now: number,
+): number | null {
+  if (problem && FINAL.includes(problem.code)) return null;
+  if (wasSetBack(attemptedAt, now)) return 0;
+  // Never read yet: the site may end it long before the prudent interval.
+  if (!problem && timeout === undefined) return 0;
+  const every = problem ? RETRY_AFTER_MS : keepEveryMs(timeout ?? 0);
+  return Math.max(attemptedAt + every - now, 0);
+}
+
 /** The calendar link, the session and the Moodle key of the user. */
 export class Connections {
   readonly vault: Vault;
   readonly #link: CalendarLink | null;
+  readonly #pace: Pace;
   /** The cookies used so far: a page can repeat one that is renewed since. */
   #used: string[] = [];
 
@@ -35,28 +82,45 @@ export class Connections {
     link,
     vaultFile,
     keyFile,
-  }: Pick<Settings, "link" | "vaultFile" | "keyFile">) {
+    paceFile,
+  }: Pick<Settings, "link" | "vaultFile" | "keyFile"> & { paceFile?: string }) {
     this.#link = link;
+    this.#pace = new Pace(paceFile ?? join(dirname(vaultFile), "requests.db"));
     this.vault = new Vault(vaultFile, keyFile);
   }
 
   /** The environment comes first: the vault is then not even opened. */
-  async calendarLink(): Promise<CalendarLink> {
+  async calendarLink(): Promise<DateSource> {
     if (this.#link) return this.#link;
     const { calendar, session, key } = await this.vault.read();
     if (calendar !== undefined) return new CalendarLink(calendar);
-    throw new Problem(session || key ? "calendarNotSet" : "notConfigured");
+    if (session) return new SessionDates(session, this, this.#pace);
+    throw new Problem(key ? "calendarNotSet" : "notConfigured");
   }
 
   /**
    * Asks Moodle whether the session and the key still work, when the last
    * check is old enough. Nothing is checked unless somebody asks.
    */
-  async check(clock: () => number = Date.now): Promise<Secrets> {
+  check(clock: () => number = Date.now): Promise<Secrets> {
+    return this.#check(clock, WHEN_ASKED);
+  }
+
+  /**
+   * Visits the site when it is time to, so that it does not end the session
+   * for lack of visits. Returns how long before the next time: null when
+   * there is nothing to keep.
+   */
+  async keepSession(clock: () => number = Date.now): Promise<number | null> {
+    const { session } = await this.#check(clock, TO_KEEP_ALIVE);
+    return session ? keepWaitMs(session, clock()) : null;
+  }
+
+  async #check(clock: () => number, due: Due): Promise<Secrets> {
     const known = await this.vault.read();
-    const isOneDue = [known.session, known.key].some(
-      (connection) => connection && isCheckDue(connection.health, clock()),
-    );
+    const isOneDue =
+      (known.session && due.session(known.session, clock())) ||
+      (known.key && due.key(known.key, clock()));
     if (!isOneDue) return known;
 
     let session: Session | undefined;
@@ -64,17 +128,19 @@ export class Connections {
     // Booked first, so that two agents do not both ask Moodle.
     await this.vault.update((secrets) => {
       const now = clock();
-      if (secrets.session && isCheckDue(secrets.session.health, now)) {
+      if (secrets.session && due.session(secrets.session, now)) {
         secrets.session.health.attemptedAt = now;
+        // Booked: another program must not take it for never read.
+        if (due.page) secrets.session.timeout ??= 0;
         session = structuredClone(secrets.session);
       }
-      if (secrets.key && isCheckDue(secrets.key.health, now)) {
+      if (secrets.key && due.key(secrets.key, now)) {
         secrets.key.health.attemptedAt = now;
         key = structuredClone(secrets.key);
       }
     });
     const [checkedSession, keyProblem] = await Promise.all([
-      session && checkSession(new MoodleSite(session.site), session.cookies),
+      session && this.#visit(session, due.page),
       key && checkKey(new MoodleSite(key.site), key.token),
     ]);
     await this.vault.update((secrets) => {
@@ -87,6 +153,10 @@ export class Connections {
       ) {
         keepCookies(secrets, session, checkedSession.cookies);
         report(secrets.session.health, checkedSession.problem);
+        // Once a visit to keep alive worked, the delay is known, or not told.
+        if (due.page && !checkedSession.problem) {
+          secrets.session.timeout = checkedSession.timeout ?? 0;
+        }
       }
       if (
         key &&
@@ -98,6 +168,36 @@ export class Connections {
       }
     });
     return this.vault.read();
+  }
+
+  /**
+   * A visit that only keeps alive waits for its turn, as any reading does, and
+   * takes the cookies of that moment: they may have been renewed meanwhile.
+   * Undefined when the session it was for is over.
+   */
+  async #visit(
+    { site, cookies, signedInAt }: Session,
+    page: string | undefined,
+  ): Promise<Checked | undefined> {
+    if (!page) return checkSession(new MoodleSite(site), cookies);
+    return this.#pace.turn(() =>
+      this.withSession(signedInAt, async (moodle, jar) => {
+        const checked = await checkSession(
+          moodle,
+          jar.cookies,
+          undefined,
+          page,
+        );
+        jar.cookies = checked.cookies;
+        return checked;
+      }).catch((error) => {
+        const { code } = error as Partial<Problem>;
+        if (code === "signInAgain" || code === "coursesNotSet") {
+          return undefined;
+        }
+        throw error;
+      }),
+    );
   }
 
   /**
@@ -126,6 +226,14 @@ export class Connections {
         );
       }
     }
+  }
+
+  /** Remembers that a destination was told that the session is over. */
+  async toldCut(signedInAt: number, name: string): Promise<void> {
+    await this.vault.update(({ session }) => {
+      if (session?.signedInAt !== signedInAt) return;
+      session.cutTold = [...new Set([...(session.cutTold ?? []), name])];
+    });
   }
 
   /** Asks Moodle if the session is really over, and remembers the answer. */

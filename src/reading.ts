@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { CalendarLink } from "./calendar-link.ts";
 import { compare } from "./changes.ts";
-import { type Calendar, parseCalendar } from "./ical.ts";
+import type { DateSource } from "./date-source.ts";
+import type { Calendar } from "./ical.ts";
 import { isBusy } from "./private-file.ts";
 import { Problem } from "./problem.ts";
 import type { CalendarState, Store } from "./store.ts";
@@ -17,7 +17,7 @@ const POLL_MS = 200;
  */
 export async function updateCalendar(
   store: Store,
-  link: CalendarLink,
+  link: DateSource,
   zone: TimeZone,
   clock: () => number = Date.now,
   isCurrent: () => Promise<boolean> = async () => true,
@@ -61,15 +61,13 @@ function knownDespite(error: unknown, store: Store, id: string): CalendarState {
 
 async function readCalendar(
   store: Store,
-  link: CalendarLink,
+  link: DateSource,
   zone: TimeZone,
   now: number,
 ): Promise<void> {
   let calendar: Calendar;
   try {
-    // People do paste the link of their calendar in a date of their own.
-    const hide = (text: string) => link.hideIn(text);
-    calendar = parseCalendar(await link.download(), zone, hide);
+    calendar = await link.read(zone);
   } catch (error) {
     const problem =
       error instanceof Problem ? error : new Problem("unexpected");

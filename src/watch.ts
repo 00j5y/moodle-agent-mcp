@@ -1,8 +1,9 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import { Connections } from "./connections.ts";
 import type { Context } from "./context.ts";
+import { tellCut } from "./cut-notice.ts";
 import { destinationsFor } from "./destinations.ts";
 import { type Refusal, type Report, remind as sendAll } from "./engine.ts";
+import { Keeper } from "./keeping.ts";
 import type { Messages } from "./messages.ts";
 import { Presentation } from "./presentation.ts";
 import { isFinal, Problem } from "./problem.ts";
@@ -11,7 +12,7 @@ import {
   type DestinationName,
   readReminderSettings,
 } from "./reminder-settings.ts";
-import { readSettings, readTimeZone } from "./settings.ts";
+import { isUtcByDefault, readSettings, readTimeZone } from "./settings.ts";
 import { explain, withCalendar } from "./status.ts";
 
 export const PASS_EVERY_MIN = 5;
@@ -41,16 +42,17 @@ export async function remind({ messages, given, say }: Context): Promise<void> {
 export async function watch({ messages, given, say }: Context): Promise<void> {
   if (given.length > 0) throw new Problem("badUsage");
   say(messages.watching(PASS_EVERY_MIN));
+  if (isUtcByDefault(process.env)) say(messages.utcZone);
   await untilCancelled(async (signal) => {
     const troubles = new Troubles(messages);
+    const keeper = new Keeper();
     while (!signal.aborted) {
       try {
         troubles.look(await pass(messages, signal));
       } catch (error) {
         troubles.stop(explain(messages, error));
       }
-      const wait = PASS_EVERY_MIN * 60_000;
-      await sleep(wait, null, { signal }).catch(() => {});
+      await keeper.wait(PASS_EVERY_MIN * 60_000, signal);
     }
   });
   say(messages.watchStopped);
@@ -74,9 +76,23 @@ export async function pass(
     connections.vault,
   );
   if (destinations.length === 0) return [];
-  return withCalendar(connections, settings, messages, (calendar) =>
-    sendAll(calendar, reminders, destinations, { signal }),
-  );
+  // What fails here is told by the reading, or tried again later.
+  await connections.keepSession().catch(() => {});
+  const when = { quiet: reminders.quiet, zone: settings.zone };
+  // After the reading, which may be what finds the session over.
+  const tell = () => tellCut(connections, destinations, messages, when, signal);
+  let reports: Report[];
+  try {
+    reports = await withCalendar(connections, settings, messages, (calendar) =>
+      sendAll(calendar, reminders, destinations, { signal }),
+    );
+  } catch (error) {
+    // The first trouble is the one to tell.
+    await tell().catch(() => {});
+    throw error;
+  }
+  await tell();
+  return reports;
 }
 
 /**

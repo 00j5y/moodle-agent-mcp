@@ -290,6 +290,9 @@ Usage: ${run("<command>")}
       Set the calendar export link. It is asked for, and stays hidden.
   signin [site]
       Sign in to Moodle in a browser window. Your password is never read.
+  signin --print-session   and, on a server without a screen:
+  signin --from-stdin
+      Sign in on your own computer, and pipe the session to the server.
   key [site]
       Set a Moodle key, if your institution gives one. It stays hidden too.
   status
@@ -313,7 +316,7 @@ Usage: ${run("<command>")}
   remind
       Send the reminders that are due, then stop.
   watch
-      Stay open, and send each reminder when it is due.
+      Stay open, keep the session alive, and send each reminder when it is due.
   autostart on
       Do the same without a window, each time you log in to this computer.
       Only for your account, without the rights of an administrator.
@@ -345,7 +348,7 @@ destination: one answer on each line, in the order of the questions.`,
     `Calendar: the link of ${site} is already saved. Keep it? [Y/n] `,
   askSite: "Address of your Moodle, like https://moodle.example.org: ",
   howToExport: (page: string) =>
-    `Open this page and sign in as usual: ${page}\nChoose "All events", then "Recent and next 60 days", then "Get calendar URL", and copy the address it gives.`,
+    `Open this page and sign in as usual: ${page}\nChoose "All events", then "Recent and next 60 days", then "Get calendar URL", and copy the address it gives.\nNo calendar link on your site? Stop here with Ctrl+C, run ${run(`signin ${page.replace(/\/calendar\/export\.php$/, "")}`)} and then setup again.`,
   askKeyFile: "Keep the encryption key in a file of your account? [y/N] ",
   alreadySaved: (name: string) => `${name}: already saved.`,
   askConnection:
@@ -406,6 +409,14 @@ destination: one answer on each line, in the order of the questions.`,
   messagesSent: (name: string, count: number) =>
     `${name}: messages sent: ${count}.`,
   notSent: (name: string) => `${name}: a message did not leave.`,
+  sessionSent: "Session sent. Nothing was kept on this computer.",
+  sessionCutTitle: "Moodle: the session is over",
+  sessionCutNote: (hasLink: boolean) =>
+    `The site ended the session, and courses can no longer be read. ${hasLink ? "Reminders from the calendar link go on." : "New dates and changes are no longer seen; known dates are still reminded."} To sign in again: ${run("signin")} (on a server without a screen, see the README).`,
+  datesFromSession:
+    "Dates are read through the Moodle session, without a calendar link.",
+  utcZone:
+    "This computer is set to UTC: dates will be shown in UTC. If you live elsewhere, set MOODLE_AGENT_TIMEZONE, for example Europe/Paris, where reminders run.",
   watching: (minutes: number) =>
     `Reminders are looked for every ${minutes} minutes, as long as this stays open. To stop: Ctrl+C. To do without this window: ${run("autostart on")}`,
   watchBack: "Reminders work again.",
@@ -547,7 +558,7 @@ destination: one answer on each line, in the order of the questions.`,
     moodleError: (code) =>
       `Moodle answered with an error${code && ` (${code})`}.`,
     sessionExpired: () =>
-      `The calendar goes on without it. To sign in again: ${run("signin")}`,
+      `A calendar link, if one is set, goes on without it. To sign in again: ${run("signin")}`,
     stepRequired: () =>
       `Moodle asks for something before going on, such as a new password or accepting its rules. Do it in the window that this opens: ${run("signin")}`,
     keyRefused: () =>
@@ -590,8 +601,16 @@ destination: one answer on each line, in the order of the questions.`,
       "Other requests to Moodle are still waiting for their turn. Try again in a minute.",
     coursesNotSet: () =>
       `Courses: no access yet. The calendar link only gives dates. The user must sign in from a terminal, and never give a password here: ${run("signin")}`,
+    sessionCut: () =>
+      `The Moodle session is over, so the dates cannot be read any more. Those already known are still reminded. To sign in again: ${run("signin")}. On a server without a screen, see the README.`,
+    pipeNeeded: () =>
+      `The session must go straight from one computer to the other, never to the screen or a file typed by hand: ${run("signin --print-session")} | ssh server '… signin --from-stdin --key-file'`,
+    badSessionInput: () =>
+      `What was received is not a session. Send it with: ${run("signin --print-session")}`,
+    sessionRefused: () =>
+      "The site does not accept this session from this computer: it has ended, or the site ties it to the computer that signed in. Nothing was saved.",
     signInAgain: () =>
-      `The Moodle session has expired, so the courses cannot be read. The calendar goes on without it. The user must sign in again from a terminal: ${run("signin")}`,
+      `The Moodle session has expired, so the courses cannot be read. A calendar link, if one is set, goes on without it. The user must sign in again from a terminal: ${run("signin")}`,
     keyNotEnough: () =>
       `The Moodle key works, but it does not give access to this. The user can sign in from a terminal, and the session will be used: ${run("signin")}`,
     notAllowed: () =>
@@ -869,6 +888,9 @@ Utilisation : ${run("<commande>")}
       Régler le lien d'export du calendrier. Il est demandé, et reste masqué.
   signin [site]
       Se connecter à Moodle dans un navigateur. Le mot de passe n'est jamais lu.
+  signin --print-session   et, sur un serveur sans écran :
+  signin --from-stdin
+      Se connecter sur son ordinateur, et envoyer la session au serveur.
   key [site]
       Régler une clé Moodle, si l'établissement en donne. Masquée elle aussi.
   status
@@ -892,7 +914,7 @@ Utilisation : ${run("<commande>")}
   remind
       Envoyer les rappels du moment, puis s'arrêter.
   watch
-      Rester ouvert, et envoyer chaque rappel à son heure.
+      Rester ouvert, entretenir la session, et envoyer chaque rappel à son heure.
   autostart on
       Faire de même sans fenêtre, à chaque ouverture de votre session sur cet
       ordinateur. Pour votre compte seul, sans droits d'administrateur.
@@ -924,7 +946,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     `Calendrier : le lien de ${site} est déjà enregistré. Le garder ? [O/n] `,
   askSite: "Adresse de votre Moodle, comme https://moodle.example.org : ",
   howToExport: (page) =>
-    `Ouvrir cette page et s'y connecter comme d'habitude : ${page}\nChoisir « Tous les événements », puis « Les 60 prochains jours », puis « URL du calendrier », et copier l'adresse donnée.`,
+    `Ouvrir cette page et s'y connecter comme d'habitude : ${page}\nChoisir « Tous les événements », puis « Les 60 prochains jours », puis « URL du calendrier », et copier l'adresse donnée.\nPas de lien de calendrier sur votre site ? Arrêter ici avec Ctrl+C, lancer ${run(`signin ${page.replace(/\/calendar\/export\.php$/, "")}`)} puis de nouveau setup.`,
   askKeyFile:
     "Garder la clé de chiffrement dans un fichier de votre compte ? [o/N] ",
   alreadySaved: (name) => `${name} : déjà enregistrée.`,
@@ -987,6 +1009,14 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   nothingToSend: "Rien à envoyer pour l'instant.",
   messagesSent: (name, count) => `${name} : messages envoyés : ${count}.`,
   notSent: (name) => `${name} : un message n'est pas parti.`,
+  sessionSent: "Session envoyée. Rien n'a été gardé sur cet ordinateur.",
+  sessionCutTitle: "Moodle : la session est terminée",
+  sessionCutNote: (hasLink) =>
+    `Le site a mis fin à la session, les cours ne peuvent plus être lus. ${hasLink ? "Les rappels du lien de calendrier continuent." : "Les nouvelles dates et les changements ne sont plus vus ; les dates connues sont toujours rappelées."} Pour se reconnecter : ${run("signin")} (sur un serveur sans écran, voir le README).`,
+  datesFromSession:
+    "Les dates sont lues par la session Moodle, sans lien de calendrier.",
+  utcZone:
+    "Cet ordinateur est réglé sur UTC : les dates seront données en UTC. Si vous vivez ailleurs, définissez MOODLE_AGENT_TIMEZONE, par exemple Europe/Paris, là où tournent les rappels.",
   watching: (minutes) =>
     `Les rappels sont cherchés toutes les ${minutes} minutes, tant que ceci reste ouvert. Pour arrêter : Ctrl+C. Pour se passer de cette fenêtre : ${run("autostart on")}`,
   watchBack: "Les rappels fonctionnent de nouveau.",
@@ -1124,7 +1154,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     moodleError: (code) =>
       `Moodle a répondu par une erreur${code && ` (${code})`}.`,
     sessionExpired: () =>
-      `Le calendrier continue sans elle. Pour se reconnecter : ${run("signin")}`,
+      `Un lien de calendrier, s'il y en a un, continue sans elle. Pour se reconnecter : ${run("signin")}`,
     stepRequired: () =>
       `Moodle demande quelque chose avant de continuer, comme un nouveau mot de passe ou l'accord sur ses règles. Le faire dans la fenêtre ouverte par : ${run("signin")}`,
     keyRefused: () =>
@@ -1167,8 +1197,16 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
       "D'autres demandes à Moodle attendent encore leur tour. Réessayer dans une minute.",
     coursesNotSet: () =>
       `Cours : pas encore d'accès. Le lien du calendrier ne donne que les dates. L'utilisateur doit se connecter dans un terminal, sans jamais donner de mot de passe ici : ${run("signin")}`,
+    sessionCut: () =>
+      `La session Moodle est terminée : les dates ne peuvent plus être lues. Celles déjà connues sont toujours rappelées. Pour se reconnecter : ${run("signin")}. Sur un serveur sans écran, voir le README.`,
+    pipeNeeded: () =>
+      `La session doit passer directement d'un ordinateur à l'autre, jamais à l'écran ni dans un fichier recopié : ${run("signin --print-session")} | ssh serveur '… signin --from-stdin --key-file'`,
+    badSessionInput: () =>
+      `Ce qui a été reçu n'est pas une session. L'envoyer avec : ${run("signin --print-session")}`,
+    sessionRefused: () =>
+      "Le site n'accepte pas cette session depuis cet ordinateur : elle est terminée, ou le site la lie à l'ordinateur qui s'est connecté. Rien n'a été enregistré.",
     signInAgain: () =>
-      `La session Moodle a expiré : les cours ne peuvent pas être lus. Le calendrier continue sans elle. L'utilisateur doit se reconnecter dans un terminal : ${run("signin")}`,
+      `La session Moodle a expiré : les cours ne peuvent pas être lus. Un lien de calendrier, s'il y en a un, continue sans elle. L'utilisateur doit se reconnecter dans un terminal : ${run("signin")}`,
     keyNotEnough: () =>
       `La clé Moodle fonctionne, mais ne donne pas accès à cela. L'utilisateur peut se connecter dans un terminal, la session servira alors : ${run("signin")}`,
     notAllowed: () =>
