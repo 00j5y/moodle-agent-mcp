@@ -1,0 +1,57 @@
+{
+  "name": "moodle-agent-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Unofficial, read-only Moodle connector for AI agents (MCP server)",
+  "keywords": [
+    "mcp",
+    "moodle",
+    "calendar",
+    "reminders",
+    "agent"
+  ],
+  "homepage": "https://github.com/00j5y/moodle-agent-mcp#readme",
+  "bugs": "https://github.com/00j5y/moodle-agent-mcp/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/00j5y/moodle-agent-mcp.git"
+  },
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "moodle-agent-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc",
+    "lint": "biome ci --error-on-warnings .",
+    "format": "biome check --write .",
+    "test": "node --import ./test/limit.ts --test \"test/*.test.ts\"",
+    "test:package": "node --test test/package/npx.test.ts",
+    "fake-moodle": "node test/fake-moodle/start.ts",
+    "demo": "node test/demo.ts",
+    "prepack": "npm run build",
+    "prepare": "node -e \"fs.existsSync('.git')&&child_process.spawnSync('git',['config','core.hooksPath','.githooks'])\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "htmlparser2": "12.0.0",
+    "nodemailer": "11.4.1",
+    "unpdf": "3.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2"
+  }
+}

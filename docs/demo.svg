@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 398" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">
+<title>node dist/cli.js remind</title>
+<rect width="760" height="398" rx="12" fill="#0b0b12"/>
+<circle cx="26" cy="24" r="5" fill="#3a3a48"/><circle cx="44" cy="24" r="5" fill="#3a3a48"/><circle cx="62" cy="24" r="5" fill="#3a3a48"/>
+<text x="28" y="66" fill="#8a8a99">$ <tspan fill="#ffffff">node dist/cli.js remind</tspan></text>
+<text x="28" y="98" fill="#d7d7e0">3 Moodle reminders</text>
+<text x="28" y="122" fill="#d7d7e0"></text>
+<text x="28" y="146" fill="#c6b2ff">“Lab report on eclipses is due”</text>
+<text x="28" y="170" fill="#d7d7e0">In 3 hours · Wednesday, 30 December 2026 at 13:59</text>
+<text x="28" y="194" fill="#d7d7e0"></text>
+<text x="28" y="218" fill="#c6b2ff">“Essay on the origin of comets is due”</text>
+<text x="28" y="242" fill="#d7d7e0">In 2 days · Friday, 1 January 2027 at 10:59</text>
+<text x="28" y="266" fill="#d7d7e0"></text>
+<text x="28" y="290" fill="#c6b2ff">“Quiz: phases of the Moon closes”</text>
+<text x="28" y="314" fill="#d7d7e0">In 7 days · Wednesday, 6 January 2027 at 08:41</text>
+<text x="28" y="338" fill="#d7d7e0"></text>
+<text x="28" y="362" fill="#d7d7e0">terminal: messages sent: 1.</text>
+</svg>

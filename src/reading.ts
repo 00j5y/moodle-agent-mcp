@@ -1,0 +1,81 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import type { CalendarLink } from "./calendar-link.ts";
+import { compare } from "./changes.ts";
+import { type Calendar, parseCalendar } from "./ical.ts";
+import { isBusy } from "./private-file.ts";
+import { Problem } from "./problem.ts";
+import type { CalendarState, Store } from "./store.ts";
+import type { TimeZone } from "./timezone.ts";
+
+const POLL_MS = 200;
+
+/**
+ * Reads the calendar again if the last reading is old enough. A failed reading
+ * keeps what was known: the state then says what went wrong. `isCurrent` tells
+ * whether the user still wants this calendar here: they may have signed out
+ * since the link was taken.
+ */
+export async function updateCalendar(
+  store: Store,
+  link: CalendarLink,
+  zone: TimeZone,
+  clock: () => number = Date.now,
+  isCurrent: () => Promise<boolean> = async () => true,
+): Promise<CalendarState> {
+  for (let isFirst = true; ; isFirst = false) {
+    let claimedAt: number | null;
+    try {
+      claimedAt = store.claimReading(link.id, clock, isFirst);
+    } catch (error) {
+      return knownDespite(error, store, link.id);
+    }
+    if (claimedAt !== null) {
+      // Asked once the reading is booked: signing out erases the link, then
+      // the bookings. One of the two is always seen.
+      try {
+        if (!(await isCurrent())) throw new Problem("interrupted");
+      } catch (error) {
+        store.giveUpReading(link.id, claimedAt);
+        throw error;
+      }
+      try {
+        await readCalendar(store, link, zone, claimedAt);
+      } catch (error) {
+        return knownDespite(error, store, link.id);
+      }
+    }
+    const state = store.state(link.id);
+    if (!state) throw new Problem("interrupted");
+    // Another agent is doing the very first reading: nothing to show before.
+    if (!state.running || state.readAt !== null) return state;
+    await sleep(POLL_MS);
+  }
+}
+
+/** Another process holds the file: what is in it is still worth telling. */
+function knownDespite(error: unknown, store: Store, id: string): CalendarState {
+  const state = isBusy(error) ? store.state(id) : null;
+  if (!state || state.readAt === null) throw error;
+  return { ...state, problem: new Problem("storeBusy") };
+}
+
+async function readCalendar(
+  store: Store,
+  link: CalendarLink,
+  zone: TimeZone,
+  now: number,
+): Promise<void> {
+  let calendar: Calendar;
+  try {
+    // People do paste the link of their calendar in a date of their own.
+    const hide = (text: string) => link.hideIn(text);
+    calendar = parseCalendar(await link.download(), zone, hide);
+  } catch (error) {
+    const problem =
+      error instanceof Problem ? error : new Problem("unexpected");
+    return store.saveFailure(link.id, now, problem);
+  }
+  store.saveReading(link.id, now, calendar, (known, previous) =>
+    compare(known, calendar, { now, zone, link, previous }),
+  );
+}
