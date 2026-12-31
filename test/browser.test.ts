@@ -6,6 +6,7 @@ import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  promises,
   renameSync,
   rmSync,
   symlinkSync,
@@ -19,6 +20,7 @@ import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
+  eraseOnceUnused,
   helpersOf,
   isHelper,
   removeProfiles,
@@ -26,6 +28,7 @@ import {
 } from "../src/browser.ts";
 import type { Result, Run } from "../src/keychain.ts";
 import {
+  isIn,
   isInUse,
   LIST,
   listPrograms,
@@ -952,7 +955,10 @@ test("a number that now belongs to another program stops nothing", async (t) => 
 test("on Windows, one answer tells what was stopped and what is left", async () => {
   const program = { pid: 12, parent: 4, startedAt: "639", command: "" };
   const list = '4 0  \r\n56 4 639 "C:\\b.exe" stop 12 over\r\n';
-  const said = "stop 12 stopped code= ended=40\r\nstop 34 ending code=5 ended=";
+  const said = [
+    "stop 12 stopped code= ended=40 end=complete",
+    "stop 34 ending code=5 ended= end=decided",
+  ].join("\r\n");
   const given: unknown[] = [];
   const stop = (code: number | null, stdout: string) =>
     stopPrograms(
@@ -965,8 +971,8 @@ test("on Windows, one answer tells what was stopped and what is left", async () 
       9_000,
     );
   const stops = [
-    { pid: 12, outcome: "stopped", code: "", endedMs: 40 },
-    { pid: 34, outcome: "ending", code: "5", endedMs: null },
+    { pid: 12, outcome: "stopped", code: "", end: "complete", endedMs: 40 },
+    { pid: 34, outcome: "ending", code: "5", end: "decided", endedMs: null },
   ];
   const full = await stop(0, `${said}\r\n${list}`);
   assert.deepEqual(full.stops, stops);
@@ -974,10 +980,11 @@ test("on Windows, one answer tells what was stopped and what is left", async () 
     programsWith("", full.programs ?? "").map(({ pid }) => pid),
     [4, 56],
   );
-  // The wait leaves as much for the rest, the list included.
+  // The wait leaves at least as much for the rest, the list included.
   const [timeoutMs, script] = given;
   assert.equal(timeoutMs, 9_000);
-  assert.match(`${script}`, /Max\(4500 - \$clock/);
+  assert.match(`${script}`, /Max\(3000 - \$clock/);
+  assert.match(stopScript([program], 1_000.4), /Max\(1000 - \$clock/);
   assert.ok(`${script}`.endsWith(LIST));
   // Cut, or without its list: what is left is not known.
   assert.deepEqual(await stop(null, `${said}\r\n${list}`), {
@@ -986,6 +993,12 @@ test("on Windows, one answer tells what was stopped and what is left", async () 
   });
   assert.deepEqual(await stop(0, `${said}\r\n`), { stops, programs: null });
   assert.deepEqual(await stop(1, ""), { stops: [], programs: null });
+  // A line that is not whole tells nothing.
+  const cut = await stop(0, "stop 12 stopped code= ended=40 end=comp\r\n4 0 x");
+  assert.deepEqual(
+    cut.stops.map(({ outcome, end }) => [outcome, end]),
+    [["unsure", "unknown"]],
+  );
 });
 
 test("what stops programs on Windows says what came of each one", {
@@ -1049,22 +1062,419 @@ test("what stops programs on Windows says what came of each one", {
       ...(await says(refusing("$program.Kill()", 87))),
     ],
     [
-      `stop ${own.pid} refused code=5 ended=`,
-      `stop ${own.pid} ending code=5 ended=`,
-      `stop ${own.pid} refused code=87 ended=`,
+      `stop ${own.pid} refused code=5 ended= end=unknown`,
+      `stop ${own.pid} ending code=5 ended= end=unknown`,
+      `stop ${own.pid} refused code=87 ended= end=unknown`,
     ],
   );
   assert.ok(isRunning(own));
 
   const lines = await says(stopScript([first, second, third, over], 30_000));
-  assert.match(lines[0] ?? "", /^stop \d+ stopped code= ended=\d+$/);
-  assert.match(lines[1] ?? "", /^stop \d+ stopped code= ended=\d+$/);
+  for (const line of lines.slice(0, 2)) {
+    assert.match(line, /^stop \d+ stopped code= ended=\d+ end=complete$/);
+  }
   assert.deepEqual(lines.slice(2), [
-    `stop ${other.pid} another code= ended=`,
-    `stop ${over.pid} over code= ended=`,
+    `stop ${other.pid} another code= ended= end=unknown`,
+    `stop ${over.pid} over code= ended= end=absent`,
   ]);
   await until(() => !isRunning(own) && !isRunning(frozen), "their end");
   assert.ok(isRunning(other), "not the one that was meant");
+
+  // As if its exit code was set: only Windows has what can still hold it.
+  third.startedAt = started[2] ?? "";
+  const last = stopScript([third], 30_000).replace(
+    "$program.get_Handle()",
+    () => "& { throw [InvalidOperationException]::new() }",
+  );
+  const [line = ""] = await says(last);
+  if (process.platform === "win32") {
+    assert.match(line, /^stop \d+ stopped code= ended=\d+ end=complete$/);
+    await until(() => !isRunning(other), "its end");
+  } else {
+    assert.match(line, /^stop \d+ refused code=-\d+ ended= end=unknown$/);
+    assert.ok(isRunning(other), "left alone when nothing can hold it");
+  }
+});
+
+/** Stands in for those of Windows: what each one answers is in its number. */
+const ENDINGS = `$said = [Collections.ArrayList]::new()
+class Held {
+  [int]$Id; [bool]$IsInvalid
+  [void] Dispose() { $null = $global:said.Add("freed $($this.Id)") }
+}
+class Holding {
+  [object] Invoke([object]$one, [object[]]$given) {
+    if ($given[1]) { throw 'it must not fail for one that has exited' }
+    return [Held]@{ Id = $one.Id; IsInvalid = $one.Id -eq 3 }
+  }
+}
+class Ending {
+  [int]$Id
+  static [Ending] GetProcessById([int]$id) {
+    if ($id -eq 8) { throw [ArgumentException]::new() }
+    return [Ending]@{ Id = $id }
+  }
+  [object] get_Handle() {
+    if ($this.Id -eq 6) { throw [ComponentModel.Win32Exception]::new(5) }
+    throw [InvalidOperationException]::new()
+  }
+  [DateTime] get_StartTime() {
+    $ticks = if ($this.Id -eq 4) { 639000000010000000 } else { 639000000000000000 }
+    return [DateTime]::new($ticks, 'Utc')
+  }
+  [void] Kill() {
+    $null = $global:said.Add("asked $($this.Id)")
+    if ($this.Id -in 2, 5, 9) { throw [ComponentModel.Win32Exception]::new(5) }
+    if ($this.Id -eq 7) { throw [InvalidOperationException]::new() }
+  }
+  [bool] WaitForExit([int]$ms) {
+    if ($this.Id -eq 10) { throw [ComponentModel.Win32Exception]::new(5) }
+    return $this.Id -eq 9
+  }
+  [bool] get_HasExited() { return $this.Id -ne 5 }
+  [void] Dispose() { }
+}
+`;
+
+test("what is left of a program is told from one that is running", {
+  ...withPowershell,
+  timeout: 60_000,
+}, async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-ending-"));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
+  const programs = Array.from({ length: 10 }, (_, index) => ({
+    pid: index + 1,
+    parent: 0,
+    startedAt: "639000000000000000",
+    command: "",
+  }));
+  const script = stopScript(programs, 1_000);
+  const real = /^\$holding = .*$/m;
+  assert.match(script, real);
+  const says = async (holding: string) => {
+    const changed = script
+      .replace(real, () => `$global:said = $said\n$holding = ${holding}`)
+      .replaceAll("[Diagnostics.Process]::", "[Ending]::");
+    const { stdout } = await anyPowershell(`${ENDINGS}${changed}\n$said`, {
+      ...process.env,
+      HOME: home,
+    });
+    const lines = stdout.trim().split(/\r?\n/);
+    return [
+      lines
+        .filter((line) => line.startsWith("stop "))
+        .map((line) =>
+          line.replace(/^stop \d+ /, "").replace(/ended=\d+/, "ended=x"),
+        ),
+      lines.filter((line) => !line.startsWith("stop ")),
+    ] as const;
+  };
+  const [[lines, calls], [without, none]] = await Promise.all([
+    says("[Holding]::new()"),
+    says("$null"),
+  ]);
+  assert.deepEqual(lines, [
+    "stopped code= ended= end=decided",
+    "ending code=5 ended= end=decided",
+    "over code= ended= end=absent",
+    "another code= ended= end=unknown",
+    "ending code=5 ended= end=unknown",
+    "refused code=5 ended= end=unknown",
+    "over code= ended= end=complete",
+    "over code= ended= end=absent",
+    "ending code=5 ended=x end=complete",
+    "stopped code= ended= end=unknown",
+  ]);
+  const held = [1, 2, 3, 4, 5, 7, 9, 10];
+  assert.deepEqual(calls, [
+    ...held.filter((id) => id !== 3 && id !== 4).map((id) => `asked ${id}`),
+    ...held.map((id) => `freed ${id}`),
+  ]);
+  // Without what holds them, none is stopped, and nothing is said of its end.
+  assert.deepEqual(none, []);
+  const refused = without.filter((line) =>
+    /^refused code=-\d+ ended= end=unknown$/.test(line),
+  );
+  assert.equal(refused.length, 8, without.join("\n"));
+});
+
+const START = "639000000000000000";
+const LATER = "639000000900000000";
+
+/** A program of an imitated Windows, and what comes of stopping it. */
+interface Imitated {
+  pid: number;
+  parent?: number;
+  startedAt?: string;
+  type?: string;
+  command?: string;
+  stop?: string;
+}
+
+/**
+ * A profile on the disk of this computer, and the programs of an imitated
+ * Windows. Those that were stopped stay in its list, until the trial says that
+ * they have gone.
+ */
+function onWindows(
+  t: TestContext,
+  given: Imitated[],
+  { mains = [] as number[], isCut = false } = {},
+) {
+  const folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-ended-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const profile = join(folder, "browser-1-Ab12Cd");
+  mkdirSync(join(profile, "Default"), { recursive: true });
+  writeFileSync(join(profile, "Default", "Cookies"), "");
+  const browser = "C:\\b.exe";
+  const list = [...given];
+  const asked: number[] = [];
+  const told = { lists: 0, slow: 0 };
+  const shows = ({ pid, parent = 20, startedAt = START, ...one }: Imitated) => {
+    const place = one.type === CRASHES ? "database" : "user-data-dir";
+    const command =
+      one.command ??
+      `${browser} --type=${one.type ?? "renderer"} "--${place}=${profile}${place === "database" ? "\\Crashpad" : ""}"`;
+    return `${pid} ${parent} ${startedAt && `${startedAt}/1`} ${command.replace("PROFILE", profile)}`;
+  };
+  const run: Run = async (_, args) => {
+    await sleep(50);
+    const script = args.at(-1) ?? "";
+    const [, pids = ""] = /foreach \(\$one in (.*)\) \{/.exec(script) ?? [];
+    const stops = [...pids.matchAll(/'(\d+):(\d+)'/g)].map(([, pid]) => {
+      asked.push(Number(pid));
+      const one = list.find((each) => each.pid === Number(pid));
+      return `stop ${pid} ${one?.stop ?? "stopped code= ended= end=decided"}`;
+    });
+    if (stops.length === 0) told.lists += 1;
+    const lines = [...stops, "4 0  System", ...list.map(shows)];
+    const code = isCut && stops.length > 0 ? null : 0;
+    return { code, stdout: `${lines.join("\r\n")}\r\n`, stderr: "" };
+  };
+  const erase = async (limitMs = 4_000) => {
+    const started = Date.now();
+    const result = await eraseOnceUnused(profile, started + limitMs, {
+      helpers: [`${browser} --type=`],
+      mains: () => mains,
+      slow: () => {
+        told.slow += 1;
+      },
+      patienceMs: 0,
+      platform: "win32",
+      run,
+    });
+    const ms = Date.now() - started;
+    assert.ok(ms < limitMs + 1_500, `${ms} ms: no limit is longer`);
+    assert.ok(!result.isErased || !existsSync(profile), "it tells the truth");
+    return { ...result, ms };
+  };
+  return { profile, list, asked, told, erase };
+}
+
+test("what is left of a program that has ended does not keep a profile", {
+  concurrency: true,
+}, async (t) => {
+  // Those with a file still open, that only Windows refuses to erase.
+  const held = new Set<string>();
+  /** What happens as soon as one is erased. */
+  const hooks = new Map<string, (profile: string) => void>();
+  const real = promises.rm;
+  t.mock.method(promises, "rm", async (...args: Parameters<typeof real>) => {
+    const path = `${args[0]}`;
+    if (held.has(path)) {
+      throw Object.assign(new Error("held"), { code: "EBUSY" });
+    }
+    await real(...args);
+    hooks.get(path)?.(path);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const usual = `C:\\b.exe --user-data-dir=D:\\me PROFILE`;
+  const comesBack = (profile: string) => {
+    mkdirSync(profile, { recursive: true });
+  };
+
+  await Promise.all([
+    t.test("erased when it holds nothing, and stopped once", async (t) => {
+      const it = onWindows(t, [{ pid: 21 }, { pid: 22, type: "utility" }]);
+      const { isErased, erasing, stopped, rounds } = await it.erase();
+      assert.ok(isErased);
+      assert.deepEqual(it.asked, [21, 22], "not asked again");
+      assert.deepEqual(stopped, ["renderer", "utility"]);
+      assert.deepEqual(erasing, { tries: 1, code: "" });
+      assert.equal(it.told.slow, 1);
+      const stops = rounds.flatMap((round) => round.stops);
+      assert.deepEqual(
+        stops.map(({ type, end, threads }) => [type, end, threads]),
+        [
+          ["renderer", "decided", 1],
+          ["utility", "decided", 1],
+        ],
+      );
+      assert.equal(rounds.at(-1)?.asked, "list", "looked at once more");
+    }),
+
+    t.test("left, and said, when it holds a file", async (t) => {
+      const it = onWindows(t, [{ pid: 21 }]);
+      held.add(it.profile);
+      const { isErased, erasing } = await it.erase();
+      assert.ok(!isErased);
+      assert.ok(existsSync(it.profile));
+      assert.ok(erasing.tries > 5, `${erasing.tries}`);
+      assert.equal(erasing.code, "EBUSY");
+      assert.deepEqual(it.asked, [21]);
+    }),
+
+    t.test("erased as soon as it has let go of its files", async (t) => {
+      const it = onWindows(t, [{ pid: 21 }]);
+      held.add(it.profile);
+      // Later than one series of tries.
+      setTimeout(() => held.delete(it.profile), 3_500);
+      const { isErased, erasing, ms } = await it.erase(8_000);
+      assert.ok(isErased);
+      assert.equal(erasing.code, "EBUSY");
+      assert.ok(ms < 5_500, `${ms}`);
+      assert.deepEqual(it.asked, [21]);
+    }),
+
+    t.test("left when its number is now that of another one", async (t) => {
+      const it = onWindows(t, [{ pid: 21 }, { pid: 22 }]);
+      held.add(it.profile);
+      setTimeout(() => {
+        it.list[0] = { pid: 21, parent: 4, startedAt: LATER, command: usual };
+        held.delete(it.profile);
+      }, 500);
+      // The profile is freed at once, while that one uses it.
+      hooks.set(it.profile, comesBack);
+      const { isErased } = await it.erase(7_000);
+      assert.ok(!isErased);
+      assert.deepEqual(it.asked, [21, 22], "that one was not stopped");
+    }),
+
+    t.test("left when the usual browser has it", async (t) => {
+      const it = onWindows(t, [
+        { pid: 21, parent: 99 },
+        { pid: 30, parent: 4, command: usual },
+        { pid: 31, parent: 30 },
+      ]);
+      const { isErased, erasing, late } = await it.erase();
+      assert.ok(!isErased);
+      assert.deepEqual(erasing, { tries: 0, code: "" }, "not even tried");
+      assert.deepEqual(it.asked, [21]);
+      assert.deepEqual(late, ["renderer", "another"]);
+    }),
+
+    t.test("left when a program appears once it was erased", async (t) => {
+      const it = onWindows(t, [{ pid: 21 }]);
+      hooks.set(it.profile, () => {
+        it.list.push({ pid: 40, parent: 4, command: usual });
+      });
+      const { isErased } = await it.erase();
+      assert.ok(!isErased);
+      assert.deepEqual(it.asked, [21]);
+    }),
+
+    t.test("erased again when it comes back", async (t) => {
+      const it = onWindows(t, [{ pid: 21 }]);
+      hooks.set(it.profile, (profile) => {
+        hooks.delete(profile);
+        // After it was seen to have gone.
+        setTimeout(() => comesBack(profile), 50);
+      });
+      const { isErased, erasing } = await it.erase();
+      assert.ok(isErased);
+      assert.ok(!existsSync(it.profile));
+      assert.equal(erasing.tries, 2);
+    }),
+
+    t.test("the one that saves crashes is waited for", async (t) => {
+      const stays = onWindows(t, [{ pid: 21, type: CRASHES }]);
+      const goes = onWindows(t, [{ pid: 21, type: CRASHES }]);
+      const ends = onWindows(t, [
+        {
+          pid: 21,
+          type: CRASHES,
+          stop: "ending code=5 ended=9 end=complete",
+        },
+      ]);
+      setTimeout(() => goes.list.pop(), 800);
+      const [left, erased, ended] = await Promise.all([
+        stays.erase(),
+        goes.erase(),
+        ends.erase(),
+      ]);
+      assert.ok(!left.isErased);
+      assert.equal(left.erasing.tries, 0);
+      assert.ok(erased.isErased);
+      assert.ok(erased.ms >= 750, `${erased.ms}`);
+      assert.ok(ended.isErased);
+      for (const it of [stays, goes, ends]) assert.deepEqual(it.asked, [21]);
+    }),
+
+    t.test("the browser itself is told to end as well", async (t) => {
+      const main = {
+        pid: 20,
+        parent: 4,
+        command: "C:\\b.exe --user-data-dir=PROFILE",
+      };
+      const ours = onWindows(t, [main, { pid: 21 }], { mains: [20] });
+      const { isErased, stopped } = await ours.erase();
+      assert.ok(isErased);
+      assert.deepEqual(ours.asked, [21, 20]);
+      assert.deepEqual(stopped, ["renderer", "main"]);
+      // The same one, when it is not the one that was started.
+      const other = onWindows(t, [main, { pid: 21 }]);
+      assert.ok(!(await other.erase()).isErased);
+      assert.deepEqual(other.asked, []);
+    }),
+
+    t.test("left at the least doubt", async (t) => {
+      const doubts: Imitated[] = [
+        { pid: 21, startedAt: "" },
+        { pid: 21, stop: "stopped code= ended= end=unknown" },
+        { pid: 21, stop: "ending code=5 ended= end=unknown" },
+        { pid: 21, stop: "refused code=5 ended= end=unknown" },
+        { pid: 21, stop: "over code= ended= end=absent" },
+        { pid: 21, stop: "stopped code= ended= end=dec" },
+      ];
+      await Promise.all([
+        ...doubts.map(async (one) => {
+          const it = onWindows(t, [one]);
+          const { isErased, erasing } = await it.erase();
+          assert.ok(!isErased, JSON.stringify(one));
+          assert.equal(erasing.tries, 0, JSON.stringify(one));
+        }),
+        (async () => {
+          const it = onWindows(t, [{ pid: 21 }], { isCut: true });
+          assert.ok(!(await it.erase()).isErased, "the answer was cut");
+          assert.ok(it.asked.length > 1, "asked again");
+        })(),
+      ]);
+    }),
+  ]);
+});
+
+test("a program is the same with its number and its start", () => {
+  const program = { pid: 21, parent: 1, startedAt: START, command: "" };
+  const other = { ...program, command: "x", threads: 1 };
+  assert.ok(isIn([{ ...program, pid: 3 }, program], other));
+  assert.ok(!isIn([program], { ...program, startedAt: LATER }));
+  assert.ok(!isIn([program], { ...program, pid: 22 }));
+  for (const startedAt of ["", "0"]) {
+    const unknown = { ...program, startedAt };
+    assert.ok(!isIn([unknown], unknown), "nothing tells that it is the same");
+  }
+  // The list can show it with another letter, never with another start.
+  const name = "browser-1-Ab";
+  const line = `21 1 ${START}/0 C:\\b.exe ${name}`;
+  assert.ok(isInUse(name, line));
+  assert.ok(!isInUse(name, line, [program]));
+  assert.ok(isInUse(name, `${line}\r\n22 1 ${START}/3 ${name}`, [program]));
+  assert.ok(isInUse(name, `a line that was cut ${name}`, [program]));
+  assert.ok(isInUse(name, null, [program]));
 });
 
 test("a system that does not answer is not waited for each time", async () => {
