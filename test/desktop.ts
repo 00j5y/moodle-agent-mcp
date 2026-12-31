@@ -7,7 +7,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { CLOSINGS, type Closing, type Round } from "../src/browser.ts";
 import { Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
-import { endAll, running, until, windowTitles, withCleanup } from "./system.ts";
+import {
+  active,
+  endAll,
+  running,
+  untilOver,
+  windowTitles,
+  withCleanup,
+} from "./system.ts";
 
 export const PASSWORD = "correct horse battery staple é&+";
 const isWindows = process.platform === "win32";
@@ -178,15 +185,23 @@ export function closingsOf(home: Home): Closing[] {
 
 /** For the log: no path, and nothing of what was on the pages. */
 export function shown(closing: Closing): string {
-  const { browserMs, wasStopped, othersMs, late, stopped, isErased } = closing;
+  const { browserMs, wasStopped, othersMs, late, stopped } = closing;
+  const { isErased, erasing } = closing;
   const each = (asked: Round["asked"]) =>
     closing.rounds.filter((round) => round.asked === asked);
   const time = ({ ms, isAnswered }: Round) =>
     `${ms}${isAnswered ? "" : " (no answer)"}`;
   const stops = each("stop").map((round) => {
     const programs = round.stops.map(
-      ({ type, outcome, code, endedMs }) =>
-        `${type} ${outcome}${code && ` (${code})`}${endedMs === null ? "" : `, ended by ${endedMs} ms`}`,
+      ({ type, outcome, code, end, endedMs, threads }) =>
+        [
+          `${type} ${outcome}${code && ` (${code})`}`,
+          end !== "unknown" && `end ${end}`,
+          endedMs !== null && `ended by ${endedMs} ms`,
+          threads !== null && `still listed with ${threads} threads`,
+        ]
+          .filter(Boolean)
+          .join(", "),
     );
     return `${time(round)} ms [${programs.join("; ")}]`;
   });
@@ -196,21 +211,21 @@ export function shown(closing: Closing): string {
     `still there after the usual time: ${late.join(", ") || "none"}`,
     `to be stopped: ${stopped.join(", ") || "none"}`,
     `profile ${isErased ? "erased" : "LEFT"}`,
+    `${erasing.tries} tries to erase it${erasing.code && `, last refused with ${erasing.code}`}`,
     `${each("list").length} lists: ${each("list").map(time).join(", ")} ms`,
     `${stops.length} stops: ${stops.join(", ") || "none"}`,
   ].join("; ");
 }
 
 /** Its programs: the folder of the trial is in their arguments. */
-export const browserOf = (home: Home) => running(basename(home.folder));
+const listed = (home: Home) => running(basename(home.folder));
+
+/** Those that Windows has not said to be over, if it still lists some. */
+export const browserOf = async (home: Home) => active(await listed(home));
 
 /** It goes away by itself when the program that drives it is no more. */
 export const browserGone = (home: Home, limitMs?: number) =>
-  until(
-    async () => (await browserOf(home)).length === 0,
-    "the end of the browser",
-    limitMs,
-  );
+  untilOver(() => listed(home), "the end of the browser", limitMs);
 
 /** The temporary profiles of the browser, even empty. */
 export const profileFolders = (home: Home) =>
@@ -224,12 +239,15 @@ export const profiles = (home: Home) =>
 
 /** What to know about a failure on a computer out of reach. No secret. */
 async function situation(moodle: FakeMoodle, home: Home): Promise<string> {
-  const programs = await browserOf(home);
-  const kinds = programs.map(
-    ({ arguments: given }) =>
+  const programs = await listed(home);
+  const alive = await active(programs);
+  const kinds = programs.map((program) => {
+    const { arguments: given } = program;
+    const kind =
       /--type=([\w-]+)/.exec(given)?.[1] ??
-      (given.includes("--database=") ? "crashpad-handler" : "main"),
-  );
+      (given.includes("--database=") ? "crashpad-handler" : "main");
+    return alive.includes(program) ? kind : `${kind} (over)`;
+  });
   const requests = moodle.requests.map(
     ({ method, path, connector }) =>
       `${connector ? "connector" : "browser"} ${method} ${path}`,

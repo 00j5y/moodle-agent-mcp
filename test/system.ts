@@ -226,7 +226,7 @@ $frozen`;
 
 /** Stops the programs whose arguments hold one of these, and sees them end. */
 export async function endAll(...texts: string[]): Promise<void> {
-  const isOver = async () => {
+  const stopThem = async () => {
     const programs = await running(...texts);
     for (const { pid } of programs) {
       try {
@@ -235,9 +235,73 @@ export async function endAll(...texts: string[]): Promise<void> {
         // It ended meanwhile.
       }
     }
-    return programs.length === 0;
+    return programs;
   };
-  await until(isOver, "the end of the programs", ENDING_MS);
+  await untilOver(stopThem, "the end of the programs", ENDING_MS);
+}
+
+/**
+ * Waits until none of these programs is listed. Windows can show one for longer
+ * than that after its end: past the limit, only those that it has not said to be
+ * over are a failure.
+ */
+export async function untilOver(
+  list: () => Promise<Running[]>,
+  what: string,
+  limitMs?: number,
+): Promise<void> {
+  try {
+    await until(async () => (await list()).length === 0, what, limitMs);
+  } catch (error) {
+    if ((await active(await list())).length > 0) throw error;
+  }
+}
+
+/**
+ * Those of these programs that Windows has not said to be over. It can list one
+ * long after it was stopped, frozen or not: only its exit code tells. At the
+ * least doubt, a program is active. Elsewhere, all those that are listed are.
+ */
+export async function active(programs: Running[]): Promise<Running[]> {
+  if (!isWindows || programs.length === 0) return programs;
+  return activeIn(programs, await powershell(statesScript(programs)));
+}
+
+/** From what Windows says of each: its exit code, or why it gives none. */
+export function activeIn(programs: Running[], states: string): Running[] {
+  const lines = states.split(/\r?\n/);
+  return programs.filter(({ pid }) => {
+    const isOver = (line: string) => {
+      const [, code] = new RegExp(`^${pid} exit (\\d+)$`).exec(line) ?? [];
+      // 259 is that of a program that is running.
+      return line === `${pid} absent` || (code !== undefined && code !== "259");
+    };
+    return !lines.some(isOver);
+  });
+}
+
+/** Asks for the only right it needs (0x1000). A number of nobody gives 87. */
+export function statesScript(programs: Running[]): string {
+  return `$ErrorActionPreference = 'Stop'
+Add-Type -Namespace Trial -Name Watcher -MemberDefinition '
+[DllImport("kernel32.dll", SetLastError = true)]
+static extern IntPtr OpenProcess(uint access, bool inherited, int id);
+[DllImport("kernel32.dll", SetLastError = true)]
+static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+[DllImport("kernel32.dll")]
+static extern bool CloseHandle(IntPtr process);
+public static string State(int id) {
+  IntPtr process = OpenProcess(0x1000, false, id);
+  int error = Marshal.GetLastWin32Error();
+  if (process == IntPtr.Zero) return error == 87 ? "absent" : "refused " + error;
+  try {
+    uint code;
+    return GetExitCodeProcess(process, out code) ? "exit " + code : "refused";
+  } finally { CloseHandle(process); }
+}'
+foreach ($id in ${programs.map(({ pid }) => pid).join(", ")}) {
+  "$id $([Trial.Watcher]::State($id))"
+}`;
 }
 
 /** Waits for something that must happen. */

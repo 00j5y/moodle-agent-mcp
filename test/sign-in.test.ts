@@ -27,6 +27,7 @@ import {
 import type { FakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
 import {
+  active,
   endAll,
   freeze,
   isListening,
@@ -396,7 +397,8 @@ test("signing in with a browser", {
             naming.some(({ pid }) => parents.get(pid) === usual[2]?.pid),
           );
           const others = naming.filter(({ pid }) => !isOfUsual(pid));
-          assert.deepEqual(others, [], "those of the window are stopped");
+          const still = await active(others);
+          assert.deepEqual(still, [], "those of the window are stopped");
           if (process.platform !== "win32") {
             assert.ok(closing.stopped.length > 0);
           }
