@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Connections } from "./connections.ts";
-import type { PageEvent } from "./course-page.ts";
+import type { CalendarMonth, CalendarPage, PageEvent } from "./course-page.ts";
 import type { DateSource } from "./date-source.ts";
 import { dayPage } from "./day-page.ts";
 import { type Calendar, type CalendarEvent, decodeHtml } from "./ical.ts";
@@ -15,6 +15,8 @@ const DAY_S = 86_400;
 const LOOKAHEAD_DAYS = 365;
 /** Far more than a year of dates needs. */
 const MAX_PAGES = 100;
+/** What one reading may fail on and still give the other dates. */
+const UNREADABLE = ["pageUnknown", "pageTooHeavy", "notAllowed"];
 
 /**
  * The dates as the calendar pages of Moodle show them to the user, for those
@@ -45,28 +47,9 @@ export class SessionDates implements DateSource {
   async read(): Promise<Calendar> {
     const hide = await this.#connections.secretHider();
     const events = new Map<number, PageEvent>();
-    let unreadable = 0;
-    let time = Math.floor(Date.now() / 1000);
-    const limit = time + LOOKAHEAD_DAYS * DAY_S;
-    for (let pages = 0; time <= limit; pages += 1) {
-      // Better no reading than one that silently lacks dates.
-      if (pages >= MAX_PAGES) throw new Problem("tooBig");
-      const page = await this.#page("upcoming", time);
-      unreadable = Math.max(unreadable, page.unreadable);
-      const starts = page.events.map(({ start }) => start);
-      if (starts.length === 0) break;
-      const last = Math.max(time, ...starts);
-      if (add(events, page.events)) {
-        time = last;
-        continue;
-      }
-      // Moodle shows few dates at once, from a whole hour: when one hour has
-      // more than that, only the page of its day shows them all.
-      if (page.events.length >= 5) {
-        add(events, (await this.#page("day", last)).events);
-      }
-      time = last - (last % 3600) + 3600;
-    }
+    const from = Math.floor(Date.now() / 1000);
+    const limit = from + LOOKAHEAD_DAYS * DAY_S;
+    const unreadable = await this.#collect(events, from, limit);
     const host = this.site.replace(/^\w+:\/\//, "");
     return {
       events: [...events.values()]
@@ -74,6 +57,109 @@ export class SessionDates implements DateSource {
         .map((event) => toEvent(event, host, hide)),
       unreadable,
     };
+  }
+
+  /**
+   * Fills `events` with the dates, and returns how many are known to be
+   * missing: a date is never left out without being counted.
+   *
+   * The "upcoming events" page shows as many dates as the account asks for,
+   * which is not known here, from a whole hour on, the oldest start first.
+   * A page with fewer dates than another is therefore the last one.
+   */
+  async #collect(
+    events: Map<number, PageEvent>,
+    from: number,
+    limit: number,
+  ): Promise<number> {
+    let unreadable = 0;
+    let full = 0;
+    let time = from;
+    for (let pages = 0; time <= limit; pages += 1) {
+      if (pages >= MAX_PAGES) return unreadable + 1;
+      let page: CalendarPage;
+      try {
+        page = await this.#page("upcoming", time);
+      } catch (error) {
+        if (events.size === 0 || !isUnreadable(error)) throw error;
+        return unreadable + 1;
+      }
+      unreadable = Math.max(unreadable, page.unreadable);
+      const shown = page.events.length + page.unreadable;
+      if (shown === 0) break;
+      const isNew = add(events, page.events);
+      if (shown < full) break;
+      full = shown;
+      const starts = page.events.map(({ start }) => start);
+      const last = Math.max(time, ...starts);
+      if (isNew) {
+        time = last;
+        continue;
+      }
+      // Every place is taken by a date already under way: no later hour
+      // would show what comes after them.
+      if (starts.every((start) => start < time)) {
+        return Math.max(unreadable, await this.#byMonth(events, time, limit));
+      }
+      // One hour can have more dates than a page: only its day shows them all.
+      unreadable += await this.#day(events, last);
+      time = last - (last % 3600) + 3600;
+    }
+    return unreadable;
+  }
+
+  /**
+   * The months list every date, without its times: the page of its day then
+   * gives them. Returns how many could not be had.
+   */
+  async #byMonth(
+    events: Map<number, PageEvent>,
+    from: number,
+    limit: number,
+  ): Promise<number> {
+    let failed = await this.#day(events, from);
+    let requests = 1;
+    const listed = new Map<number, number>();
+    for (let month = from; month <= limit; requests += 1) {
+      let days: CalendarMonth["days"];
+      try {
+        ({ days } = await this.#month(month));
+      } catch (error) {
+        if (!isUnreadable(error)) throw error;
+        failed += 1;
+        break;
+      }
+      for (const { time, ids } of days) {
+        if (time + DAY_S <= from || time > limit) continue;
+        for (const id of ids) if (!listed.has(id)) listed.set(id, time);
+      }
+      // A day and a half after the last day: the next month, whatever the
+      // change of hour.
+      const next = (days.at(-1)?.time ?? limit) + 1.5 * DAY_S;
+      if (next <= month) break;
+      month = next;
+    }
+    let missing = 0;
+    for (const [id, time] of listed) {
+      if (!events.has(id) && requests < MAX_PAGES) {
+        requests += 1;
+        await this.#day(events, time);
+      }
+      if (!events.has(id)) missing += 1;
+    }
+    return Math.max(failed, missing);
+  }
+
+  /** Adds all the dates of one day. Returns 1 if its page was not understood. */
+  async #day(events: Map<number, PageEvent>, time: number): Promise<number> {
+    try {
+      const page = await this.#page("day", time);
+      add(events, page.events);
+      return page.unreadable > 0 ? 1 : 0;
+    } catch (error) {
+      if (!isUnreadable(error)) throw error;
+      return 1;
+    }
   }
 
   hideIn(text: string): string {
@@ -88,6 +174,16 @@ export class SessionDates implements DateSource {
   }
 
   async #page(view: "upcoming" | "day", time: number) {
+    const [site, html] = await this.#view(view, time);
+    return readMoodle("calendar", site, html);
+  }
+
+  async #month(time: number) {
+    const [site, html] = await this.#view("month", time);
+    return readMoodle("calendarMonth", site, html);
+  }
+
+  async #view(view: "upcoming" | "day" | "month", time: number) {
     const site = new MoodleSite(this.site);
     const url = site.page("/calendar/view.php");
     url.searchParams.set("view", view);
@@ -95,7 +191,7 @@ export class SessionDates implements DateSource {
     if (view === "upcoming") {
       url.searchParams.set("lookahead", `${LOOKAHEAD_DAYS}`);
     }
-    return readMoodle("calendar", site, await this.#html(url));
+    return [site, await this.#html(url)] as const;
   }
 
   async #html(url: URL): Promise<string> {
@@ -125,6 +221,10 @@ export class SessionDates implements DateSource {
       throw new Problem("pageUnknown");
     }
   }
+}
+
+function isUnreadable(error: unknown): boolean {
+  return UNREADABLE.includes((error as Partial<Problem>).code ?? "");
 }
 
 /** Whether this page had a date that no page had before. */

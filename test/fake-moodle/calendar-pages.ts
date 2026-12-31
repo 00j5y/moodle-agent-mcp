@@ -8,8 +8,9 @@ const endOf = ({ start, minutes = 0 }: FakeEvent) =>
   start.getTime() + minutes * 60_000;
 
 /**
- * The "upcoming events" and "day" pages of Moodle 4.5, for an account set to
- * UTC: the dates from an hour on, a few at a time, or all those of one day.
+ * The "upcoming events", "day" and "month" pages of Moodle 4.5, for an account
+ * set to UTC: the dates from an hour on, a few at a time, all those of one day,
+ * or which dates start on each day of one month.
  */
 export function calendarPage(
   site: string,
@@ -17,6 +18,7 @@ export function calendarPage(
   { events, courses, limit, now }: Shown,
 ): string {
   const time = Number(query.get("time")) * 1000 || now.getTime();
+  if (query.get("view") === "month") return monthPage(time, events);
   const isDay = query.get("view") === "day";
   const from = isDay ? time - (time % DAY_MS) : time - (time % HOUR_MS);
   const days = Number(query.get("lookahead") ?? 21);
@@ -28,6 +30,32 @@ export function calendarPage(
   const blocks = found.map((event) => block(site, event, courses, now));
   return `<div class="calendarwrapper" data-view="${isDay ? "day" : "upcoming"}">
 <div class="eventlist my-1">${blocks.join("\n")}</div></div>`;
+}
+
+function monthPage(time: number, events: FakeEvent[]): string {
+  const date = new Date(time);
+  const month = date.getUTCMonth();
+  const day = (ms: number) => Math.floor(ms / DAY_MS);
+  const cells: string[] = [];
+  for (
+    let at = Date.UTC(date.getUTCFullYear(), month);
+    new Date(at).getUTCMonth() === month;
+    at += DAY_MS
+  ) {
+    const items = events
+      .filter((event) => day(event.start.getTime()) <= day(at))
+      .filter((event) => day(endOf(event)) >= day(at))
+      .map((event) =>
+        day(event.start.getTime()) < day(at)
+          ? `<li class="events-underway">[${escapeHtml(event.summary)}]</li>`
+          : `<li data-region="event-item"><a data-action="view-event" data-event-id="${event.id}" href="#">${escapeHtml(event.summary)}</a></li>`,
+      );
+    cells.push(
+      `<td class="day" data-day-timestamp="${at / 1000}"><div><ul>${items.join("")}</ul></div></td>`,
+    );
+  }
+  return `<div class="calendarwrapper" data-view="month">
+<table class="calendarmonth calendartable"><tbody><tr>${cells.join("\n")}</tr></tbody></table></div>`;
 }
 
 interface Shown {

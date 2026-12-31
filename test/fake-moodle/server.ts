@@ -78,6 +78,8 @@ export interface FakeMoodle {
   sessionTimeout: number;
   /** How many dates the list of upcoming events shows at once. */
   upcomingLimit: number;
+  /** The id of a date that its month lists but the page of its day lacks. */
+  hiddenFromDays: number;
   /** Change these freely during a test: pages follow. */
   courses: FakeCourse[];
   events: FakeEvent[];
@@ -331,7 +333,15 @@ export async function startFakeMoodle(
         return preferences();
       case "/moodle/calendar/view.php": {
         const { events, courses, upcomingLimit: limit } = fake;
-        const shown = { events, courses, limit, now: fake.now() };
+        const shown = {
+          events:
+            url.searchParams.get("view") === "month"
+              ? events
+              : events.filter(({ id }) => id !== fake.hiddenFromDays),
+          courses,
+          limit,
+          now: fake.now(),
+        };
         return memberPage(
           "Calendar",
           calendarPage(site, url.searchParams, shown),
@@ -589,6 +599,7 @@ form.submit();
     openToVisitors: false,
     sessionTimeout: 0,
     upcomingLimit: 10,
+    hiddenFromDays: 0,
     signInByItself: false,
     signOnCookies: [{ name: "JSESSIONID", path: "/" }],
     courses,

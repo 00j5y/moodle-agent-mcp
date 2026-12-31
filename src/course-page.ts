@@ -326,6 +326,30 @@ export function readCalendarPage(
   return { events, unreadable };
 }
 
+export interface CalendarMonth {
+  /** Each day of the month, with the dates that start on it. */
+  days: { time: number; ids: number[] }[];
+}
+
+/** The month of the calendar: every date of it, but without its times. */
+export function readCalendarMonth(nodes: Nodes): CalendarMonth | null {
+  if (!find(nodes, (element) => hasClass(element, "calendarmonth")))
+    return null;
+  const cells = findAll(
+    nodes,
+    ({ attribs }) => attribs["data-day-timestamp"] !== undefined,
+  );
+  const days = cells.flatMap(({ attribs, children }) => {
+    const time = Number(attribs["data-day-timestamp"]);
+    const ids = findAll(
+      children,
+      (element) => element.attribs["data-event-id"] !== undefined,
+    ).map((element) => Number(element.attribs["data-event-id"]));
+    return time > 0 ? [{ time, ids: ids.filter((id) => id > 0) }] : [];
+  });
+  return days.length > 0 ? { days } : null;
+}
+
 const CLOCK = /(\d{1,2})[:h](\d\d)(?:\s*([ap])\.?\s?m\.?)?/gi;
 const DAY_S = 86_400;
 
