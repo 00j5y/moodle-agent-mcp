@@ -59,5 +59,8 @@ if (action === "store") {
   if (isLocked) stop(0, "Cannot get secret of a locked object");
 } else {
   if (isLocked || existsSync(join(folder, "unreadable"))) stop(1);
+  while (existsSync(join(folder, "asking"))) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   process.stdout.write(entries[name]);
 }

@@ -1,26 +1,36 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
-import { promisify } from "node:util";
+import { isHelper } from "../src/browser.ts";
+import { LIST, listPrograms, programsWith } from "../src/programs.ts";
 import { Home } from "./agent.ts";
 import { desktop, terminal } from "./desktop.ts";
 import {
+  anyPowershell,
   endAll,
   POWERSHELL,
+  PROGRAMS,
+  programsIn,
   running,
   timesOfPowershell,
   withCleanup,
+  withPowershell,
 } from "./system.ts";
 
-test("programs are found by their arguments, until they have ended", async () => {
-  const mark = randomUUID();
+const isWindows = process.platform === "win32";
+
+test("programs are found by their arguments, until they have ended", async (t) => {
+  const mark = `Élève d'été ${randomUUID()}`;
   const waits = "setInterval(() => {}, 1000)";
   const child = spawn(process.execPath, ["-e", waits, mark]);
+  // Left running, it would keep this file from ending.
+  t.after(() => child.kill("SIGKILL"));
   const found = await running(mark);
   assert.deepEqual(
     found.map(({ pid }) => pid),
@@ -29,6 +39,67 @@ test("programs are found by their arguments, until they have ended", async () =>
   assert.ok(found[0]?.arguments.includes("setInterval"));
   await endAll(mark);
   assert.deepEqual(await running(mark), []);
+});
+
+/**
+ * Put before our scripts: a browser of ours, for an account whose name has
+ * accents, and a program that hides its arguments. Windows writes in the letters
+ * of its own country, another PowerShell in those of Western Europe.
+ */
+const TWO_PROGRAMS = `function Get-CimInstance {
+  $name = "$([char]0xC9)l$([char]0xE8)ve $([char]0x141)"
+  [pscustomobject]@{ ProcessId = 12; ParentProcessId = 1; CreationDate = [DateTime]::UtcNow; CommandLine = "C:\\chrome.exe --type=x ""--user-data-dir=C:\\$name\\p""" }
+  [pscustomobject]@{ ProcessId = 13; ParentProcessId = 12; CommandLine = $null }
+}
+${isWindows ? "" : "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(28591)"}
+`;
+
+test("on Windows, accents do not hide a program", withPowershell, async (t) => {
+  const home = new Home();
+  t.after(() => home.remove());
+  const list = async (script: string) =>
+    (await anyPowershell(TWO_PROGRAMS + script, home.env)).stdout;
+  const profile = "C:\\Élève Ł\\p";
+  const command = `C:\\chrome.exe --type=x "--user-data-dir=${profile}"`;
+  assert.deepEqual(programsIn(await list(PROGRAMS)), [
+    { pid: 12, parent: 1, arguments: command },
+    { pid: 13, parent: 12, arguments: "" },
+  ]);
+  const [found, ...others] = programsWith("chrome", await list(LIST));
+  assert.deepEqual([found?.pid, others], [12, []]);
+  const helper = ["C:\\chrome.exe --type="];
+  assert.ok(isHelper(found?.command ?? "", helper, [profile], "win32"));
+});
+
+test("on macOS, accents do not hide a program", async () => {
+  const profile = "/Users/Élève/p";
+  // As `ps` does there: each byte of an accent in letters, without a language.
+  const seen = await listPrograms("darwin", async (command, args) => {
+    const isTold = [command, ...args].join(" ").includes("LC_ALL=en_US.UTF-8");
+    const shown = isTold ? profile : "/Users/M-CM^Il\\M-CM-(ve/p";
+    const stdout = `12 1 /chrome --type=x --user-data-dir=${shown}\n`;
+    return { code: 0, stdout, stderr: "" };
+  });
+  const [found] = programsWith("chrome", seen ?? "");
+  const command = found?.command ?? "";
+  assert.ok(
+    isHelper(command, ["/chrome --type="], [profile], "darwin"),
+    command,
+  );
+});
+
+test("the list of this computer shows a path that has accents", async (t) => {
+  const profile = join(tmpdir(), `Élève d'été ${randomUUID()}`);
+  const args = ["-e", "setInterval(() => {}, 1000)", "--"];
+  const child = spawn(process.execPath, [
+    ...args,
+    `--user-data-dir=${profile}`,
+  ]);
+  t.after(() => child.kill("SIGKILL"));
+  await once(child, "spawn");
+  const list = programsWith("", (await listPrograms()) ?? "");
+  const command = list.find(({ pid }) => pid === child.pid)?.command ?? "";
+  assert.ok(isHelper(command, [process.execPath], [profile]), command);
 });
 
 test("on Windows, a trial leaves out the settings of whoever runs it", (t) => {
@@ -86,8 +157,9 @@ test("a trial with a browser only keeps the choice of the browser", (t) => {
       ...browser,
     });
     const { Path, DISPLAY } = system;
-    const unix = { Path, DISPLAY, ...home.env, ...browser };
-    const { LocalAppData, ...others } = given;
+    const PATH = "/usr/bin";
+    const unix = { Path, DISPLAY, ...home.env, PATH, ...browser };
+    const { LocalAppData, ...others } = { ...given, PATH };
     assert.deepEqual(desktop(home, "darwin", others), { ...unix, TMPDIR });
     assert.deepEqual(desktop(home, "linux", others), {
       ...unix,
@@ -117,50 +189,33 @@ test("a PowerShell that never answers still has its times told", async (t) => {
   assert.match(times, /^PowerShell alone: .*, with the wait: .* \(stopped\)$/);
 });
 
-const isWindows = process.platform === "win32";
-const hasPowershell = (process.env.PATH ?? "")
-  .split(delimiter)
-  .some((folder) => existsSync(join(folder, "pwsh")));
-
 /**
  * Only Windows can run them, but every PowerShell compiles them: a mistake is
  * seen without Windows, in the trials too.
  */
-test("what our scripts add to PowerShell compiles", {
-  skip: !isWindows && !hasPowershell && "needs PowerShell",
-}, async (t) => {
-  const pieces = ["../src/", "./"].flatMap((folder) => {
-    const from = new URL(folder, import.meta.url);
-    return readdirSync(from)
-      .filter((name) => name.endsWith(".ts"))
-      .flatMap((name) =>
-        readFileSync(new URL(name, from), "utf8").match(
-          /^Add-Type -Namespace \w+ -Name \w+ -MemberDefinition '[^']*'/gm,
-        ),
-      )
-      .filter((piece) => piece !== null);
-  });
-  assert.equal(pieces.length, 2, "the keychain, and what freezes a program");
-  const home = new Home();
-  t.after(() => home.remove());
-  const script = ["$ErrorActionPreference = 'Stop'", ...pieces, "'compiled'"];
-  const { stdout } = await promisify(execFile)(
-    isWindows ? POWERSHELL : "pwsh",
-    ["-NoProfile", "-NonInteractive", "-Command", script.join("\n")],
-    {
-      // It keeps files of its own in the folder of the user.
-      env: isWindows
-        ? process.env
-        : {
-            ...home.env,
-            PATH: process.env.PATH,
-            POWERSHELL_TELEMETRY_OPTOUT: "1",
-            DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1",
-          },
-    },
-  );
-  assert.equal(stdout.trim(), "compiled");
-});
+test(
+  "what our scripts add to PowerShell compiles",
+  withPowershell,
+  async (t) => {
+    const pieces = ["../src/", "./"].flatMap((folder) => {
+      const from = new URL(folder, import.meta.url);
+      return readdirSync(from)
+        .filter((name) => name.endsWith(".ts"))
+        .flatMap((name) =>
+          readFileSync(new URL(name, from), "utf8").match(
+            /^Add-Type -Namespace \w+ -Name \w+ -MemberDefinition '[^']*'/gm,
+          ),
+        )
+        .filter((piece) => piece !== null);
+    });
+    assert.equal(pieces.length, 2, "the keychain, and what freezes a program");
+    const home = new Home();
+    t.after(() => home.remove());
+    const script = ["$ErrorActionPreference = 'Stop'", ...pieces, "'compiled'"];
+    const { stdout } = await anyPowershell(script.join("\n"), home.env);
+    assert.equal(stdout.trim(), "compiled");
+  },
+);
 
 test("a failure is not hidden by the cleaning up that fails after it", async () => {
   const reports: string[] = [];

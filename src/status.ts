@@ -1,5 +1,8 @@
+import { existsSync } from "node:fs";
+import { isRunning, readAutostart, readLastPass } from "./autostart-files.ts";
 import type { CalendarLink } from "./calendar-link.ts";
 import type { Connections } from "./connections.ts";
+import { hasServices } from "./destinations.ts";
 import { setAside } from "./engine.ts";
 import type { Messages } from "./messages.ts";
 import { Presentation } from "./presentation.ts";
@@ -7,6 +10,7 @@ import { Problem } from "./problem.ts";
 import { updateCalendar } from "./reading.ts";
 import { AGENTS, readReminderSettings } from "./reminder-settings.ts";
 import type { Settings } from "./settings.ts";
+import { type Owner, systemStartup } from "./startup.ts";
 import { type CalendarState, Store } from "./store.ts";
 import type { TimeZone } from "./timezone.ts";
 
@@ -71,6 +75,7 @@ export async function connectionStatus(
     },
     (error) => [messages.vaultFailing(explain(messages, error))],
   );
+  const startup = autostartStatus(settings, messages, present);
   const calendar = await withCalendar(
     connections,
     settings,
@@ -86,7 +91,57 @@ export async function connectionStatus(
     const text = explain(messages, error);
     return isNotSet(error) ? text : messages.calendarFailing(text);
   });
-  return [calendar, ...(await others)].join("\n");
+  return [calendar, ...(await others), ...(await startup)].join("\n");
+}
+
+/**
+ * What sends reminders without a terminal: whether it runs, since when, and
+ * whether the system starts it again.
+ */
+async function autostartStatus(
+  settings: Settings,
+  messages: Messages,
+  present: Presentation,
+): Promise<string[]> {
+  const { autostartFile: file, settingsFile } = settings;
+  try {
+    const known = readAutostart(file);
+    if (!known) {
+      const { destinations } = readReminderSettings(settingsFile);
+      if (!hasServices(destinations)) return [];
+    }
+    const owner = await systemStartup(settings).owner();
+    if (!known && owner === "none") return [messages.autostartIsOff];
+    // Our file is gone, or was emptied by a stop that did not end.
+    if (known ? !known.id : owner === "ours") {
+      return [messages.autostartHalfOff];
+    }
+    const paths = known ? [known.node, known.program] : [];
+    const gone = paths.find((path) => !existsSync(path));
+    const last = known && readLastPass(file);
+    const { code, detail } = last?.problem ?? {};
+    const state = isRunning(file)
+      ? [messages.autostartRuns, ...again(owner, messages)]
+      : owner === "ours"
+        ? [messages.autostartStopped]
+        : [messages.autostartIdle, ...again(owner, messages)];
+    return [
+      [
+        ...(gone === undefined ? state : [messages.autostartGone(gone)]),
+        ...(last ? [messages.autostartLast(present.date(last.endedAt))] : []),
+        ...(code ? [explain(messages, new Problem(code, detail))] : []),
+      ].join(" "),
+    ];
+  } catch (error) {
+    return [messages.autostartUnknown(explain(messages, error))];
+  }
+}
+
+/** Why it may not start at the next login. */
+function again(owner: Owner | null, messages: Messages): string[] {
+  if (owner === "ours") return [];
+  if (owner === "other") return [messages.autostartElsewhere];
+  return [owner ? messages.autostartForgotten : messages.autostartSilent];
 }
 
 function reminderStatus(
@@ -103,9 +158,7 @@ function reminderStatus(
         const refused = setAside(calendar, reminders, name, now);
         return [
           present.destination(name, store.deliveries.state(name)),
-          ...(refused.length > 0
-            ? [present.refused(name, refused, false)]
-            : []),
+          ...present.refused(name, refused, false),
         ];
       });
     const done = store.deliveries.done(id).size;

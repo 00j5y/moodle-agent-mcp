@@ -344,6 +344,8 @@ test("signing in with a browser", {
           for (const [name, page] of [
             ["path", `./${basename(profile)}`],
             ["text", `about:blank? --type=x --user-data-dir=${profile} y`],
+            // It gives this one to its other programs, as a text or an option.
+            ["option", `--user-agent=x --user-data-dir=${profile} y`],
           ] as const) {
             const folder = join(home.folder, `usual ${name}`);
             const flags = [
@@ -378,9 +380,22 @@ test("signing in with a browser", {
           const [closing] = closingsOf(home);
           assert.ok(closing && !closing.isErased);
           assert.ok(closing.late.includes("another"));
-          const others = (await running(basename(profile))).filter(
-            ({ pid }) => !usual.some((browser) => browser.pid === pid),
+          const everyone = await running("");
+          const parents = new Map(
+            everyone.map(({ pid, parent }) => [pid, parent]),
           );
+          // At most one browser, its other programs, and theirs.
+          const isOfUsual = (pid = 0, steps = 5): boolean =>
+            steps > 0 &&
+            (usual.some((browser) => browser.pid === pid) ||
+              isOfUsual(parents.get(pid), steps - 1));
+          const naming = everyone.filter(({ arguments: given }) =>
+            given.includes(basename(profile)),
+          );
+          assert.ok(
+            naming.some(({ pid }) => parents.get(pid) === usual[2]?.pid),
+          );
+          const others = naming.filter(({ pid }) => !isOfUsual(pid));
           assert.deepEqual(others, [], "those of the window are stopped");
           if (process.platform !== "win32") {
             assert.ok(closing.stopped.length > 0);

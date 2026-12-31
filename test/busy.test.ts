@@ -189,6 +189,26 @@ test("dates in memory do not outlive their link", async () => {
   }
 });
 
+test("an empty vault that cannot be erased is told, and is of use later", async () => {
+  // Long enough for the test to take the vault before the link is saved.
+  const path = "/moodle/calendar/export_execute.php";
+  moodle.addFault({ path, delayMs: 2000, times: 1 });
+  const saving = home.fail(["calendar", "--key-file"], moodle.calendarUrl);
+  while (moodle.requests.length === 0) await sleep(5);
+  hold(home.file("vault.db"));
+  const output = await saving;
+  assert.match(output, BUSY);
+  assert.match(output, /^An empty vault and its encryption key are left/m);
+  assert.doesNotMatch(output, /authtoken/);
+  release();
+  assert.ok(home.file("vault.key"), "it was true");
+
+  await home.run(["calendar", "--key-file"], moodle.calendarUrl);
+  assert.ok(!home.isVaultEmpty());
+  await home.run(["signout"]);
+  assert.ok(!home.file("vault.key"));
+});
+
 /** The server in this process, to choose when its answers are given. */
 async function withServer(
   use: (

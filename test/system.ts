@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
-import { readdirSync, readFileSync, readlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { moduleOfWindows } from "../src/keychain.ts";
 import { LIST } from "../src/programs.ts";
 
 const execute = promisify(execFile);
@@ -39,8 +40,11 @@ function everything(): Promise<Running[]> {
   return process.platform === "win32" ? onWindows() : onUnix();
 }
 
+/** Without a language, `ps` writes other letters in the place of an accent. */
 async function onUnix(): Promise<Running[]> {
-  const list = await ask("ps", ["-Aww", "-o", "pid=,ppid=,command="]);
+  const LC_ALL = process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8";
+  const env = { ...process.env, LC_ALL };
+  const list = await ask("ps", ["-Aww", "-o", "pid=,ppid=,command="], env);
   return list.split("\n").map((line) => {
     const [, pid, parent, given = ""] =
       /^\s*(\d+)\s+(\d+) (.*)$/.exec(line) ?? [];
@@ -48,16 +52,24 @@ async function onUnix(): Promise<Running[]> {
   });
 }
 
+/**
+ * What Windows PowerShell writes to a program has the letters of an older time,
+ * and no accent could be found there: they are written as JSON can.
+ */
+export const PROGRAMS = `${["Microsoft.PowerShell.Utility", "CimCmdlets"].map(moduleOfWindows).join("\n")}
+$list = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CommandLine | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress
+[regex]::Replace($list, '[^ -~]', { param($one) '\\u{0:x4}' -f [int]$one.Value[0] })`;
+
 async function onWindows(): Promise<Running[]> {
+  return programsIn(await powershell(PROGRAMS));
+}
+
+export function programsIn(json: string): Running[] {
   const list: {
     ProcessId: number;
     ParentProcessId: number;
     CommandLine: string | null;
-  }[] = JSON.parse(
-    await powershell(
-      "Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CommandLine | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress",
-    ),
-  );
+  }[] = JSON.parse(json);
   return list.map(({ ProcessId, ParentProcessId, CommandLine }) => ({
     pid: ProcessId,
     parent: ParentProcessId,
@@ -79,6 +91,43 @@ export const POWERSHELL = join(
   process.env.SystemRoot ?? "C:\\Windows",
   "System32\\WindowsPowerShell\\v1.0\\powershell.exe",
 );
+
+const isWindows = process.platform === "win32";
+
+/** For what every PowerShell can run, even that of another system. */
+export const withPowershell = {
+  skip:
+    !isWindows &&
+    !(process.env.PATH ?? "")
+      .split(delimiter)
+      .some((folder) => existsSync(join(folder, "pwsh"))) &&
+    "needs PowerShell",
+};
+
+/** Runs it there, or in the one of Windows. Outside, it writes in this home. */
+export function anyPowershell(
+  script: string,
+  home: NodeJS.ProcessEnv,
+  input = "",
+): Promise<{ stdout: string }> {
+  const given = execute(
+    isWindows ? POWERSHELL : "pwsh",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    {
+      windowsHide: true,
+      env: isWindows
+        ? process.env
+        : {
+            ...home,
+            PATH: process.env.PATH,
+            POWERSHELL_TELEMETRY_OPTOUT: "1",
+            DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1",
+          },
+    },
+  );
+  given.child.stdin?.end(input);
+  return given;
+}
 
 /**
  * How long PowerShell takes to start, then to start and do this, for a program
@@ -123,8 +172,12 @@ function powershell(script: string): Promise<string> {
   return ask(POWERSHELL, args);
 }
 
-async function ask(command: string, args: string[]): Promise<string> {
-  const options = { maxBuffer: 64 * 1024 * 1024, windowsHide: true };
+async function ask(
+  command: string,
+  args: string[],
+  env = process.env,
+): Promise<string> {
+  const options = { env, maxBuffer: 64 * 1024 * 1024, windowsHide: true };
   return (await execute(command, args, options)).stdout;
 }
 

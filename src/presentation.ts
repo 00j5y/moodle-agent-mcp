@@ -180,27 +180,35 @@ export class Presentation {
   }
 
   /** Titles come from Moodle: only for the screen of the user. */
-  refused(name: string, refusals: Refusal[], hasTitles: boolean): string {
+  refused(name: string, refusals: Refusal[], hasTitles: boolean): string[] {
     const text = this.#messages;
-    const which = refusals.slice(0, MAX_REFUSED).map(({ notice }) => {
-      const { event } = notice;
-      const when = this.#period(event);
-      return hasTitles
-        ? `${quote(cleanLine(event.title, MAX_TITLE))} (${when})`
-        : when;
-    });
-    const more = refusals.length - which.length;
-    const reasons = refusals.map(({ problem }) =>
-      text.problems[problem.code](problem.detail),
-    );
+    const say = (group: Refusal[], next: string): string[] => {
+      if (group.length === 0) return [];
+      const which = group.slice(0, MAX_REFUSED).map(({ notice }) => {
+        const { event } = notice;
+        const when = this.#period(event);
+        return hasTitles
+          ? `${quote(cleanLine(event.title, MAX_TITLE))} (${when})`
+          : when;
+      });
+      const more = group.length - which.length;
+      if (more > 0) which.push(text.andMore(more));
+      const reasons = group.map(({ problem }) =>
+        text.problems[problem.code](problem.detail),
+      );
+      const said = text.refused(name, which.join("; "));
+      return [[said, ...new Set(reasons), next].join(" ")];
+    };
     return [
-      text.refused(
-        name,
-        [...which, ...(more > 0 ? [text.andMore(more)] : [])].join("; "),
+      ...say(
+        refusals.filter(({ isLast }) => !isLast),
+        text.refusedNext(name),
       ),
-      ...new Set(reasons),
-      text.refusedNext(name),
-    ].join(" ");
+      ...say(
+        refusals.filter(({ isLast }) => isLast),
+        text.refusedLast(name),
+      ),
+    ];
   }
 
   date(instant: number): string {

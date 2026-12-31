@@ -2,11 +2,17 @@
 const VARIATIONS = /\p{Variation_Selector}/gu;
 /** Invisible or blank, but Unicode does not count the last two as such. */
 const INVISIBLE =
-  /[^\P{C}\n]|\p{Z}|\p{Default_Ignorable_Code_Point}|[\u2800\u{1d159}]/gu;
+  "[^\\P{C}\\n]|[^\\P{Z} ]|\\p{Default_Ignorable_Code_Point}|[\\u2800\\u{1d159}]";
+/** Many at a time: one by one, a long text would keep the server busy. */
+const BLANKS = new RegExp(`(?:${INVISIBLE})(?:${INVISIBLE}| ){0,999}`, "gu");
 
 /** Drops invisible characters, which can hide text from the user. */
 export function visible(text: string): string {
-  return text.replace(VARIATIONS, "").replace(INVISIBLE, " ");
+  return text.replace(VARIATIONS, "").replace(BLANKS, blank);
+}
+
+function blank(characters: string): string {
+  return " ".repeat([...characters].length);
 }
 
 /** A few letters in common prove nothing. */
@@ -23,6 +29,9 @@ export function withoutSecret(text: string, secret: string): string {
   return hidden;
 }
 
+/** Much more than what is ever shown. */
+const LONG = 50_000;
+
 /**
  * For what must stay short, whoever wrote it. What `hide` takes out goes
  * before the text is cut: half a secret would not be recognized any more.
@@ -32,10 +41,17 @@ export function clean(
   maxLength: number,
   hide = (text: string) => text,
 ): string {
-  const characters = [...hide(visible(text).trim())];
+  // The start of a very long text is enough, unless too little of it is seen.
+  if (text.length > LONG) {
+    const start = clean(text.slice(0, LONG), maxLength, hide);
+    if (isCut(start, maxLength)) return start;
+  }
+  const shown = hide(visible(text).trim());
+  // A character takes two places at most.
+  const characters = [...shown.slice(0, 2 * maxLength + 2)];
   return characters.length > maxLength
     ? `${characters.slice(0, maxLength).join("")}…`
-    : characters.join("");
+    : shown;
 }
 
 /** Whether what `clean` gave was cut: its "…" is one too many. */

@@ -33,3 +33,17 @@ timers.setTimeout = (ms, ...rest) => {
   return sleep(10, ...rest);
 };
 syncBuiltinESMExports();`;
+
+/** Loaded before the command: a wait for something else lasts no time. */
+export const HURRIED = `
+import timers from "node:timers/promises";
+import { syncBuiltinESMExports } from "node:module";
+const now = Date.now;
+const sleep = timers.setTimeout;
+let skipped = 0;
+Date.now = () => now() + skipped;
+timers.setTimeout = (ms, ...rest) => {
+  if (ms === 200) skipped += 10_000;
+  return sleep(ms, ...rest);
+};
+syncBuiltinESMExports();`;

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 398" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">
+<title>node dist/cli.js remind --lang fr</title>
+<rect width="760" height="398" rx="12" fill="#0b0b12"/>
+<circle cx="26" cy="24" r="5" fill="#3a3a48"/><circle cx="44" cy="24" r="5" fill="#3a3a48"/><circle cx="62" cy="24" r="5" fill="#3a3a48"/>
+<text x="28" y="66" fill="#8a8a99">$ <tspan fill="#ffffff">node dist/cli.js remind --lang fr</tspan></text>
+<text x="28" y="98" fill="#d7d7e0">3 rappels Moodle</text>
+<text x="28" y="122" fill="#d7d7e0"></text>
+<text x="28" y="146" fill="#c6b2ff">“Compte rendu sur les éclipses à rendre”</text>
+<text x="28" y="170" fill="#d7d7e0">Dans 3 heures · mercredi 30 décembre 2026 à 13:59</text>
+<text x="28" y="194" fill="#d7d7e0"></text>
+<text x="28" y="218" fill="#c6b2ff">“Dissertation sur l'origine des comètes à rendre”</text>
+<text x="28" y="242" fill="#d7d7e0">Dans 2 jours · vendredi 1 janvier 2027 à 10:59</text>
+<text x="28" y="266" fill="#d7d7e0"></text>
+<text x="28" y="290" fill="#c6b2ff">“Test : phases de la Lune, fermeture”</text>
+<text x="28" y="314" fill="#d7d7e0">Dans 7 jours · mercredi 6 janvier 2027 à 08:41</text>
+<text x="28" y="338" fill="#d7d7e0"></text>
+<text x="28" y="362" fill="#d7d7e0">terminal : messages envoyés : 1.</text>
+</svg>

@@ -1,4 +1,4 @@
-import { createInterface } from "node:readline";
+import { createInterface, type Interface } from "node:readline";
 import { Writable } from "node:stream";
 import { Problem } from "./problem.ts";
 
@@ -14,49 +14,133 @@ export interface Question {
   refusal: Problem;
 }
 
-/** From the keyboard without showing it, or from standard input. */
-export async function askSecret(question: string): Promise<string> {
-  const text = process.stdin.isTTY
-    ? await askTerminal(question, false)
-    : await readInput();
-  const secret = text.trim();
-  if (!secret || text.length > MAX_INPUT) throw new Problem("secretMissing");
-  return secret;
+/** Gives one answer. Throws `cancelled` when the user has no more to give. */
+type NextAnswer = (question: string, isShown: boolean) => Promise<string>;
+
+/** Asks the user for what a command needs. */
+export interface Asker {
+  /** Without showing it on the screen. */
+  secret(question: string): Promise<string>;
+  /** Asks again for what is refused, once `explain` has told why. */
+  each(
+    questions: Question[],
+    explain: (refusal: Problem) => void,
+  ): Promise<string[]>;
 }
 
 /**
- * Asks again for what is refused, once `explain` has told why. From standard
- * input, each line answers a question, and a refusal ends it all.
+ * For a command alone: from the keyboard, or from standard input, given whole.
+ * There, each line answers a question, and a refusal ends it all.
  */
-export async function askEach(
+export const alone: Asker = {
+  async secret(question) {
+    return checked(
+      process.stdin.isTTY
+        ? await askTerminal(question, false)
+        : await readInput(),
+    );
+  },
+  async each(questions, explain) {
+    if (process.stdin.isTTY) return askEach(questions, explain, askTerminal);
+    const given = await readInput();
+    checked(given);
+    const lines = given.trimEnd().split(/\r?\n/);
+    if (lines.length > questions.length) throw new Problem("secretMissing");
+    const stop = (refusal: Problem) => {
+      throw refusal;
+    };
+    return askEach(questions, stop, async () => lines.shift() ?? "");
+  },
+};
+
+/** An empty answer is the one that the question shows in capitals. */
+export async function agrees(
+  ask: Asker,
+  text: string,
+  usual: boolean,
+  explain: (refusal: Problem) => void,
+): Promise<boolean> {
+  const accept = (answer: string) =>
+    /^(y|yes|o|oui|n|no|non)?$/i.test(answer) ? answer : null;
+  const refusal = new Problem("badAnswer");
+  const [answer = ""] = await ask.each(
+    [{ text, isShown: true, accept, refusal }],
+    explain,
+  );
+  return answer === "" ? usual : !/^n/i.test(answer);
+}
+
+/** For a command that asks many questions, some of them after a refusal. */
+export class Interview implements Asker {
+  /** How many answers were given. */
+  answers = 0;
+  readonly #lines: Interface | null;
+  readonly #next: NextAnswer;
+
+  constructor() {
+    if (process.stdin.isTTY) {
+      this.#lines = null;
+      this.#next = askTerminal;
+      return;
+    }
+    this.#lines = createInterface({ input: process.stdin });
+    const lines = this.#lines[Symbol.asyncIterator]();
+    this.#next = async (question) => {
+      process.stderr.write(`${question}\n`);
+      const { value, done } = await lines.next();
+      if (done) throw new Problem("cancelled");
+      return value;
+    };
+  }
+
+  async secret(question: string): Promise<string> {
+    return checked(await this.#answer(question, false));
+  }
+
+  each(
+    questions: Question[],
+    explain: (refusal: Problem) => void,
+  ): Promise<string[]> {
+    return askEach(questions, explain, (question, isShown) =>
+      this.#answer(question, isShown),
+    );
+  }
+
+  close(): void {
+    this.#lines?.close();
+  }
+
+  async #answer(question: string, isShown: boolean): Promise<string> {
+    const answer = await this.#next(question, isShown);
+    this.answers++;
+    return answer;
+  }
+}
+
+async function askEach(
   questions: Question[],
   explain: (refusal: Problem) => void,
+  next: NextAnswer,
 ): Promise<string[]> {
-  const given = process.stdin.isTTY ? null : await readInput();
-  const lines = given?.trimEnd().split(/\r?\n/);
-  if (given !== null && (!given.trim() || given.length > MAX_INPUT)) {
-    throw new Problem("secretMissing");
-  }
-  if (lines && lines.length > questions.length) {
-    throw new Problem("secretMissing");
-  }
   const answers: string[] = [];
-  for (const [index, question] of questions.entries()) {
-    const { text, isShown = false, accept, refusal } = question;
+  for (const { text, isShown = false, accept, refusal } of questions) {
     for (;;) {
-      const answer = lines
-        ? (lines[index] ?? "")
-        : await askTerminal(text, isShown);
-      const accepted = accept(answer.trim());
+      const answer = await next(text, isShown);
+      const accepted = answer.length > MAX_INPUT ? null : accept(answer.trim());
       if (accepted !== null) {
         answers.push(accepted);
         break;
       }
-      if (lines) throw refusal;
       explain(refusal);
     }
   }
   return answers;
+}
+
+function checked(text: string): string {
+  const secret = text.trim();
+  if (!secret || text.length > MAX_INPUT) throw new Problem("secretMissing");
+  return secret;
 }
 
 async function readInput(): Promise<string> {

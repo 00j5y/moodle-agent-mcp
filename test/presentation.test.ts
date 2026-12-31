@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CalendarLink } from "../src/calendar-link.ts";
 import type { KnownEvent } from "../src/changes.ts";
+import { clean, withoutSecret } from "../src/cleaning.ts";
 import { messagesFor } from "../src/messages.ts";
 import { Presentation } from "../src/presentation.ts";
 import type { Notice } from "../src/reminders.ts";
@@ -59,6 +60,33 @@ test("no invisible character gets through, and visible ones stay", () => {
     assert.equal(titleOf(text), text);
   }
   assert.equal(titleOf("❤\ufe0f TP"), "❤ TP", "no gap after an emoji");
+});
+
+test("a very long text is cut without waiting", () => {
+  const long = 5_000_000;
+  for (const [part, shown] of [
+    ["a", `${"a".repeat(20)}…`],
+    ["un mot ", "un mot un mot un mot…"],
+    ["🌍", `${"🌍".repeat(20)}…`],
+  ] as const) {
+    const text = part.repeat(long / part.length);
+    // The best of a few times: other programs can slow one down.
+    const times = [1, 2, 3, 4, 5].map(() => {
+      const start = performance.now();
+      assert.equal(clean(text, 20), shown);
+      return performance.now() - start;
+    });
+    assert.ok(Math.min(...times) < 200, `${part}: ${times} ms`);
+  }
+  assert.equal(clean("\u200b".repeat(long), 20), "");
+  assert.equal(clean("\u200b ".repeat(long / 2), 20), "");
+  // What is seen after a lot that is not, and a secret where it is cut.
+  assert.equal(clean(`${"\u200b".repeat(60_000)}end`, 20), "end");
+  const hide = (text: string) => withoutSecret(text, "0123456789abcdef");
+  for (const blanks of [49_980, 49_988, 49_992, 49_999, 50_000]) {
+    const text = `${"\ufe0f".repeat(blanks)}0123456789abcdef ${"b".repeat(9)}`;
+    assert.equal(clean(text, 20, hide), "… bbbbbbbbb", `${blanks}`);
+  }
 });
 
 test("a whole day ends at midnight, even when the clocks change", () => {

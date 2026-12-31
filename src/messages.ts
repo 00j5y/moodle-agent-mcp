@@ -1,4 +1,5 @@
 import type { ChangeKind } from "./changes.ts";
+import type { AgentName } from "./connect.ts";
 import type { Unread } from "./courses.ts";
 import type { ProblemCode } from "./problem.ts";
 import {
@@ -25,6 +26,15 @@ function serviceIn(detail: string, mail: string): string {
   const service = SERVICES[name] ?? mail;
   return code ? `${service} (${code})` : service;
 }
+
+const AGENT_TITLES: Record<string, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+} satisfies Record<Exclude<AgentName, "openbot">, string>;
+
+/** Each on its own line: a path can hold spaces. */
+const listed = (texts: string[], none: string) =>
+  texts.length > 0 ? texts.map((text) => `\n    ${text}`).join("") : ` ${none}`;
 
 const nameIn = (detail: string) => detail.split(" ", 1)[0];
 const serviceNames = SERVICE_NAMES.join(", ");
@@ -242,7 +252,7 @@ const english = (run: Command) => ({
   remindIn: (names: string) => `Destinations: ${names}.`,
   noDestination: "Destinations: none, so there is no reminder.",
   neverChecked: (name: string) =>
-    `${name}: reminders have never been looked for. To send them, leave this running: ${run("watch")}`,
+    `${name}: reminders have never been looked for.${name === "terminal" ? ` To see them, leave this running: ${run("watch")}` : ""}`,
   nothingSent: (name: string) => `${name}: nothing sent yet.`,
   lastSent: (name: string, date: string) => `${name}: last sent on ${date}.`,
   sendingFails: (tries: number, problem: string) =>
@@ -274,6 +284,8 @@ It only reads Moodle. Without a command, it starts the MCP server for an agent.
 
 Usage: ${run("<command>")}
 
+  setup
+      Ask for what follows in order, and save it step by step. Start here.
   calendar
       Set the calendar export link. It is asked for, and stays hidden.
   signin [site]
@@ -302,21 +314,53 @@ Usage: ${run("<command>")}
       Send the reminders that are due, then stop.
   watch
       Stay open, and send each reminder when it is due.
+  autostart on
+      Do the same without a window, each time you log in to this computer.
+      Only for your account, without the rights of an administrator.
+  autostart off
+      Stop it, and remove it from what this computer starts.
+  connect [agent]
+      Show how to connect claude, codex or openbot. With claude or codex, do
+      it too, after a clear yes and a copy of the settings.
   signout
       Erase the link, the session, the key, the dates, the reminders, their
-      settings and their destinations from this computer.
+      settings and their destinations from this computer. Turn autostart off.
 
 [site] is the address of Moodle, like https://moodle.example.org
+On Windows, the commands that this program shows are for PowerShell.
 
-  --key-file   With calendar, signin, key or destination add, on a computer
-               without a keychain: keep the encryption key in a file of your
-               account. It protects less: whoever can read your files can read
-               everything.
+  --key-file   With setup, calendar, signin, key or destination add, on a
+               computer without a keychain: keep the encryption key in a file
+               of your account. It protects less: whoever can read your files
+               can read everything.
   --lang fr    Texts in French.
   --help       This text.
 
 A secret can also come from standard input, never from the command. For a
 destination: one answer on each line, in the order of the questions.`,
+  setupStarts:
+    "moodle-agent-mcp (unofficial) asks for what it needs, step by step. Each finished step is saved. To stop: Ctrl+C. To go on later, or to change something, run this again.",
+  setupDone: `Done. To change something, run this again: ${run("setup")}`,
+  askKeepCalendar: (site: string) =>
+    `Calendar: the link of ${site} is already saved. Keep it? [Y/n] `,
+  askSite: "Address of your Moodle, like https://moodle.example.org: ",
+  howToExport: (page: string) =>
+    `Open this page and sign in as usual: ${page}\nChoose "All events", then "Recent and next 60 days", then "Get calendar URL", and copy the address it gives.`,
+  askKeyFile: "Keep the encryption key in a file of your account? [y/N] ",
+  alreadySaved: (name: string) => `${name}: already saved.`,
+  askConnection:
+    "To read your courses and documents, the connector also has to sign in. Dates and reminders do not need it.\n  1  Sign in, in a window of your browser\n  2  Give a Moodle key, if your institution gives one\n  3  Nothing for now\nYour choice [3]: ",
+  askKeepReminders: "Keep these reminders? [Y/n] ",
+  askBefore: "How long before each deadline? Like 7d 2d 3h, or off: ",
+  askChanges: "Also tell you when a date appears, moves or goes away? [Y/n] ",
+  askQuiet: "When should nothing be sent? Like 22:00 07:00, or off: ",
+  askDestination: (names: string, known: string) =>
+    `Agents show reminders when you open them. To receive them elsewhere too, type a name: ${names}.\n${known && `Already set up: ${known}.\n`}Name, or nothing to go on: `,
+  askTest: "Send an invented reminder there now? [Y/n] ",
+  askAgent: (names: string) =>
+    `To read your deadlines and courses from an agent, connect it. Type its name: ${names}.\nName, or nothing to go on: `,
+  askAutostart:
+    "Send reminders without a window left open, each time you log in to this computer? [Y/n] ",
   askCalendar:
     "Paste the calendar export link, then press Enter. It stays hidden: ",
   askKey: "Paste the Moodle key, then press Enter. It stays hidden: ",
@@ -325,7 +369,7 @@ destination: one answer on each line, in the order of the questions.`,
   whatLeaves: (name: string) =>
     `Each reminder sent to ${serviceIn(name, "the mail server")} holds the title of a deadline, its course and its dates: whoever can read there can read them. Never a document, your Moodle session or your calendar link.`,
   destinationSaved: (name: string) =>
-    `Saved, encrypted. Nothing was sent. To try it: ${run(`destination test ${name}`)}\nReminders leave as long as this stays open: ${run("watch")}`,
+    `Saved, encrypted. Nothing was sent. To try it: ${run(`destination test ${name}`)}\nTo send reminders without a window left open: ${run("autostart on")}`,
   destinationRemoved: (name: string) =>
     `Nothing is sent to ${serviceIn(name, "the mail server")} any more, and what gave access to it is erased from this computer. It can still work elsewhere: if it has no other use, delete it there too.`,
   destinationAbsent: (name: string) =>
@@ -353,6 +397,7 @@ destination: one answer on each line, in the order of the questions.`,
   olderBrowserLeft: (profile: string) =>
     `An earlier sign-in, perhaps still open, left the temporary profile of its browser, which could not be erased. The next sign-in tries again. To do it now, close that browser and delete: ${profile}`,
   keySaved: "Moodle accepts this key. It is saved, encrypted.",
+  emptyVaultLeft: `An empty vault and its encryption key are left on this computer: they could not be erased. There is no secret in them, and the next command that saves one uses them. To erase them: ${run("signout")}`,
   keptInFile: (path: string) =>
     `The encryption key is in a file of your account: ${path}. Whoever can read your files can read everything saved here.`,
   settingsFile: (path: string) => `Settings file: ${path}`,
@@ -362,7 +407,7 @@ destination: one answer on each line, in the order of the questions.`,
     `${name}: messages sent: ${count}.`,
   notSent: (name: string) => `${name}: a message did not leave.`,
   watching: (minutes: number) =>
-    `Reminders are looked for every ${minutes} minutes, as long as this stays open. To stop: Ctrl+C.`,
+    `Reminders are looked for every ${minutes} minutes, as long as this stays open. To stop: Ctrl+C. To do without this window: ${run("autostart on")}`,
   watchBack: "Reminders work again.",
   watchResumed:
     "That problem is over. The next reminder leaves when it is due.",
@@ -371,10 +416,63 @@ destination: one answer on each line, in the order of the questions.`,
   andMore: (count: number) => `and ${count} more`,
   refusedNext: (name: string) =>
     `Each is tried again with its next reminder, or if it changes. To try again before: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
+  refusedLast: (name: string) =>
+    `That was the last reminder planned: there is no other try, unless the deadline changes. To try again: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
   worksAgain: (name: string) => `${name}: reminders work again.`,
   tryAgain: (name: string) =>
     `Once it is repaired, to try again: ${run(`destination test ${name}`)}, then ${run("remind")}.`,
   watchStopped: "Stopped. No reminder is sent any more.",
+  autostartStarts:
+    "Starting the reminders. A first pass is made: up to a minute or so.",
+  autostartEnds:
+    "Stopping the reminders. One that is leaving is not cut: 30 seconds or so at most.",
+  autostartOn: (date: string) =>
+    `Done: reminders leave without a window, and start again each time you log in to this computer. First pass: ${date}. To stop: ${run("autostart off")}`,
+  autostartOff:
+    "Stopped, and removed from what this computer starts. Reminders no longer leave by themselves.",
+  autostartWasOff: "Reminders did not start by themselves: nothing to stop.",
+  autostartNotOurs:
+    "This computer starts the reminders of another installation of this program: they were left as they are. Here, nothing starts by itself any more.",
+  autostartIsOff: `Automatic start: off. To send reminders without a window left open: ${run("autostart on")}`,
+  autostartRuns: "Automatic start: on, and running.",
+  autostartStopped: `Automatic start: on, but not running now. It starts when you log in to this computer. To start it now: ${run("autostart on")}`,
+  autostartIdle: "Automatic start: not running.",
+  autostartForgotten: `This computer does not start it any more when you log in. To repair it: ${run("autostart on")}`,
+  autostartElsewhere: `When you log in, this computer starts the reminders of another installation of this program, not these. To start these instead: ${run("autostart on")}`,
+  autostartSilent:
+    "The system did not answer: no way to know whether it starts when you log in.",
+  autostartGone: (path: string) =>
+    `Automatic start: broken, because this is no longer there: ${path}. To repair it: ${run("autostart on")}`,
+  autostartHalfOff: `Automatic start: stopped, but the system may still know it. To finish: ${run("autostart off")}`,
+  autostartLast: (date: string) => `Its last pass: ${date}.`,
+  autostartUnknown: (problem: string) =>
+    `Automatic start: state unknown. ${problem}`,
+  inCache:
+    "npx runs this program from a folder that npm can empty at any time: what starts it from there would then stop working. Get it in a folder that you will keep, as its README explains, and run this again from there.",
+  connectWith: (name: string, command: string) =>
+    `${AGENT_TITLES[name]}, in ${process.platform === "win32" ? "PowerShell" : "a terminal"}:\n  ${command}`,
+  connectOpenBot: (
+    name: string,
+    command: string,
+    args: string[],
+    variables: string[],
+  ) =>
+    `OpenBot, on the computer that runs it: Marketplace > Apps, then add an MCP server started by a command.\n  Name: ${name}\n  Command: ${command}\n  Arguments:${listed(args, "none")}\n  Variables:${listed(variables, "none")}`,
+  connectOne: (names: string) =>
+    `To connect one: ${run("connect <name>")}, with ${names}.`,
+  alreadyConnected: (name: string) =>
+    `${AGENT_TITLES[name]} is already connected.`,
+  runItYourself: (name: string) =>
+    `Its program was not found from here, so nothing was changed. Run this command yourself where ${AGENT_TITLES[name]} works.`,
+  askConnect: (file: string) =>
+    `Run it now? It adds one entry to this file, and a copy is made first: ${file} [y/N] `,
+  notConnected: "Nothing was changed.",
+  connectedTo: (name: string) =>
+    `${AGENT_TITLES[name]} is connected. Open a new conversation and ask for your next deadlines.`,
+  copyKept: (copy: string) =>
+    `The settings as they were are here. They can hold secrets of the agent: delete this copy once all is well. ${copy}`,
+  agentsLeft: (commands: string) =>
+    `An agent that was connected still has its entry. To remove it:\n${commands}\nIn OpenBot: Marketplace > Apps. If a copy of their settings was made here, its name holds "before-moodle-agent-mcp": delete it too.`,
   signedOut:
     "Erased from this computer: the calendar link, the session, the Moodle key, the known dates, the reminders, their settings and their destinations. Nothing was sent to Moodle: the session can stay valid there until it expires. What gave access to a destination can still work too: delete it there. If an agent's settings hold MOODLE_AGENT_CALENDAR_URL, remove it there too.",
   keyLeft:
@@ -382,7 +480,7 @@ destination: one answer on each line, in the order of the questions.`,
 
   problems: {
     notConfigured: () =>
-      `Not configured: no Moodle site is set up yet. The user must run this in a terminal, and never give the link here: ${run("calendar")}`,
+      `Not configured: no Moodle site is set up yet. The user must run this in a terminal, and never give the link here: ${run("setup")}`,
     calendarNotSet: () =>
       `Moodle calendar: not set. The user must run this in a terminal, and never give the link here: ${run("calendar")}`,
     badLink: () =>
@@ -413,6 +511,8 @@ destination: one answer on each line, in the order of the questions.`,
       `Other users of this computer can open the local data file, and the system refused to change that. Nothing was written to it. Give access to your user account only, or move it elsewhere: ${path}`,
     storeUnavailable: (path) =>
       `The local data file cannot be used. Check the free space and the access rights: ${path}`,
+    tooManyFiles: () =>
+      "Too many files are open on this computer, so the local data file could not be opened. Nothing was lost. Try again in a moment.",
     storeBusy: () =>
       "Another moodle-agent-mcp command is using the data. Try again in a moment. If this lasts, finish that command.",
     interrupted: () =>
@@ -475,6 +575,11 @@ destination: one answer on each line, in the order of the questions.`,
     cancelled: () => "Cancelled. Nothing was saved.",
     signedOutMeanwhile: () =>
       `Not signed in: another command erased or replaced the session while the browser was closing. To sign in again: ${run("signin")}`,
+    savedNotChecked: (cause) =>
+      `The session was saved, encrypted, but it could not be checked once the browser was closed. To know where it stands: ${run("status")}. The cause: ${cause}`,
+    setupStopped: () =>
+      `Stopped. The finished steps are saved, and nothing of the one that was cut. To go on: ${run("setup")}`,
+    badAnswer: () => "This answer was not understood.",
     badUsage: () => `This command was not understood. See: ${run("--help")}`,
     secretInArguments: () =>
       "Nothing was done. A link, a key or another secret must not be typed in the command: the terminal keeps it, and other programs can read it. Run the command without it, it will be asked for. If it was a real one, change it where it comes from.",
@@ -544,6 +649,27 @@ destination: one answer on each line, in the order of the questions.`,
       `${serviceIn(detail, "The mail server")} could not prove who it is, so nothing was sent. Check the date and the time of this computer. If they are right, the network may inspect what goes through it, as in some schools and companies: try from another network.`,
     serviceRedirected: (detail) =>
       `${serviceIn(detail, "The mail server")} asked to send the message to another address, which was not done.`,
+
+    unknownAgent: () =>
+      "This agent is not known here. Those to connect are: claude, codex, openbot. Others need the command and the arguments that OpenBot takes.",
+    agentHasAnother: (detail) =>
+      `${AGENT_TITLES[nameIn(detail) ?? ""]} already has a server named "moodle", with other settings. Nothing was changed. To replace it, remove it first, then run this again: ${detail.slice(detail.indexOf(" ") + 1)}`,
+    agentRefused: (name) =>
+      `${AGENT_TITLES[name]} did not do what was asked. Run its command yourself to see why.`,
+    agentUnreadable: (path) =>
+      `The settings of this agent cannot be read, so nothing was changed: ${path}`,
+    nothingToStart: () =>
+      `There is nowhere to send reminders yet, so nothing was started: agents show them by themselves. To add a destination: ${run("destination add discord")}, for instance.`,
+    autostartMissing: () =>
+      `${process.platform === "linux" ? "This computer starts nothing for your account: that takes a session with systemd" : "The system did not let anything start for your account: run this from a session opened on the screen of this computer"}. Nothing was changed. Leave this open instead: ${run("watch")}`,
+    autostartRefused: (detail) =>
+      `The system refused to change what it starts (${detail}). To see where things are: ${run("status")}`,
+    autostartFailed: () =>
+      `The system accepted, but nothing started: it was turned off again. To see what is wrong: ${run("remind")}`,
+    autostartBusy: () =>
+      `Another window is already turning it on, so nothing was changed. To see where things are: ${run("status")}`,
+    autostartUnsure: () =>
+      `The system did not answer: it may still start this program when you log in, to send nothing any more. To be sure, run this from a session opened on the screen of this computer: ${run("autostart off")}`,
   } as Record<ProblemCode, (detail: string) => string>,
 });
 
@@ -707,7 +833,7 @@ const french = (run: Command): Messages => ({
   remindIn: (names) => `Destinations : ${names}.`,
   noDestination: "Destinations : aucune, donc aucun rappel.",
   neverChecked: (name) =>
-    `${name} : aucun rappel n'a encore été cherché. Pour les envoyer, laisser ceci ouvert : ${run("watch")}`,
+    `${name} : aucun rappel n'a encore été cherché.${name === "terminal" ? ` Pour les voir, laisser ceci ouvert : ${run("watch")}` : ""}`,
   nothingSent: (name) => `${name} : rien d'envoyé pour l'instant.`,
   lastSent: (name, date) => `${name} : dernier envoi le ${date}.`,
   sendingFails: (tries, problem) => `Échecs de suite : ${tries}. ${problem}`,
@@ -736,6 +862,9 @@ Il ne fait que lire Moodle. Sans commande, il démarre le serveur MCP d'un agent
 
 Utilisation : ${run("<commande>")}
 
+  setup
+      Demander dans l'ordre ce qui suit, et l'enregistrer étape par étape.
+      Commencer ici.
   calendar
       Régler le lien d'export du calendrier. Il est demandé, et reste masqué.
   signin [site]
@@ -764,21 +893,56 @@ Utilisation : ${run("<commande>")}
       Envoyer les rappels du moment, puis s'arrêter.
   watch
       Rester ouvert, et envoyer chaque rappel à son heure.
+  autostart on
+      Faire de même sans fenêtre, à chaque ouverture de votre session sur cet
+      ordinateur. Pour votre compte seul, sans droits d'administrateur.
+  autostart off
+      L'arrêter, et l'enlever de ce que cet ordinateur démarre.
+  connect [agent]
+      Montrer comment relier claude, codex ou openbot. Avec claude ou codex,
+      le faire aussi, après un oui clair et une copie des réglages.
   signout
       Effacer de cet ordinateur le lien, la session, la clé, les dates, les
-      rappels, leurs réglages et leurs destinations.
+      rappels, leurs réglages et leurs destinations. Arrêter autostart.
 
 [site] est l'adresse de Moodle, comme https://moodle.example.org
+Sous Windows, les commandes que ce programme affiche sont pour PowerShell.
 
-  --key-file   Avec calendar, signin, key ou destination add, sur un ordinateur
-               sans trousseau : garder la clé de chiffrement dans un fichier du
-               compte. Cela protège moins : qui peut lire vos fichiers peut
-               tout lire.
+  --key-file   Avec setup, calendar, signin, key ou destination add, sur un
+               ordinateur sans trousseau : garder la clé de chiffrement dans un
+               fichier du compte. Cela protège moins : qui peut lire vos
+               fichiers peut tout lire.
   --lang fr    Textes en français.
   --help       Ce texte.
 
 Un secret peut aussi venir de l'entrée standard, jamais de la commande. Pour une
 destination : une réponse par ligne, dans l'ordre des questions.`,
+  setupStarts:
+    "moodle-agent-mcp (non officiel) demande ce qu'il lui faut, étape par étape. Chaque étape finie est enregistrée. Pour arrêter : Ctrl+C. Pour reprendre plus tard, ou changer quelque chose, relancer cette commande.",
+  setupDone: `Terminé. Pour changer quelque chose, relancer : ${run("setup")}`,
+  askKeepCalendar: (site) =>
+    `Calendrier : le lien de ${site} est déjà enregistré. Le garder ? [O/n] `,
+  askSite: "Adresse de votre Moodle, comme https://moodle.example.org : ",
+  howToExport: (page) =>
+    `Ouvrir cette page et s'y connecter comme d'habitude : ${page}\nChoisir « Tous les événements », puis « Les 60 prochains jours », puis « URL du calendrier », et copier l'adresse donnée.`,
+  askKeyFile:
+    "Garder la clé de chiffrement dans un fichier de votre compte ? [o/N] ",
+  alreadySaved: (name) => `${name} : déjà enregistrée.`,
+  askConnection:
+    "Pour lire vos cours et documents, le connecteur doit aussi se connecter. Les dates et les rappels n'en ont pas besoin.\n  1  Se connecter, dans une fenêtre de votre navigateur\n  2  Donner une clé Moodle, si l'établissement en donne\n  3  Rien pour l'instant\nVotre choix [3] : ",
+  askKeepReminders: "Garder ces rappels ? [O/n] ",
+  askBefore:
+    "Combien de temps avant chaque échéance ? Comme 7d 2d 3h, ou off : ",
+  askChanges:
+    "Prévenir aussi quand une date apparaît, bouge ou disparaît ? [O/n] ",
+  askQuiet: "Quand ne rien envoyer ? Comme 22:00 07:00, ou off : ",
+  askDestination: (names, known) =>
+    `Les agents affichent les rappels à leur ouverture. Pour les recevoir aussi ailleurs, taper un nom : ${names}.\n${known && `Déjà réglé : ${known}.\n`}Nom, ou rien pour continuer : `,
+  askTest: "Y envoyer un rappel inventé maintenant ? [O/n] ",
+  askAgent: (names) =>
+    `Pour lire vos échéances et vos cours depuis un agent, le relier. Taper son nom : ${names}.\nNom, ou rien pour continuer : `,
+  askAutostart:
+    "Envoyer les rappels sans fenêtre ouverte, à chaque ouverture de votre session sur cet ordinateur ? [O/n] ",
   askCalendar:
     "Coller le lien d'export du calendrier, puis Entrée. Il reste masqué : ",
   askKey: "Coller la clé Moodle, puis Entrée. Elle reste masquée : ",
@@ -787,7 +951,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   whatLeaves: (name) =>
     `Chaque rappel envoyé par ${serviceIn(name, "mail")} contient le titre d'une échéance, son cours et ses dates : qui peut lire là-bas peut les lire. Jamais un document, votre session Moodle ou le lien de votre calendrier.`,
   destinationSaved: (name) =>
-    `Enregistré, chiffré. Rien n'a été envoyé. Pour essayer : ${run(`destination test ${name}`)}\nLes rappels partent tant que ceci reste ouvert : ${run("watch")}`,
+    `Enregistré, chiffré. Rien n'a été envoyé. Pour essayer : ${run(`destination test ${name}`)}\nPour envoyer les rappels sans fenêtre ouverte : ${run("autostart on")}`,
   destinationRemoved: (name) =>
     `Plus rien n'est envoyé par ${serviceIn(name, "mail")}, et ce qui y donnait accès est effacé de cet ordinateur. Cela peut encore fonctionner ailleurs : si rien d'autre ne s'en sert, le supprimer là-bas aussi.`,
   destinationAbsent: (name) =>
@@ -815,6 +979,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   olderBrowserLeft: (profile) =>
     `Une connexion précédente, peut-être encore ouverte, a laissé le profil temporaire de son navigateur, qui n'a pas pu être effacé. La prochaine connexion essaiera de nouveau. Pour le faire maintenant, fermer ce navigateur et supprimer : ${profile}`,
   keySaved: "Moodle accepte cette clé. Elle est enregistrée, chiffrée.",
+  emptyVaultLeft: `Un coffre vide et sa clé de chiffrement restent sur cet ordinateur : ils n'ont pas pu être effacés. Ils ne contiennent aucun secret, et la prochaine commande qui en enregistre un s'en sert. Pour les effacer : ${run("signout")}`,
   keptInFile: (path) =>
     `La clé de chiffrement est dans un fichier du compte : ${path}. Qui peut lire vos fichiers peut lire tout ce qui est enregistré ici.`,
   settingsFile: (path) => `Fichier de réglages : ${path}`,
@@ -823,7 +988,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   messagesSent: (name, count) => `${name} : messages envoyés : ${count}.`,
   notSent: (name) => `${name} : un message n'est pas parti.`,
   watching: (minutes) =>
-    `Les rappels sont cherchés toutes les ${minutes} minutes, tant que ceci reste ouvert. Pour arrêter : Ctrl+C.`,
+    `Les rappels sont cherchés toutes les ${minutes} minutes, tant que ceci reste ouvert. Pour arrêter : Ctrl+C. Pour se passer de cette fenêtre : ${run("autostart on")}`,
   watchBack: "Les rappels fonctionnent de nouveau.",
   watchResumed:
     "Ce problème est terminé. Le prochain rappel partira le moment venu.",
@@ -832,10 +997,58 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
   andMore: (count) => `et ${count} de plus`,
   refusedNext: (name) =>
     `Chaque échéance est réessayée à son prochain rappel, ou si elle change. Pour réessayer avant : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,
+  refusedLast: (name) =>
+    `C'était le dernier rappel prévu : pas d'autre essai, sauf si l'échéance change. Pour réessayer : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,
   worksAgain: (name) => `${name} : les rappels fonctionnent de nouveau.`,
   tryAgain: (name) =>
     `Une fois la panne réparée, pour réessayer : ${run(`destination test ${name}`)}, puis ${run("remind")}.`,
   watchStopped: "Arrêté. Plus aucun rappel n'est envoyé.",
+  autostartStarts:
+    "Démarrage des rappels. Un premier passage a lieu : une minute environ au plus.",
+  autostartEnds:
+    "Arrêt des rappels. Celui qui part n'est pas coupé : 30 secondes environ au plus.",
+  autostartOn: (date) =>
+    `Terminé : les rappels partent sans fenêtre, et redémarrent à chaque ouverture de votre session sur cet ordinateur. Premier passage : ${date}. Pour arrêter : ${run("autostart off")}`,
+  autostartOff:
+    "Arrêté, et enlevé de ce que cet ordinateur démarre. Les rappels ne partent plus tout seuls.",
+  autostartWasOff:
+    "Les rappels ne démarraient pas tout seuls : rien à arrêter.",
+  autostartNotOurs:
+    "Cet ordinateur démarre les rappels d'une autre installation de ce programme : ils n'ont pas été touchés. Ici, plus rien ne démarre tout seul.",
+  autostartIsOff: `Démarrage automatique : désactivé. Pour envoyer les rappels sans fenêtre ouverte : ${run("autostart on")}`,
+  autostartRuns: "Démarrage automatique : activé, et en marche.",
+  autostartStopped: `Démarrage automatique : activé, mais pas en marche. Il démarre à l'ouverture de votre session sur cet ordinateur. Pour le démarrer maintenant : ${run("autostart on")}`,
+  autostartIdle: "Démarrage automatique : pas en marche.",
+  autostartForgotten: `Cet ordinateur ne le démarre plus à l'ouverture de votre session. Pour réparer : ${run("autostart on")}`,
+  autostartElsewhere: `À l'ouverture de votre session, cet ordinateur démarre les rappels d'une autre installation de ce programme, pas ceux-ci. Pour démarrer ceux-ci à la place : ${run("autostart on")}`,
+  autostartSilent:
+    "Le système n'a pas répondu : impossible de savoir s'il démarre à l'ouverture de votre session.",
+  autostartGone: (path) =>
+    `Démarrage automatique : en panne, car ceci n'est plus là : ${path}. Pour réparer : ${run("autostart on")}`,
+  autostartHalfOff: `Démarrage automatique : arrêté, mais le système le connaît peut-être encore. Pour finir : ${run("autostart off")}`,
+  autostartLast: (date) => `Son dernier passage : ${date}.`,
+  autostartUnknown: (problem) =>
+    `Démarrage automatique : état inconnu. ${problem}`,
+  inCache:
+    "npx lance ce programme depuis un dossier que npm peut vider à tout moment : ce qui le démarre de là ne marcherait plus. L'installer dans un dossier que vous garderez, comme l'explique son README, puis relancer ceci de là.",
+  connectWith: (name, command) =>
+    `${AGENT_TITLES[name]}, dans ${process.platform === "win32" ? "PowerShell" : "un terminal"} :\n  ${command}`,
+  connectOpenBot: (name, command, args, variables) =>
+    `OpenBot, sur l'ordinateur qui le fait tourner : Marketplace > Apps, puis ajouter un serveur MCP démarré par une commande.\n  Nom : ${name}\n  Commande : ${command}\n  Arguments :${listed(args, "aucun")}\n  Variables :${listed(variables, "aucune")}`,
+  connectOne: (names) =>
+    `Pour en relier un : ${run("connect <nom>")}, avec ${names}.`,
+  alreadyConnected: (name) => `${AGENT_TITLES[name]} est déjà relié.`,
+  runItYourself: (name) =>
+    `Son programme n'a pas été trouvé d'ici : rien n'a été changé. Lancer cette commande vous-même là où ${AGENT_TITLES[name]} fonctionne.`,
+  askConnect: (file) =>
+    `La lancer maintenant ? Elle ajoute une entrée à ce fichier, copié d'abord : ${file} [o/N] `,
+  notConnected: "Rien n'a été changé.",
+  connectedTo: (name) =>
+    `${AGENT_TITLES[name]} est relié. Ouvrir une nouvelle conversation et demander vos prochaines échéances.`,
+  copyKept: (copy) =>
+    `Les réglages d'avant sont ici. Ils peuvent contenir des secrets de l'agent : supprimer cette copie une fois que tout va bien. ${copy}`,
+  agentsLeft: (commands) =>
+    `Un agent qui était relié garde son entrée. Pour l'enlever :\n${commands}\nDans OpenBot : Marketplace > Apps. Si une copie de leurs réglages a été faite ici, son nom contient « before-moodle-agent-mcp » : la supprimer aussi.`,
   signedOut:
     "Effacés de cet ordinateur : le lien du calendrier, la session, la clé Moodle, les dates connues, les rappels, leurs réglages et leurs destinations. Rien n'a été envoyé à Moodle : la session peut y rester valable jusqu'à son expiration. Ce qui donnait accès à une destination peut fonctionner encore : le supprimer là-bas. Si les réglages d'un agent contiennent MOODLE_AGENT_CALENDAR_URL, l'enlever là aussi.",
   keyLeft:
@@ -843,7 +1056,7 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
 
   problems: {
     notConfigured: () =>
-      `Non configuré : aucun site Moodle n'est encore réglé. L'utilisateur doit lancer ceci dans un terminal, sans jamais donner le lien ici : ${run("calendar")}`,
+      `Non configuré : aucun site Moodle n'est encore réglé. L'utilisateur doit lancer ceci dans un terminal, sans jamais donner le lien ici : ${run("setup")}`,
     calendarNotSet: () =>
       `Calendrier Moodle : non réglé. L'utilisateur doit lancer ceci dans un terminal, sans jamais donner le lien ici : ${run("calendar")}`,
     badLink: () =>
@@ -875,6 +1088,8 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
       `D'autres utilisateurs de cet ordinateur peuvent ouvrir le fichier de données local, et le système a refusé de changer cela. Rien n'y a été écrit. Réserver l'accès à son propre compte, ou le déplacer ailleurs : ${path}`,
     storeUnavailable: (path) =>
       `Le fichier de données local est inutilisable. Vérifier la place libre et les droits d'accès : ${path}`,
+    tooManyFiles: () =>
+      "Trop de fichiers sont ouverts sur cet ordinateur : le fichier de données local n'a pas pu être ouvert. Rien n'est perdu. Réessayer dans un moment.",
     storeBusy: () =>
       "Une autre commande moodle-agent-mcp utilise les données. Réessayer dans un instant. Si cela dure, terminer cette commande.",
     interrupted: () =>
@@ -937,6 +1152,11 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
     cancelled: () => "Annulé. Rien n'a été enregistré.",
     signedOutMeanwhile: () =>
       `Pas de connexion : une autre commande a effacé ou remplacé la session pendant la fermeture du navigateur. Pour se connecter de nouveau : ${run("signin")}`,
+    savedNotChecked: (cause) =>
+      `La session a été enregistrée, chiffrée, mais elle n'a pas pu être vérifiée après la fermeture du navigateur. Pour savoir où elle en est : ${run("status")}. La cause : ${cause}`,
+    setupStopped: () =>
+      `Arrêté. Les étapes finies sont enregistrées, et rien de celle qui a été coupée. Pour reprendre : ${run("setup")}`,
+    badAnswer: () => "Cette réponse n'a pas été comprise.",
     badUsage: () => `Commande non comprise. Voir : ${run("--help")}`,
     secretInArguments: () =>
       "Rien n'a été fait. Un lien, une clé ou un autre secret ne doit pas être écrit dans la commande : le terminal le garde, et d'autres programmes peuvent le lire. Lancer la commande sans lui, il sera demandé. S'il était vrai, le changer là d'où il vient.",
@@ -1006,6 +1226,27 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
       `${serviceIn(detail, "Le serveur de mail")} n'a pas pu prouver son identité : rien n'a été envoyé. Vérifier la date et l'heure de cet ordinateur. Si elles sont justes, le réseau inspecte peut-être ce qui passe, comme dans certaines écoles et entreprises : essayer depuis un autre réseau.`,
     serviceRedirected: (detail) =>
       `${serviceIn(detail, "Le serveur de mail")} a demandé d'envoyer le message à une autre adresse, ce qui n'a pas été fait.`,
+
+    unknownAgent: () =>
+      "Cet agent n'est pas connu ici. Ceux à relier sont : claude, codex, openbot. Les autres ont besoin de la commande et des arguments donnés pour OpenBot.",
+    agentHasAnother: (detail) =>
+      `${AGENT_TITLES[nameIn(detail) ?? ""]} a déjà un serveur nommé « moodle », avec d'autres réglages. Rien n'a été changé. Pour le remplacer, l'enlever d'abord, puis relancer ceci : ${detail.slice(detail.indexOf(" ") + 1)}`,
+    agentRefused: (name) =>
+      `${AGENT_TITLES[name]} n'a pas fait ce qui était demandé. Lancer sa commande vous-même pour voir pourquoi.`,
+    agentUnreadable: (path) =>
+      `Les réglages de cet agent sont illisibles : rien n'a été changé. Fichier : ${path}`,
+    nothingToStart: () =>
+      `Il n'y a encore nulle part où envoyer les rappels : rien n'a été démarré. Les agents les affichent eux-mêmes. Pour ajouter une destination : ${run("destination add discord")}, par exemple.`,
+    autostartMissing: () =>
+      `${process.platform === "linux" ? "Cet ordinateur ne démarre rien pour votre compte : il faut une session avec systemd" : "Le système n'a rien laissé démarrer pour votre compte : lancer ceci depuis une session ouverte sur l'écran de cet ordinateur"}. Rien n'a été changé. À la place, laisser ceci ouvert : ${run("watch")}`,
+    autostartRefused: (detail) =>
+      `Le système a refusé de changer ce qu'il démarre (${detail}). Pour voir où en sont les choses : ${run("status")}`,
+    autostartFailed: () =>
+      `Le système a accepté, mais rien n'a démarré : tout a été désactivé. Pour voir ce qui ne va pas : ${run("remind")}`,
+    autostartBusy: () =>
+      `Une autre fenêtre est déjà en train de l'activer : rien n'a été changé. Pour voir où en sont les choses : ${run("status")}`,
+    autostartUnsure: () =>
+      `Le système n'a pas répondu : il démarre peut-être encore ce programme à l'ouverture de votre session, sans plus rien envoyer. Pour en être sûr, lancer ceci depuis une session ouverte sur l'écran de cet ordinateur : ${run("autostart off")}`,
   },
 });
 

@@ -29,6 +29,9 @@ export class Home {
     APPDATA: join(this.folder, "settings"),
     XDG_CONFIG_HOME: join(this.folder, "settings"),
     NODE_COMPILE_CACHE: compiled,
+    // Without one, Linux looks for programs in its usual folders: the keyring
+    // and the systemd found there would be those of whoever runs the tests.
+    ...(process.platform === "linux" && { PATH: "/nowhere" }),
   };
 
   /** Runs a command that must work. Returns what it says. */

@@ -14,6 +14,13 @@ export const POWERSHELL = join(
   "System32\\WindowsPowerShell\\v1.0\\powershell.exe",
 );
 
+/**
+ * Each script names the modules of its commands: otherwise PowerShell may read
+ * all of them to find one, which takes half a minute on a computer with many.
+ */
+export const moduleOfWindows = (name: string) =>
+  `Import-Module "$PSHOME\\Modules\\${name}" -ErrorAction SilentlyContinue`;
+
 /** Where the key of the vault is kept, apart from the vault. */
 export interface KeyPlace {
   /** Null when there is no key. */
@@ -116,11 +123,9 @@ function windowsCredentials(account: string, run: Run): KeyPlace {
 
 /**
  * Windows has no command that gives a secret back from its Credential Manager:
- * this calls the system functions. Kept to the C# that Windows ships with. The
- * module of Add-Type is named: otherwise PowerShell may read all of them to find
- * it, which is long on a computer with many.
+ * this calls the system functions. Kept to the C# that Windows ships with.
  */
-export const CREDENTIALS_SCRIPT = `Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Utility" -ErrorAction SilentlyContinue
+export const CREDENTIALS_SCRIPT = `${moduleOfWindows("Microsoft.PowerShell.Utility")}
 $ErrorActionPreference = 'Stop'
 Add-Type -Namespace Vault -Name Entry -MemberDefinition '
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { afterEach, beforeEach, test } from "node:test";
 import { messagesFor } from "../src/messages.ts";
 import { explain } from "../src/status.ts";
-import { Agent, cli, Home } from "./agent.ts";
+import { Agent, Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
+import { inTerminal, needsTerminal } from "./terminal.ts";
 
 const CALENDAR = "/moodle/calendar/export_execute.php";
 
@@ -36,12 +36,32 @@ test("explains the commands in both languages", async () => {
   assert.match(english, /your AI agents/);
   assert.match(french, /tes agents IA|vos agents IA/);
   const names =
-    /^ {2}(calendar|signin \[site\]|key \[site\]|status|signout)$/gm;
+    /^ {2}(setup|calendar|signin \[site\]|key \[site\]|status|autostart on|autostart off|connect \[agent\]|signout)$/gm;
   for (const text of [english, french]) {
-    assert.equal(text.match(names)?.length, 5);
+    assert.equal(text.match(names)?.length, 9);
     assert.match(text, /--key-file/);
   }
   assert.deepEqual(home.files(), [], "nothing is written");
+});
+
+test("an old Node.js gets a clear sentence, and nothing is written", async () => {
+  // The modules of an old one cannot be imitated: only its number is.
+  const as = (version: string) => ({
+    NODE_OPTIONS: `--import=data:text/javascript,Object.defineProperty(process,'versions',{value:{node:'${version}'}})`,
+  });
+  for (const version of ["18.20.8", "20.19.0", "22.17.1"]) {
+    for (const args of [[], ["calendar", "--key-file"], ["--help"]]) {
+      const output = await home.fail(args, moodle.calendarUrl, as(version));
+      assert.match(output, /needs Node\.js 22\.18 or newer/);
+      assert.match(output, /a besoin de Node\.js 22\.18 ou plus récent/);
+      assert.equal(output.split(version).length, 3, output);
+    }
+  }
+  assert.deepEqual(home.files(), []);
+  assert.deepEqual(moodle.requests, []);
+  for (const version of ["22.18.0", "24.0.0"]) {
+    assert.match(await home.run(["--help"], "", as(version)), /your AI agents/);
+  }
 });
 
 test("a command that is not understood does nothing", async () => {
@@ -51,6 +71,11 @@ test("a command that is not understood does nothing", async () => {
     ["status", "now"],
     ["signout", "now"],
     ["signin", "https://moodle.example.org", "more"],
+    ["autostart"],
+    ["autostart", "maybe"],
+    ["autostart", "off", "now"],
+    ["autostart", "run"],
+    ["connect", "claude", "codex"],
     ["--unknown"],
     ["calendar", "--key-file=yes"],
   ]) {
@@ -170,34 +195,14 @@ test("no tool asks for a secret, or can receive one", async () => {
   }
 });
 
-/** Types in a real terminal, that `script` makes. */
-async function inTerminal(args: string[], typed: string): Promise<string> {
-  const command = [process.execPath, cli, ...args]
-    .map((arg) => `'${arg}'`)
-    .join(" ");
-  const child = execFile("script", ["-qec", command, "/dev/null"], {
-    env: { ...home.env, PATH: process.env.PATH },
-  });
-  let screen = "";
-  let answered = false;
-  child.stdout?.on("data", (text) => {
-    screen += text;
-    if (answered || !screen.includes("stays hidden: ")) return;
-    answered = true;
-    child.stdin?.write(typed);
-  });
-  await new Promise((done) => child.on("close", done));
-  return screen;
-}
-
-test("a secret typed in a terminal is not shown", {
-  skip: process.platform !== "linux" && "needs the `script` command of Linux",
-}, async () => {
-  const cancelled = await inTerminal(["calendar", "--key-file"], "abc\x03");
+test("a secret typed in a terminal is not shown", needsTerminal, async () => {
+  const command = ["calendar", "--key-file"];
+  const type = (typed: string) =>
+    inTerminal(home, command, ["stays hidden: ", typed]);
+  const cancelled = await type("abc\x03");
   assert.match(cancelled, /Cancelled\. Nothing was saved/);
   assert.equal(home.file("vault.key"), "");
-  const typed = `${moodle.calendarUrl}\r`;
-  const screen = await inTerminal(["calendar", "--key-file"], typed);
+  const screen = await type(`${moodle.calendarUrl}\r`);
   assert.match(screen, /Paste the calendar.*3 dates read/s);
   assert.deepEqual(leaked([...moodle.secrets, "authtoken"], screen), []);
 });
@@ -223,11 +228,17 @@ test("every command the texts give exists", () => {
     assert.deepEqual([...new Set(given)].sort(), [
       "--help",
       language === "en" ? "<command>" : "<commande>",
+      "autostart off",
       "calendar",
+      "destination add discord",
       "destination add mail",
       "key",
+      "remind",
+      "setup",
       "signin",
       "signout",
+      "status",
+      "watch",
     ]);
   }
 });

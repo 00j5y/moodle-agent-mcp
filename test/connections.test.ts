@@ -140,6 +140,20 @@ test("keeps the session that Moodle renews", async () => {
   }
 });
 
+test("a session that Moodle has just replaced is still hidden", async () => {
+  const agent = await signIn();
+  const value = async () =>
+    (await agent.vault.read()).session?.cookies[0]?.value ?? "";
+  const old = await value();
+  const next = randomBytes(16).toString("hex");
+  await agent.withSession(now, async (_site, jar) => {
+    jar.cookies = [{ name: "MoodleSession", value: next }];
+  });
+  assert.equal(await value(), next);
+  const hide = await agent.secretHider();
+  assert.equal(hide(`before ${old}, now ${next}.`), "before …, now ….");
+});
+
 test("a late answer does not replace what the user set meanwhile", async () => {
   const agent = await signIn();
   moodle.expireSessions();

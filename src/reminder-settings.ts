@@ -1,6 +1,6 @@
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import * as z from "zod";
-import { createPrivately, fileProblem, keepPrivate } from "./private-file.ts";
+import { fileProblem, keepPrivate, writeWhole } from "./private-file.ts";
 import { Problem, type ProblemCode } from "./problem.ts";
 
 /** Shown by an agent when the user opens it, instead of being sent. */
@@ -108,23 +108,23 @@ export function readReminderSettings(path: string): ReminderSettings {
   return check(given.data, path);
 }
 
-/** Changes one setting. A wrong value is refused, and nothing is written. */
+/** Whether this change would be accepted. Writes nothing. */
+export function isAccepted(change: object): boolean {
+  try {
+    check({ ...change }, "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Changes settings. A wrong value is refused, and nothing is written. */
 export function changeReminderSettings(
   path: string,
   change: Partial<Record<keyof ReminderSettings, unknown>>,
 ): ReminderSettings {
   const settings = check({ ...readReminderSettings(path), ...change }, path);
-  const draft = `${path}.${process.pid}`;
-  try {
-    // Renamed once complete: the engine never reads half a file.
-    createPrivately(draft, () =>
-      writeFileSync(draft, `${JSON.stringify(settings, null, 2)}\n`),
-    );
-    renameSync(draft, path);
-  } catch (error) {
-    rmSync(draft, { force: true });
-    throw fileProblem(error, path);
-  }
+  writeWhole(path, `${JSON.stringify(settings, null, 2)}\n`);
   return settings;
 }
 

@@ -5,6 +5,7 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -25,7 +26,8 @@ import { fileURLToPath } from "node:url";
  * to if FAKE_DEAF is there, or only a little after all of these programs if it
  * is "others". As a real one, it writes its number in its profile,
  * unless FAKE_NAMELESS is there. FAKE_PATH is the path that these programs show: by
- * default, as those of a real one do on Linux.
+ * default, as those of a real one do on Linux. With FAKE_REAL, they are given
+ * the profile without the links that lead to it.
  */
 const given = (name: string) =>
   process.argv
@@ -44,6 +46,7 @@ const {
   FAKE_DEAF,
   FAKE_NAMELESS,
   FAKE_PATH,
+  FAKE_REAL,
 } = process.env;
 const CRASHES = "crashpad-handler";
 
@@ -78,12 +81,13 @@ if (given("type") || given("database")) {
   }
   const self = fileURLToPath(import.meta.url);
   const others: Promise<unknown>[] = [];
+  const folder = FAKE_REAL ? realpathSync.native(profile) : profile;
   for (const type of FAKE_PROGRAMS.split(",")) {
     // As in a real one, this program has no type and names another folder.
     const options =
       type === CRASHES
-        ? [`--database=${join(profile, "crashes")}`]
-        : [`--type=${type}`, `--user-data-dir=${profile}`];
+        ? [`--database=${join(folder, "crashes")}`]
+        : [`--type=${type}`, `--user-data-dir=${folder}`];
     const handler = join(dirname(process.execPath), "chrome_crashpad_handler");
     const path = type === CRASHES ? handler : process.execPath;
     const other = spawn(process.execPath, [self, ...options], {

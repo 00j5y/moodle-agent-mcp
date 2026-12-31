@@ -1,22 +1,44 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  getDefaultEnvironment,
+  StdioClientTransport,
+} from "@modelcontextprotocol/client/stdio";
 import { Home } from "../agent.ts";
 import { startFakeMoodle } from "../fake-moodle/server.ts";
 import { connect } from "../fake-moodle/signed-in.ts";
+import { withCleanup } from "../system.ts";
 
 // Needs the npm registry, for the dependencies. Publishes nothing.
 const npm = process.env.npm_execpath;
 const work = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-"));
 after(() => rmSync(work, { recursive: true, force: true, maxRetries: 5 }));
 
-test("the packed package runs with npx from an empty folder", async () => {
+/**
+ * On Linux, only what npm needs to start a program: in the usual folders, ours
+ * would find the keyring and the systemd of whoever runs the tests.
+ */
+function programsForNpm(): NodeJS.ProcessEnv {
+  if (process.platform !== "linux") return {};
+  const PATH = mkdtempSync(join(work, "programs-"));
+  symlinkSync("/bin/sh", join(PATH, "sh"));
+  symlinkSync(process.execPath, join(PATH, "node"));
+  return { PATH };
+}
+
+test("the packed package runs with npx from an empty folder", async (t) => {
   assert.ok(npm, "run it with: npm run test:package");
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const packed = JSON.parse(
@@ -32,18 +54,23 @@ test("the packed package runs with npx from an empty folder", async () => {
     "README.fr.md",
     "README.md",
     "dist/apart.js",
+    "dist/autostart-files.js",
+    "dist/autostart.js",
     "dist/browser.js",
     "dist/calendar-link.js",
     "dist/changes.js",
     "dist/cleaning.js",
     "dist/cli.js",
     "dist/commands.js",
+    "dist/connect.js",
     "dist/connections.js",
+    "dist/context.js",
     "dist/course-answers.js",
     "dist/course-model.js",
     "dist/course-page.js",
     "dist/courses.js",
     "dist/deliveries.js",
+    "dist/destination-commands.js",
     "dist/destinations.js",
     "dist/discord.js",
     "dist/document-text.js",
@@ -57,9 +84,12 @@ test("the packed package runs with npx from an empty folder", async () => {
     "dist/key-content.js",
     "dist/key-way.js",
     "dist/keychain.js",
+    "dist/launch.js",
     "dist/mail.js",
+    "dist/main.js",
     "dist/memory.js",
     "dist/messages.js",
+    "dist/moodle-commands.js",
     "dist/moodle-file.js",
     "dist/moodle-key.js",
     "dist/moodle-pages.js",
@@ -83,42 +113,52 @@ test("the packed package runs with npx from an empty folder", async () => {
     "dist/service.js",
     "dist/session-way.js",
     "dist/session.js",
+    "dist/settings-command.js",
     "dist/settings.js",
+    "dist/setup.js",
     "dist/sign-in.js",
     "dist/site.js",
     "dist/slack.js",
     "dist/spacing.js",
+    "dist/startup.js",
     "dist/status.js",
     "dist/store.js",
     "dist/telegram.js",
     "dist/timezone.js",
     "dist/vault.js",
+    "dist/watch.js",
     "dist/whatsapp.js",
     "dist/zip.js",
     "package.json",
   ]);
 
-  const moodle = await startFakeMoodle();
+  const npx = [
+    npm,
+    "exec",
+    "--yes",
+    `--package=${join(work, filename)}`,
+    "--",
+    "moodle-agent-mcp",
+  ];
   const home = new Home();
   const empty = mkdtempSync(join(work, "empty-"));
+  const env = {
+    ...home.env,
+    ...programsForNpm(),
+    npm_config_cache: join(work, "cache"),
+  };
+  const moodle = await startFakeMoodle();
   const client = new Client({ name: "test", version: "1.0.0" });
-  await client.connect(
-    new StdioClientTransport({
-      command: process.execPath,
-      args: [
-        npm,
-        "exec",
-        "--yes",
-        `--package=${join(work, filename)}`,
-        "--",
-        "moodle-agent-mcp",
-      ],
-      cwd: empty,
-      env: { ...home.env, npm_config_cache: join(work, "cache") },
-      stderr: "inherit",
-    }),
-  );
-  try {
+  const trial = async () => {
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: npx,
+        cwd: empty,
+        env,
+        stderr: "inherit",
+      }),
+    );
     const result = await client.callTool({ name: "connection_status" });
     assert.match(JSON.stringify(result.content), /Not configured/);
     // A document is read by another program of the package.
@@ -128,10 +168,26 @@ test("the packed package runs with npx from an empty folder", async () => {
       arguments: { course: 2, item: 12 },
     });
     assert.match(JSON.stringify(document.content), /Séance 2 : comètes/);
-  } finally {
-    await client.close();
-    await moodle.close();
-    home.remove();
-  }
+    // What an agent is given is this package, not a name to look up on npm.
+    const options = {
+      cwd: empty,
+      env: { ...getDefaultEnvironment(), ...env },
+      encoding: "utf8",
+    } as const;
+    const told = [...npx, "connect", "openbot"];
+    const { stdout: said, stderr } = spawnSync(process.execPath, told, options);
+    assert.match(said + stderr, /npm can empty at any time/);
+    const [, program = ""] = /Arguments:\n {4}(.+)\n/.exec(said) ?? [];
+    const real = realpathSync.native(program);
+    assert.ok(real.startsWith(realpathSync.native(work)), said);
+    assert.doesNotMatch(said, /npx -y|-y\n/);
+    const help = execFileSync(process.execPath, [program, "help"], options);
+    assert.match(help, /connect/);
+  };
+  await withCleanup(
+    trial,
+    [() => client.close(), () => moodle.close(), () => home.remove()],
+    (text) => t.diagnostic(text),
+  );
   assert.deepEqual(readdirSync(empty), [], "leaves nothing behind");
 });

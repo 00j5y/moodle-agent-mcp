@@ -21,11 +21,15 @@ const FINAL = ["sessionExpired", "keyRefused"];
 
 /** Shorter ones, such as a language, are no secret but could be a word. */
 const MIN_SECRET = 16;
+/** Many more than Moodle gives while a page is in memory. */
+const MAX_OLD = 100;
 
 /** The calendar link, the session and the Moodle key of the user. */
 export class Connections {
   readonly vault: Vault;
   readonly #link: CalendarLink | null;
+  /** The cookies used so far: a page can repeat one that is renewed since. */
+  #used: string[] = [];
 
   constructor({
     link,
@@ -111,6 +115,8 @@ export class Connections {
       throw new Problem("signInAgain");
     }
     const jar = new Jar(session.cookies);
+    const values = session.cookies.map(({ value }) => value);
+    this.#used = [...new Set([...values, ...this.#used])].slice(0, MAX_OLD);
     try {
       return await use(new MoodleSite(session.site), jar);
     } finally {
@@ -147,7 +153,7 @@ export class Connections {
     const { calendar, session, key } = await this.vault.read();
     const link = this.#link ?? (calendar ? new CalendarLink(calendar) : null);
     const cookies = (session?.cookies ?? []).map(({ value }) => value);
-    const secrets = [key?.token ?? "", ...cookies].filter(
+    const secrets = [key?.token ?? "", ...cookies, ...this.#used].filter(
       ({ length }) => length >= MIN_SECRET,
     );
     return (text) => secrets.reduce(withoutSecret, link?.hideIn(text) ?? text);

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs, {
   chmodSync,
   copyFileSync,
@@ -11,8 +13,10 @@ import fs, {
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, test } from "node:test";
-import type { ProblemCode } from "../src/problem.ts";
+import { afterEach, beforeEach, type TestContext, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import type { KeyPlace } from "../src/keychain.ts";
+import { Problem, type ProblemCode } from "../src/problem.ts";
 import { type Secrets, Vault } from "../src/vault.ts";
 import { Home } from "./agent.ts";
 import { leaked } from "./leaks.ts";
@@ -28,16 +32,35 @@ const KEY = {
 let home: Home;
 let file: string;
 let keyFile: string;
+/** What the keychain was asked for, and whether it refuses. */
+let asked: string[];
+let isLocked: boolean;
 
 beforeEach(() => {
   home = new Home();
+  asked = [];
+  isLocked = false;
   file = join(home.folder, "data", "vault.db");
   keyFile = join(home.folder, "settings", "vault.key");
 });
 
 afterEach(() => home.remove());
 
-const open = () => new Vault(file, keyFile);
+/** Never the true one of this computer: see `keychain.test.ts`. */
+const open = () => new Vault(file, keyFile, keychain);
+
+function keychain(account: string): KeyPlace {
+  const answer = async (action: string) => {
+    asked.push(`${action} ${account}`);
+    if (isLocked) throw new Problem("keychainRefused");
+    return null;
+  };
+  return {
+    read: () => answer("read"),
+    write: async () => assert.fail("no key goes there"),
+    erase: async () => void (await answer("erase")),
+  };
+}
 
 async function filled(content: Secrets = { calendar: LINK }): Promise<Vault> {
   const vault = open();
@@ -49,6 +72,38 @@ async function filled(content: Secrets = { calendar: LINK }): Promise<Vault> {
 const put = (content: Secrets) => (secrets: Secrets) => {
   Object.assign(secrets, content);
 };
+
+/**
+ * Prepares another vault, with its own key. Returns what puts both in the place
+ * of ours at once, as another program would.
+ */
+async function anotherVault(): Promise<() => void> {
+  const [ours, ourKey] = [file, keyFile];
+  file = join(home.folder, "other", "vault.db");
+  keyFile = join(home.folder, "other settings", "vault.key");
+  await filled({ calendar: `${LINK}&new` });
+  const [other, otherKey] = [file, keyFile];
+  [file, keyFile] = [ours, ourKey];
+  return () => {
+    const db = new DatabaseSync(ours);
+    db.prepare("ATTACH ? AS new").run(other);
+    db.exec("REPLACE INTO main.vault SELECT * FROM new.vault");
+    db.close();
+    copyFileSync(otherKey, ourKey);
+  };
+}
+
+/** From now on. */
+function countKeyReads(t: TestContext): () => number {
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const { mock } = t.mock.method(fs, "readFileSync");
+  syncBuiltinESMExports();
+  return () =>
+    mock.calls.filter(({ arguments: [path] }) => path === keyFile).length;
+}
 
 const fails = (promise: Promise<unknown>, code: ProblemCode) =>
   assert.rejects(promise, { code });
@@ -159,11 +214,88 @@ test("without the right key: says it, erases nothing, makes no other", async () 
   assert.deepEqual(await open().read(), { calendar: LINK });
 });
 
+test("reading again also looks for the key again", async () => {
+  await filled();
+  const vault = open();
+  assert.deepEqual(await vault.read(), { calendar: LINK });
+  rmSync(keyFile);
+  assert.deepEqual(await vault.read(), { calendar: LINK }, "asked only once");
+  await fails(vault.readAgain(), "vaultKeyMissing");
+});
+
+test("asked together, the key is read only once", async (t) => {
+  await filled();
+  const vault = open();
+  const reads = countKeyReads(t);
+  const read = { calendar: LINK };
+  assert.deepEqual(
+    await Promise.all([
+      vault.read(),
+      vault.read(),
+      vault.update(put({ key: KEY })),
+      vault.prepare("file"),
+    ]),
+    [read, read, true, false],
+  );
+  assert.equal(reads(), 1);
+});
+
+test("a key that could not be read is asked for again", async (t) => {
+  await filled();
+  const key = readFileSync(keyFile, "utf8");
+  const vault = open();
+  rmSync(keyFile);
+  await Promise.all([
+    fails(vault.read(), "vaultKeyMissing"),
+    fails(vault.read(), "vaultKeyMissing"),
+  ]);
+  writeFileSync(keyFile, key, { mode: 0o600 });
+  const reads = countKeyReads(t);
+  assert.deepEqual(await vault.read(), { calendar: LINK });
+  assert.equal(reads(), 1);
+});
+
+test("a key still being read is not kept once it is erased", async () => {
+  await filled();
+  const data = readFileSync(file);
+  const vault = open();
+  // Up to its first pause, `read` has only asked for the key.
+  const late = vault.read();
+  assert.equal(await vault.erase(), null);
+  await late;
+  writeFileSync(file, data);
+  await fails(vault.read(), "vaultKeyMissing");
+});
+
+test("reading again does not wait for a key asked for before", async () => {
+  await filled();
+  const vault = open();
+  const late = vault.read();
+  rmSync(keyFile);
+  await fails(vault.readAgain(), "vaultKeyMissing");
+  assert.deepEqual(await late, { calendar: LINK });
+  await fails(vault.read(), "vaultKeyMissing");
+});
+
+test("a new key is not taken for the one still being read", async () => {
+  await filled();
+  const replace = await anotherVault();
+  const vault = open();
+  const late = vault.read();
+  replace();
+  assert.deepEqual(await vault.read(), { calendar: `${LINK}&new` });
+  assert.deepEqual(await late, { calendar: LINK });
+});
+
 test("a file beyond use is kept, until the user erases everything", async () => {
-  for (const [content, code] of [
-    ["damaged ".repeat(1000), "vaultDamaged"],
-    [null, "storeTooNew"],
+  for (const [content, code, refusal] of [
+    ["damaged ".repeat(1000), "vaultDamaged", null],
+    ["damaged ".repeat(1000), "vaultDamaged", "keychainRefused"],
+    [null, "storeTooNew", null],
+    [null, "storeTooNew", "keychainRefused"],
   ] as const) {
+    asked = [];
+    isLocked = refusal !== null;
     await filled();
     if (content) writeFileSync(file, content);
     else {
@@ -175,8 +307,10 @@ test("a file beyond use is kept, until the user erases everything", async () => 
     await fails(open().read(), code);
     await fails(open().prepare("file"), code);
     assert.deepEqual(readFileSync(file), before);
-    // Its key can be in either place: the keychain may refuse to answer here.
-    await open().erase();
+    assert.deepEqual(asked, []);
+    // Its key can be in either place, and the keychain may refuse to answer.
+    assert.equal((await open().erase())?.code ?? null, refusal);
+    assert.match(asked.join(), /^erase vault-[0-9a-f]{16}$/);
     assert.equal(existsSync(file), false);
     assert.equal(existsSync(keyFile), false);
   }
@@ -238,21 +372,32 @@ test("once erased, nothing comes back from a program still running", async () =>
 
 test("a vault made again while its key was read is not taken for the old one", async () => {
   const vault = await filled();
-  const old = [file, keyFile] as const;
-  file = join(home.folder, "other", "vault.db");
-  keyFile = join(home.folder, "other settings", "vault.key");
-  await filled({ calendar: `${LINK}&new` });
-
+  const replace = await anotherVault();
   // Up to its first pause, `update` has only looked at the old vault.
   const late = vault.update(({ calendar }) => {
     assert.equal(calendar, `${LINK}&new`);
   });
-  const db = new DatabaseSync(old[0]);
-  db.prepare("ATTACH ? AS new").run(file);
-  db.exec("REPLACE INTO main.vault SELECT * FROM new.vault");
-  db.close();
-  copyFileSync(keyFile, old[1]);
+  replace();
   assert.equal(await late, true);
+});
+
+test("a vault that another program is erasing is not said to have lost its key", async () => {
+  await filled();
+  const eraser = spawn(process.execPath, [
+    fileURLToPath(new URL("vault-eraser.ts", import.meta.url)),
+    file,
+    keyFile,
+  ]);
+  const ended = once(eraser, "close");
+  await once(eraser.stdout, "data");
+  // All of them find the vault before it goes.
+  const late = [
+    open().read(),
+    open().update(put({ calendar: LINK })),
+    open().prepare("file"),
+  ];
+  assert.deepEqual(await Promise.all(late), [{}, false, true]);
+  assert.deepEqual(await ended, [0, null]);
 });
 
 test("only its user can open the files, even restored from a copy", {
@@ -281,6 +426,17 @@ test("a write starts from what another has just written, and holds it out", asyn
     }),
   ]);
   assert.deepEqual(await open().read(), { calendar: LINK, key: KEY });
+});
+
+test("asking for a vault that is there waits for nobody", async () => {
+  await filled();
+  const other = new DatabaseSync(file);
+  other.exec("BEGIN IMMEDIATE");
+  try {
+    assert.equal(await open().prepare("file"), false);
+  } finally {
+    other.close();
+  }
 });
 
 test("two programs that write together lose nothing", {

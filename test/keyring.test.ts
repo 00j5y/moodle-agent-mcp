@@ -160,6 +160,39 @@ test("a key that another program uses is never erased", linuxOnly, async () => {
   assert.deepEqual(keyring.entries, entries);
 });
 
+test("one question to an agent asks the keychain once", linuxOnly, async () => {
+  keyring = new Keyring();
+  const { env } = keyring;
+  await home.run(["calendar"], moodle.calendarUrl, env);
+  const before = keyring.calls.length;
+  assert.match(await home.ask("connection_status", env), /calendar is conn/);
+  const asked = keyring.calls.slice(before).trim().split("\n");
+  assert.equal(asked.length, 1, asked.join("\n"));
+  assert.match(asked[0] ?? "", /^lookup /);
+});
+
+test(
+  "agents can write while the keychain asks a question",
+  linuxOnly,
+  async () => {
+    keyring = new Keyring();
+    const { env } = keyring;
+    await home.run(["calendar"], moodle.calendarUrl, env);
+    const before = keyring.calls.length;
+    keyring.set("asking");
+    const changed = home.run(["calendar"], moodle.calendarUrl, env);
+    try {
+      while (keyring.calls.length === before) await sleep(20);
+      const agent = new DatabaseSync(home.file("vault.db"), { timeout: 0 });
+      agent.exec("BEGIN IMMEDIATE");
+      agent.close();
+    } finally {
+      keyring.set("open");
+    }
+    assert.match(await changed, /saved, encrypted/);
+  },
+);
+
 test("signing out erases the link before the dates", linuxOnly, async () => {
   keyring = new Keyring();
   const { env } = keyring;

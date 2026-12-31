@@ -91,20 +91,32 @@ export type Secrets = z.infer<typeof secrets>;
 export class Vault {
   readonly path: string;
   readonly #keyFile: string;
-  /** Keys already read, so that the keychain is asked only once. */
-  readonly #keys = new Map<string, Buffer>();
+  readonly #keychain: (account: string) => KeyPlace;
+  /** Keys read, or being read, so that the keychain is asked only once. */
+  readonly #keys = new Map<string, Promise<Buffer>>();
 
-  constructor(path: string, keyFilePath: string) {
+  constructor(
+    path: string,
+    keyFilePath: string,
+    keychain: (account: string) => KeyPlace = systemKeychain,
+  ) {
     this.path = path;
     this.#keyFile = keyFilePath;
+    this.#keychain = keychain;
   }
 
   async read(): Promise<Secrets> {
     if (!existsSync(this.path)) return {};
     return this.#use(async (db) => {
-      const row = this.#row(db);
-      return row ? this.#decrypt(row, await this.#keyOf(row)) : {};
+      const opened = await this.#open(db);
+      return opened ? this.#decrypt(opened.row, opened.key) : {};
     });
+  }
+
+  /** What the next command will find: the key may have gone since. */
+  readAgain(): Promise<Secrets> {
+    this.#keys.clear();
+    return this.read();
   }
 
   /** Null when there is no vault. */
@@ -122,12 +134,12 @@ export class Vault {
     return this.#use(async (db) => {
       for (;;) {
         // The keychain may ask the user: nobody else must wait for that.
-        const opened = this.#row(db);
+        const opened = await this.#open(db);
         if (!opened) return false;
-        const key = await this.#keyOf(opened);
+        const { key } = opened;
         const done = atomically(db, () => {
           const row = this.#row(db);
-          if (row?.key_id !== opened.key_id) return false;
+          if (row?.key_id !== opened.row.key_id) return false;
           const content = this.#decrypt(row, key);
           change(content);
           this.#save(db, content, key, row.key_place);
@@ -143,14 +155,18 @@ export class Vault {
    * if the vault is new. Never takes another place for the key by itself.
    */
   async prepare(place?: KeyPlaceName): Promise<boolean> {
-    return this.#use((db) =>
-      whileLocked(db, async () => {
+    const check = (row: VaultRow, key: Buffer) => {
+      this.#decrypt(row, key);
+      if (place && place !== row.key_place) throw new Problem("keyPlace");
+      return false;
+    };
+    return this.#use(async (db) => {
+      // The keychain may ask the user: no agent must wait for that.
+      const known = await this.#open(db);
+      if (known) return check(known.row, known.key);
+      return whileLocked(db, async () => {
         const row = this.#row(db);
-        if (row) {
-          this.#decrypt(row, await this.#keyOf(row));
-          if (place && place !== row.key_place) throw new Problem("keyPlace");
-          return false;
-        }
+        if (row) return check(row, await this.#keyOf(row));
         const chosen = place ?? "keychain";
         const key = randomBytes(32);
         const keeper = this.#place(chosen);
@@ -174,10 +190,10 @@ export class Vault {
           throw error;
         }
         this.#save(db, {}, key, chosen);
-        this.#keys.set(idOf(key), key);
+        this.#keys.set(idOf(key), Promise.resolve(key));
         return true;
-      }),
-    );
+      });
+    });
   }
 
   /** Undoes `prepare`, unless something was put in the vault meanwhile. */
@@ -265,16 +281,42 @@ export class Vault {
     // One entry per data folder: found again even if the vault is damaged.
     const folder = realpathSync(dirname(this.path));
     const account = createHash("sha256").update(folder).digest("hex");
-    return systemKeychain(`vault-${account.slice(0, 16)}`);
+    return this.#keychain(`vault-${account.slice(0, 16)}`);
   }
 
-  async #keyOf({ key_id, key_place }: VaultRow): Promise<Buffer> {
+  /** Null when the vault is empty. */
+  async #open(
+    db: DatabaseSync,
+  ): Promise<{ row: VaultRow; key: Buffer } | null> {
+    for (;;) {
+      const row = this.#row(db);
+      if (!row) return null;
+      try {
+        return { row, key: await this.#keyOf(row) };
+      } catch (error) {
+        // Another program may be erasing the vault, its key first: once it is
+        // done, there is no vault, or a new one.
+        const now = atomically(db, () => this.#row(db));
+        if (now?.key_id === row.key_id) throw error;
+      }
+    }
+  }
+
+  #keyOf(row: VaultRow): Promise<Buffer> {
+    const { key_id } = row;
     const known = this.#keys.get(key_id);
     if (known) return known;
+    const reading = this.#readKey(row);
+    this.#keys.set(key_id, reading);
+    // The next one asks again: the user may have unlocked the keychain.
+    reading.catch(() => this.#keys.delete(key_id));
+    return reading;
+  }
+
+  async #readKey({ key_id, key_place }: VaultRow): Promise<Buffer> {
     const text = await this.#place(key_place).read();
     const key = Buffer.from(text && KEY.test(text) ? text : "", "hex");
     if (idOf(key) !== key_id) throw new Problem("vaultKeyMissing", this.path);
-    this.#keys.set(key_id, key);
     return key;
   }
 

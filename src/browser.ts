@@ -19,6 +19,7 @@ import {
   commandOf,
   isInUse,
   listPrograms,
+  type Program,
   programsWith,
   stopPrograms,
 } from "./programs.ts";
@@ -89,6 +90,8 @@ export class Browser extends EventEmitter {
   #hadPage = false;
   /** How the command lines of its other programs start. */
   #helpers: string[] = [];
+  /** The number of its main one, when it is not the one that was started. */
+  #main: number | null = null;
   #closing: Promise<void> | undefined;
 
   private constructor(
@@ -169,7 +172,7 @@ export class Browser extends EventEmitter {
         throw this.#failedAt("first page");
       });
     }
-    this.#helpers = helpersOf(this.#program, this.#profile);
+    this.#recognize();
     // Not in the arguments of the browser: other users could read them. The
     // answer comes with the page: a slow site must not look like a failure.
     const [page] = this.pages();
@@ -177,13 +180,14 @@ export class Browser extends EventEmitter {
     this.#onPage(page?.id ?? "", "Page.navigate", { url }).catch(() => {});
   }
 
-  get isClosed(): boolean {
+  get #isRunning(): boolean {
     const { exitCode, signalCode, pid } = this.#process;
-    if (pid === undefined || exitCode !== null || signalCode !== null) {
-      return true;
-    }
+    return pid !== undefined && exitCode === null && signalCode === null;
+  }
+
+  get isClosed(): boolean {
     // On macOS, the browser goes on without any window.
-    return this.#hadPage && this.#pages.size === 0;
+    return !this.#isRunning || (this.#hadPage && this.#pages.size === 0);
   }
 
   pages(): Page[] {
@@ -217,9 +221,7 @@ export class Browser extends EventEmitter {
     const started = Date.now();
     const limit = started + CLOSED_MS;
     // The first page may never have come.
-    if (this.#helpers.length === 0) {
-      this.#helpers = helpersOf(this.#program, this.#profile);
-    }
+    if (this.#helpers.length === 0) this.#recognize();
     const wasStopped = await this.#endBrowser();
     const ended = Date.now();
     const result = await this.#eraseOnceUnused(limit, () => {
@@ -236,13 +238,16 @@ export class Browser extends EventEmitter {
     if (!result.isErased) this.#told.left(this.#profile);
   }
 
+  /** While the browser is there: it takes its number away when it ends. */
+  #recognize(): void {
+    this.#helpers = helpersOf(this.#program, this.#profile);
+    this.#main = browserOf(this.#profile);
+  }
+
   /** Whether it had to be stopped by force. */
   async #endBrowser(): Promise<boolean> {
     const child = this.#process;
-    const isRunning = () =>
-      child.pid !== undefined &&
-      child.exitCode === null &&
-      child.signalCode === null;
+    const isRunning = () => this.#isRunning;
     if (!isRunning()) return false;
     const exit = once(child, "exit");
     const patience = () => sleep(CLOSING_MS, null, { ref: false });
@@ -262,7 +267,8 @@ export class Browser extends EventEmitter {
    * one that saves crashes after all the others. One that is stuck never does,
    * and those that wait for it neither: past the usual time, they are stopped.
    * Any other program that has this profile in its arguments is left alone, and
-   * the profile with it: it can be the usual browser of the user. The main one of
+   * the profile with it: it can be the usual browser of the user, or one of the
+   * other programs of that one, that would bring it down. The main one of
    * this window needs no such search: it was stopped as the one that was started.
    * A script can stand between the two: it then ends once the others have.
    */
@@ -285,8 +291,14 @@ export class Browser extends EventEmitter {
       }
       if (isLate) {
         const programs = programsWith(name, list ?? "");
-        const own = programs.filter(({ command }) =>
-          isHelper(command, this.#helpers, profiles),
+        const own = withoutOthers(
+          programs.filter(({ command }) =>
+            isHelper(command, this.#helpers, profiles),
+          ),
+          programsWith("", list ?? ""),
+          name,
+          // A number that has not ended yet is still its own.
+          [this.#main, this.#isRunning ? this.#process.pid : null],
         );
         if (stopped.size === 0) {
           for (const program of programs) {
@@ -434,6 +446,9 @@ export function helpersOf(
       return [
         // A browser that is given a type first is not a main one.
         `${path} --type=`,
+        // Without the usual protections of the system, this one starts it.
+        `${join(dirname(path), "chrome-sandbox")} ${path} --type=`,
+        `${join(dirname(path), "msedge-sandbox")} ${path} --type=`,
         // The ones that save crashes, in Chrome and Edge.
         `${join(dirname(path), "chrome_crashpad_handler")} `,
         `${join(dirname(path), "msedge_crashpad_handler")} `,
@@ -483,6 +498,62 @@ export function isHelper(
   });
 }
 
+/**
+ * Those of these helpers that do not belong to another browser. One that is
+ * given this profile as a text can hand it on to its own, in the very form of an
+ * option: stopping them would bring it down. So each one must lead, from parent
+ * to parent, to a main program of this window, or to none: a helper whose
+ * browser has ended. At the least doubt, it is left alone.
+ */
+export function withoutOthers(
+  helpers: Program[],
+  all: Program[],
+  name: string,
+  mains: (number | null | undefined)[],
+  platform: NodeJS.Platform = process.platform,
+  self = process.ppid,
+): Program[] {
+  const known = new Map(all.map((program) => [program.pid, program]));
+  const own = new Set(helpers.map(({ pid }) => pid));
+  // They are never given another parent on Windows: its number stays, until
+  // another program gets it, that has then started after them.
+  const parentOf = ({ parent, startedAt }: Program) => {
+    const found = known.get(parent);
+    const isLater =
+      platform === "win32" &&
+      Number(startedAt) > 0 &&
+      BigInt(found?.startedAt || 0) > BigInt(startedAt);
+    return isLater ? undefined : found;
+  };
+  // Elsewhere, the system takes them over. On Linux, one of the programs above
+  // this one can do it, such as the session of the user: none is a browser that
+  // has this profile, which is newer than they are.
+  const adopters = new Set([1]);
+  if (platform === "linux") {
+    let above = known.get(self);
+    while (above && !adopters.has(above.pid)) {
+      if (!above.command.includes(name)) adopters.add(above.pid);
+      above = known.get(above.parent);
+    }
+  }
+  const isOwn = (helper: Program) => {
+    let last = helper;
+    // Numbers given again could make a circle.
+    for (const _ of helpers) {
+      const parent = parentOf(last);
+      if (mains.includes(parent?.pid) && parent?.command.includes(name)) {
+        return true;
+      }
+      if (!parent || !own.has(parent.pid)) {
+        return platform === "win32" ? !parent : adopters.has(last.parent);
+      }
+      last = parent;
+    }
+    return false;
+  };
+  return helpers.filter(isOwn);
+}
+
 /** Ends each argument as Linux does. A quote after a backslash is a text. */
 function separated(command: string): string {
   return command
@@ -490,7 +561,7 @@ function separated(command: string): string {
     .replace(/"([^"]*)"|\s+/g, (_, quoted?: string) => quoted ?? "\0");
 }
 
-/** PowerShell writes accents in another encoding. The list has no line break. */
+/** On Windows, the list has a `?` for each accent. It has no line break. */
 function comparable(text: string, platform: NodeJS.Platform): string {
   const shown = text.replace(/\s/g, " ").replace(/[^\0-~]/g, "?");
   return platform === "win32" ? shown.toLowerCase() : shown;

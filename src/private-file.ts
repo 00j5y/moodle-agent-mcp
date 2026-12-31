@@ -1,4 +1,16 @@
-import { chmodSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { devNull } from "node:os";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,6 +20,9 @@ const INSIST_EVERY_MS = 250;
 const SQLITE_BUSY = 5;
 const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
+const SQLITE_CANTOPEN = 14;
+/** What SQLite opens for one write, at most. */
+const SQLITE_NEEDS = 4;
 
 export interface Schema {
   version: number;
@@ -95,6 +110,43 @@ export function createPrivately<T>(path: string, create: () => T): T {
   }
 }
 
+/** Null when there is no such file. */
+export function readText(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return null;
+    throw fileProblem(error, path);
+  }
+}
+
+/** Others read all of it or nothing: it is renamed once complete. */
+export function writeWhole(path: string, text: string): void {
+  const draft = `${path}.${process.pid}`;
+  try {
+    createPrivately(draft, () => writeFileSync(draft, text));
+    replace(path, draft);
+  } catch (error) {
+    rmSync(draft, { force: true });
+    throw fileProblem(error, path);
+  }
+}
+
+/** Windows refuses it as long as another program reads the old one. */
+function replace(path: string, draft: string): void {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      renameSync(draft, path);
+      return;
+    } catch (error) {
+      const { code = "" } = error as { code?: string };
+      const isRead = /^(EPERM|EACCES|EBUSY)$/.test(code);
+      if (process.platform !== "win32" || !isRead || tries === 20) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 /** What SQLite can put next to its file. The file itself comes first. */
 export const SQLITE_FILES = ["", "-journal", "-wal", "-shm"];
 
@@ -155,10 +207,26 @@ export function fileProblem(error: unknown, path: string): unknown {
   if (code === "ERR_SQLITE_ERROR") {
     const reason = (errcode ?? 0) & 0xff;
     if (isBusy(error)) return new Problem("storeBusy", path);
+    if (reason === SQLITE_CANTOPEN && areFilesShort()) {
+      return new Problem("tooManyFiles");
+    }
     const damaged = [SQLITE_CORRUPT, SQLITE_NOTADB].includes(reason);
     return new Problem(damaged ? "storeUnreadable" : "storeUnavailable", path);
   }
   return syscall ? new Problem("storeUnavailable", path) : error;
+}
+
+/** SQLite does not say why it cannot open a file. */
+function areFilesShort(): boolean {
+  const files: number[] = [];
+  try {
+    while (files.length < SQLITE_NEEDS) files.push(openSync(devNull, "r"));
+    return false;
+  } catch {
+    return true;
+  } finally {
+    for (const file of files) closeSync(file);
+  }
 }
 
 /** Nothing in this file can be erased separately: only the whole of it. */

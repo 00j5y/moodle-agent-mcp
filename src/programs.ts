@@ -1,14 +1,39 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { POWERSHELL, type Run, runProgram } from "./keychain.ts";
+import {
+  moduleOfWindows,
+  POWERSHELL,
+  type Run,
+  runProgram,
+} from "./keychain.ts";
 
-/** The module is named, as in the script of the keychain, not searched for. */
-export const LIST = `Import-Module "$PSHOME\\Modules\\CimCmdlets" -ErrorAction SilentlyContinue
+/**
+ * What is written passes through the letters of an older time, where an accent
+ * can become another letter, or two: a `?` stays what it is.
+ */
+export const LIST = `${moduleOfWindows("CimCmdlets")}
 $ErrorActionPreference = 'Stop'
-Get-CimInstance Win32_Process -Property ProcessId, CreationDate, CommandLine | ForEach-Object { "$($_.ProcessId) $(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks }) $($_.CommandLine -replace '\\s', ' ')" }`;
+Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate, CommandLine | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks }) $($_.CommandLine -replace '\\s', ' ' -creplace '[^ -~]', '?')" }`;
+
+/**
+ * What macOS uses. In the language that our other programs are given, it writes
+ * other letters in the place of an accent: no path with one would be found.
+ */
+const ps = (run: Run, args: string[], timeoutMs?: number) =>
+  run(
+    "/usr/bin/env",
+    ["LC_ALL=en_US.UTF-8", "/bin/ps", ...args],
+    "",
+    timeoutMs,
+  );
 
 /** A program that is running, as the list shows it. */
 export interface Program {
   pid: number;
+  /**
+   * The one that started it, or the one that took it over since. On Windows, its
+   * number stays there once it has ended, and can then be that of another one.
+   */
+  parent: number;
   /** When it started. Only Windows tells it. */
   startedAt: string;
   /** Its path and its arguments. Linux has a `\0` between them. */
@@ -16,9 +41,9 @@ export interface Program {
 }
 
 /**
- * Every program that is running, one on each line: its number, then its path and
- * its arguments. Null when the system does not tell. It takes seconds on
- * Windows: ask once for several names.
+ * Every program that is running, one on each line: its number, that of the one
+ * that started it, then its path and its arguments. Null when the system does
+ * not tell. It takes seconds on Windows: ask once for several names.
  */
 export async function listPrograms(
   platform: NodeJS.Platform = process.platform,
@@ -29,7 +54,7 @@ export async function listPrograms(
     if (platform === "linux") return listProc() || null;
     const list = await (platform === "win32"
       ? run(POWERSHELL, powershell(LIST), "", timeoutMs)
-      : run("/bin/ps", ["-Aww", "-o", "pid=,command="], "", timeoutMs));
+      : ps(run, ["-Aww", "-o", "pid=,ppid=,command="], timeoutMs));
     return list?.code === 0 && list.stdout.trim() ? list.stdout : null;
   } catch {
     return null;
@@ -45,13 +70,13 @@ export function isInUse(name: string, programs: string | null): boolean {
   return programs === null || programs.includes(name);
 }
 
-/** Those whose arguments hold this name. */
+/** Those whose arguments hold this name: all of them when it is empty. */
 export function programsWith(name: string, programs: string): Program[] {
   return programs.split(/\r?\n/).flatMap((line) => {
-    const [, pid, startedAt = "", command = ""] =
-      /^ *(\d+) (?:(\d+) )?(.*)$/.exec(line) ?? [];
-    return command.includes(name)
-      ? [{ pid: Number(pid), startedAt, command }]
+    const [, pid, parent, startedAt = "", command = ""] =
+      /^ *(\d+) +(\d+) (?:(\d+) )?(.*)$/.exec(line) ?? [];
+    return pid && command.includes(name)
+      ? [{ pid: Number(pid), parent: Number(parent), startedAt, command }]
       : [];
   });
 }
@@ -83,10 +108,9 @@ export async function stopPrograms(
     const now =
       platform === "linux"
         ? commandOf(pid)
-        : await run(
-            "/bin/ps",
+        : await ps(
+            run,
             ["-ww", "-o", "command=", "-p", `${pid}`],
-            "",
             limit - asked,
           ).then((answer) => answer?.stdout);
     // macOS gives its numbers in turn: it takes far longer to come back to one.
@@ -131,9 +155,20 @@ function listProc(): string {
     .filter((pid) => /^\d+$/.test(pid))
     .flatMap((pid) => {
       const command = commandOf(Number(pid));
-      return command ? [`${pid} ${command}`] : [];
+      return command ? [`${pid} ${parentOf(pid)} ${command}`] : [];
     })
     .join("\n");
+}
+
+/** Zero when the system does not tell. The name before it can hold anything. */
+function parentOf(pid: string): number {
+  try {
+    const state = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const [, parent] = /.*\) \S (\d+) /s.exec(state) ?? [];
+    return Number(parent ?? 0);
+  } catch {
+    return 0;
+  }
 }
 
 /** Empty when it has ended. A program of the system itself has none. */

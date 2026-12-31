@@ -19,6 +19,7 @@ export type ProblemCode =
   | "storeNotPrivate"
   | "storeUnavailable"
   | "storeBusy"
+  | "tooManyFiles"
   | "interrupted"
   | "keychainMissing"
   | "keychainRefused"
@@ -49,6 +50,9 @@ export type ProblemCode =
   | "cookieNotEnough"
   | "cancelled"
   | "signedOutMeanwhile"
+  | "savedNotChecked"
+  | "setupStopped"
+  | "badAnswer"
   | "badUsage"
   | "secretInArguments"
   | "secretMissing"
@@ -82,7 +86,17 @@ export type ProblemCode =
   | "serviceFailed"
   | "serviceUnreachable"
   | "serviceNotProven"
-  | "serviceRedirected";
+  | "serviceRedirected"
+  | "unknownAgent"
+  | "agentHasAnother"
+  | "agentRefused"
+  | "agentUnreadable"
+  | "nothingToStart"
+  | "autostartMissing"
+  | "autostartRefused"
+  | "autostartFailed"
+  | "autostartBusy"
+  | "autostartUnsure";
 
 /** The answer may be another one in a while: what was given can be kept. */
 export function isPassing({ code, detail }: Problem): boolean {

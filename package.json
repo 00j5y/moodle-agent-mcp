@@ -1,8 +1,21 @@
 {
   "name": "moodle-agent-mcp",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Unofficial, read-only Moodle connector for AI agents (MCP server)",
+  "keywords": [
+    "mcp",
+    "moodle",
+    "calendar",
+    "reminders",
+    "agent"
+  ],
+  "homepage": "https://github.com/00j5y/moodle-agent-mcp#readme",
+  "bugs": "https://github.com/00j5y/moodle-agent-mcp/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/00j5y/moodle-agent-mcp.git"
+  },
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -22,6 +35,7 @@
     "test": "node --import ./test/limit.ts --test \"test/*.test.ts\"",
     "test:package": "node --test test/package/npx.test.ts",
     "fake-moodle": "node test/fake-moodle/start.ts",
+    "demo": "node test/demo.ts",
     "prepack": "npm run build",
     "prepare": "node -e \"fs.existsSync('.git')&&child_process.spawnSync('git',['config','core.hooksPath','.githooks'])\""
   },

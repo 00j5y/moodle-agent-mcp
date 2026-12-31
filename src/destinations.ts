@@ -61,6 +61,11 @@ export function serviceNamed(name: string): Service | null {
     : null;
 }
 
+/** Whether reminders have somewhere to go without an agent or a terminal. */
+export function hasServices(names: DestinationName[]): boolean {
+  return names.some((name) => serviceNamed(name));
+}
+
 /** What gives access to a service is only read when something leaves. */
 export function destinationsFor(
   names: DestinationName[],
