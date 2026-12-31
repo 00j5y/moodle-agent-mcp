@@ -459,20 +459,45 @@ test("a write that is cut leaves the vault whole", {
   timeout: 45_000,
 }, async (t) => {
   const programs = new Writers(t, "vault-writer.ts");
-  const args = [[file, keyFile, "100000", "MoodleSession"]];
-  let known = 0;
-  let cut = 0;
-  for (let round = 0; round < 6 || cut === 0; round += 1) {
-    assert.ok(round < 20, "it must be stopped during a write");
-    await programs.run(args, async ([writer]) => {
-      await writer?.next("wrote");
-      await writer?.isWriting((round % 6) / 8);
-      writer?.stop();
-    });
-    if (existsSync(`${file}-journal`)) cut++;
-    const cookies = (await open().read()).session?.cookies ?? [];
-    assert.ok(cookies.length > known, "what was written before is there");
-    known = cookies.length;
+  const given = [file, keyFile];
+  const cookies = async () => (await open().read()).session?.cookies ?? [];
+  // Large enough for a cut write to have something to put back.
+  const large = { name: "MoodleSession", value: "0".repeat(100_000) };
+  const { site, health } = KEY;
+  await filled({ session: { site, cookies: [large], signedInAt: 0, health } });
+  let known = await cookies();
+  for (let round = 0; round < 6; round += 1) {
+    // Wherever it is by then: in a write, or between two of them.
+    await programs.run(
+      [[...given, "100000", "MoodleSession"]],
+      async ([writer]) => {
+        await writer?.next("wrote");
+        await writer?.isWriting(round / 8);
+        writer?.stop();
+      },
+    );
+    const now = await cookies();
+    assert.ok(now.length > known.length, "what was written before is there");
+    assert.deepEqual(now.slice(0, known.length), known);
+    known = now;
+
+    // In a write for certain: this one waits there to be stopped.
+    const cutAt = round % 2 === 0 ? "changed" : "spilled";
+    const before = readFileSync(file);
+    await programs.run(
+      [[...given, "1", "MoodleSession", cutAt]],
+      async ([writer]) => {
+        await writer?.next("held");
+        writer?.stop();
+      },
+    );
+    assert.ok(existsSync(`${file}-journal`), "stopped during a write");
+    const isWhole = readFileSync(file).equals(before);
+    assert.equal(isWhole, cutAt === "changed", "how far it had gone");
+    assert.deepEqual(await cookies(), known, "as if it had not begun");
   }
-  t.diagnostic(`stopped during a write: ${cut} times`);
+  const db = new DatabaseSync(file);
+  const check = db.prepare("PRAGMA integrity_check").get();
+  db.close();
+  assert.equal(check?.integrity_check, "ok");
 });

@@ -6,19 +6,24 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { isHelper } from "../src/browser.ts";
 import { LIST, listPrograms, programsWith } from "../src/programs.ts";
 import { Home } from "./agent.ts";
-import { desktop, terminal } from "./desktop.ts";
+import { browserGone, desktop, note, terminal, trial } from "./desktop.ts";
 import {
+  active,
+  activeIn,
   anyPowershell,
   endAll,
+  freeze,
   POWERSHELL,
   PROGRAMS,
   programsIn,
   running,
   timesOfPowershell,
+  until,
+  untilOver,
   withCleanup,
   withPowershell,
 } from "./system.ts";
@@ -48,7 +53,7 @@ test("programs are found by their arguments, until they have ended", async (t) =
  */
 const TWO_PROGRAMS = `function Get-CimInstance {
   $name = "$([char]0xC9)l$([char]0xE8)ve $([char]0x141)"
-  [pscustomobject]@{ ProcessId = 12; ParentProcessId = 1; CreationDate = [DateTime]::UtcNow; CommandLine = "C:\\chrome.exe --type=x ""--user-data-dir=C:\\$name\\p""" }
+  [pscustomobject]@{ ProcessId = 12; ParentProcessId = 1; CreationDate = [DateTime]::UtcNow; ThreadCount = 7; CommandLine = "C:\\chrome.exe --type=x ""--user-data-dir=C:\\$name\\p""" }
   [pscustomobject]@{ ProcessId = 13; ParentProcessId = 12; CommandLine = $null }
 }
 ${isWindows ? "" : "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(28591)"}
@@ -66,7 +71,8 @@ test("on Windows, accents do not hide a program", withPowershell, async (t) => {
     { pid: 13, parent: 12, arguments: "" },
   ]);
   const [found, ...others] = programsWith("chrome", await list(LIST));
-  assert.deepEqual([found?.pid, others], [12, []]);
+  assert.deepEqual([found?.pid, found?.threads, others], [12, 7, []]);
+  assert.match(found?.startedAt ?? "", /^\d{18}$/);
   const helper = ["C:\\chrome.exe --type="];
   assert.ok(isHelper(found?.command ?? "", helper, [profile], "win32"));
 });
@@ -208,7 +214,11 @@ test(
         )
         .filter((piece) => piece !== null);
     });
-    assert.equal(pieces.length, 2, "the keychain, and what freezes a program");
+    assert.equal(
+      pieces.length,
+      3,
+      "the keychain, what freezes a program, and what tells its end",
+    );
     const home = new Home();
     t.after(() => home.remove());
     const script = ["$ErrorActionPreference = 'Stop'", ...pieces, "'compiled'"];
@@ -216,6 +226,48 @@ test(
     assert.equal(stdout.trim(), "compiled");
   },
 );
+
+test("only a program that Windows says to be over is not active", async (t) => {
+  const program = { pid: 12, parent: 1, arguments: "" };
+  const other = { pid: 1, parent: 0, arguments: "" };
+  const isActive = (states: string) => activeIn([program], states).length > 0;
+  for (const states of ["12 absent", "12 exit 0", "12 exit 4294967295"]) {
+    assert.ok(!isActive(`1 exit 259\r\n${states}\r\n`), states);
+  }
+  for (const states of [
+    "",
+    "12 exit 259",
+    "12 exit",
+    "12 exit ",
+    "12 refused",
+    "12 refused 5",
+    "112 absent",
+    "112 exit 0",
+    "12 absent-minded",
+    "1 absent\r\n1 exit 0",
+  ]) {
+    assert.ok(isActive(states), states);
+  }
+  const states = "1 exit 0\r\n12 exit 259\r\n";
+  assert.deepEqual(activeIn([other, program], states), [program]);
+  assert.deepEqual(await active([]), []);
+
+  // On this system: at work, then stuck, then ended.
+  const mark = randomUUID();
+  const waits = "setInterval(() => {}, 1000)";
+  const child = spawn(process.execPath, ["-e", waits, mark]);
+  t.after(() => child.kill("SIGKILL"));
+  const started = await running(mark);
+  assert.equal(started.length, 1);
+  assert.deepEqual(await active(started), started);
+  await freeze(started);
+  assert.deepEqual(await active(started), started);
+  const list = () => running(mark);
+  await assert.rejects(untilOver(list, "its end", 100), /its end/);
+  child.kill("SIGKILL");
+  await untilOver(list, "its end", 5_000);
+  await until(async () => (await active(await list())).length === 0, "its end");
+});
 
 test("a failure is not hidden by the cleaning up that fails after it", async () => {
   const reports: string[] = [];
@@ -238,6 +290,42 @@ test("a failure is not hidden by the cleaning up that fails after it", async () 
     "alone, it is a failure too",
   );
   assert.ok(isClosed, "the next steps are done all the same");
+});
+
+test("a trial fails when a program stays, and says since when", async () => {
+  const told: string[] = [];
+  const context = {
+    name: "a trial",
+    diagnostic: (text: string) => void told.push(text),
+  };
+  let folder = "";
+  await assert.rejects(
+    trial(context as unknown as TestContext, async (_, home) => {
+      folder = home.folder;
+      const start = (...given: string[]) => {
+        const waits = "setInterval(() => {}, 1000)";
+        return spawn(process.execPath, ["-e", waits, "--", folder, ...given]);
+      };
+      const both = [start(), start("--type=renderer")];
+      const listed = async () => (await running(folder)).length;
+      await until(async () => (await listed()) === both.length, "both");
+      note(home, "window ready");
+      both[0]?.kill("SIGKILL");
+      // Windows can list one for a while after its end.
+      await until(async () => (await listed()) === 1, "the end of the first");
+      await browserGone(home, 1_000);
+    }),
+    /still waiting after 1 s: the end of the browser/,
+  );
+  const said = told.join("\n");
+  assert.match(
+    said,
+    /itself was gone for \d+\.\d s;.*"programs":\["renderer"\]/,
+  );
+  assert.match(said, /steps: window ready at .*, browser itself gone at /);
+  assert.doesNotMatch(said, /nothing left/);
+  assert.ok(!said.includes(folder), "no path");
+  assert.deepEqual(await running(folder), [], "stopped afterwards");
 });
 
 test("a file of tests that cannot end is stopped, and says why", async () => {

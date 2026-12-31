@@ -17,6 +17,7 @@ import {
   closingsOf,
   dataOf,
   KEY_PLACE,
+  note,
   onDesktop,
   PASSWORD,
   profileFolders,
@@ -27,6 +28,7 @@ import {
 import type { FakeMoodle } from "./fake-moodle/server.ts";
 import { leaked } from "./leaks.ts";
 import {
+  active,
   endAll,
   freeze,
   isListening,
@@ -87,11 +89,16 @@ async function startSignIn(moodle: FakeMoodle, home: Home) {
     "the sign-in",
   );
   assert.equal(child.exitCode, null, said);
+  note(home, "window ready");
   return {
     child,
     stop: async (signal?: NodeJS.Signals) => {
-      if (signal) child.kill(signal);
+      if (signal) {
+        child.kill(signal);
+        note(home, `command sent ${signal}`);
+      }
       const [code] = await closed;
+      note(home, "command over");
       moodle.clearFaults();
       return { code, said };
     },
@@ -179,7 +186,8 @@ async function assertCalendarWorks(moodle: FakeMoodle, home: Home) {
 
 test("signing in with a browser", {
   ...onRealSystem,
-  concurrency: 3,
+  // The trials of the other files run meanwhile: a small Mac has gone too slow.
+  concurrency: process.platform === "darwin" ? 2 : 3,
 }, async (t) => {
   await Promise.all([
     t.test("keeps the session, and only the session", (t) =>
@@ -379,7 +387,7 @@ test("signing in with a browser", {
           assert.ok(usual.every(isRunning), "still open");
           const [closing] = closingsOf(home);
           assert.ok(closing && !closing.isErased);
-          assert.ok(closing.late.includes("another"));
+          assert.ok(closing.late.includes("another (main)"));
           const everyone = await running("");
           const parents = new Map(
             everyone.map(({ pid, parent }) => [pid, parent]),
@@ -396,7 +404,8 @@ test("signing in with a browser", {
             naming.some(({ pid }) => parents.get(pid) === usual[2]?.pid),
           );
           const others = naming.filter(({ pid }) => !isOfUsual(pid));
-          assert.deepEqual(others, [], "those of the window are stopped");
+          const still = await active(others);
+          assert.deepEqual(still, [], "those of the window are stopped");
           if (process.platform !== "win32") {
             assert.ok(closing.stopped.length > 0);
           }

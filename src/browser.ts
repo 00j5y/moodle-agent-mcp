@@ -17,10 +17,14 @@ import { createPrivately, fileProblem } from "./private-file.ts";
 import { Problem } from "./problem.ts";
 import {
   commandOf,
+  isIn,
   isInUse,
+  isOlder,
   listPrograms,
   type Program,
   programsWith,
+  type Stop,
+  type Stops,
   stopPrograms,
 } from "./programs.ts";
 import { environmentForOthers } from "./settings.ts";
@@ -29,6 +33,8 @@ const ANSWER_MS = 30_000;
 /** What the browser has to end by itself, then its other programs. */
 const CLOSING_MS = 5_000;
 const HELD_MS = 3_000;
+/** The other program of a browser that writes last. */
+const CRASHES = "crashpad-handler";
 /** All of it, stops by force and erasing included. `slow` promises the rest. */
 const CLOSED_MS = CLOSING_MS + 30_000;
 const PROFILE = /^browser-(\d+)-/;
@@ -65,6 +71,28 @@ export interface Closing {
   late: string[];
   stopped: string[];
   isErased: boolean;
+  erasing: Erasing;
+  /** What the system was asked meanwhile, in turn. */
+  rounds: Round[];
+}
+
+/** How many times its profile was erased, and what the system last refused. */
+interface Erasing {
+  tries: number;
+  code: string;
+}
+
+/** How long it took to answer, and what came of each program to stop. */
+export interface Round {
+  asked: "list" | "stop";
+  ms: number;
+  isAnswered: boolean;
+  /** Each one by what it does in the browser. */
+  stops: (Omit<Stop, "pid"> & {
+    type: string;
+    /** What it still has to run in the list that follows, when it is there. */
+    threads: number | null;
+  })[];
 }
 
 /** Nothing listens to it but the tests: they show it for a computer out of reach. */
@@ -92,6 +120,8 @@ export class Browser extends EventEmitter {
   #helpers: string[] = [];
   /** The number of its main one, when it is not the one that was started. */
   #main: number | null = null;
+  /** When the one that was started ended: its number was its own until then. */
+  #endedAt = 0;
   #closing: Promise<void> | undefined;
 
   private constructor(
@@ -107,7 +137,10 @@ export class Browser extends EventEmitter {
     this.#told = told;
     // The exit is what matters, however it comes.
     child.on("error", () => this.#stopped());
-    child.on("exit", () => this.#stopped());
+    child.on("exit", () => {
+      this.#endedAt = Date.now();
+      this.#stopped();
+    });
     // Without a free file descriptor, it does not even have its streams.
     const [, , , input, output] = (child.stdio ?? []) as unknown as [
       null,
@@ -224,8 +257,14 @@ export class Browser extends EventEmitter {
     if (this.#helpers.length === 0) this.#recognize();
     const wasStopped = await this.#endBrowser();
     const ended = Date.now();
-    const result = await this.#eraseOnceUnused(limit, () => {
-      if (!wasStopped) this.#told.slow();
+    const result = await eraseOnceUnused(this.#profile, limit, {
+      helpers: this.#helpers,
+      // A number that has not ended yet is still its own.
+      mains: () => [this.#main, this.#isRunning ? this.#process.pid : null],
+      held: new Map([[this.#process.pid ?? 0, this.#endedAt]]),
+      slow: () => {
+        if (!wasStopped) this.#told.slow();
+      },
     });
     const closing: Closing = {
       profile: this.#profile,
@@ -259,64 +298,6 @@ export class Browser extends EventEmitter {
     // Even so, a program can be held by its system.
     await Promise.race([exit, patience()]);
     return true;
-  }
-
-  /**
-   * The other programs of a browser can end after it, and write until then: a
-   * profile erased too early comes back. They end when they see that it has, the
-   * one that saves crashes after all the others. One that is stuck never does,
-   * and those that wait for it neither: past the usual time, they are stopped.
-   * Any other program that has this profile in its arguments is left alone, and
-   * the profile with it: it can be the usual browser of the user, or one of the
-   * other programs of that one, that would bring it down. The main one of
-   * this window needs no such search: it was stopped as the one that was started.
-   * A script can stand between the two: it then ends once the others have.
-   */
-  async #eraseOnceUnused(limit: number, slow: () => void) {
-    const name = basename(this.#profile);
-    // Browsers can follow the links that lead to it.
-    const profiles = [this.#profile, realPathOf(this.#profile)];
-    const patience = Date.now() + CLOSING_MS;
-    let grace = 0;
-    const late = new Set<string>();
-    const stopped = new Set<string>();
-    let isErased = false;
-    while (true) {
-      const isLate = Date.now() > patience;
-      const timeLeft = () => Math.max(limit - HELD_MS - Date.now(), 1);
-      const list = await listPrograms(undefined, undefined, timeLeft());
-      if (!isInUse(name, list)) {
-        isErased = await removeProfile(this.#profile);
-        break;
-      }
-      if (isLate) {
-        const programs = programsWith(name, list ?? "");
-        const own = withoutOthers(
-          programs.filter(({ command }) =>
-            isHelper(command, this.#helpers, profiles),
-          ),
-          programsWith("", list ?? ""),
-          name,
-          // A number that has not ended yet is still its own.
-          [this.#main, this.#isRunning ? this.#process.pid : null],
-        );
-        if (stopped.size === 0) {
-          for (const program of programs) {
-            late.add(own.includes(program) ? describe(program) : "another");
-          }
-          if (own.length > 0) slow();
-        }
-        if (timeLeft() === 1) break;
-        if (own.length === 0 && Date.now() > grace) break;
-        for (const program of own) stopped.add(describe(program));
-        await stopPrograms(own, undefined, undefined, timeLeft()).catch(
-          () => {},
-        );
-        if (own.length > 0) grace = Date.now() + HELD_MS;
-      }
-      await sleep(100);
-    }
-    return { late: [...late], stopped: [...stopped], isErased };
   }
 
   async #onPage(targetId: string, method: string, params: object) {
@@ -554,6 +535,149 @@ export function withoutOthers(
   return helpers.filter(isOwn);
 }
 
+/**
+ * The other programs of a browser can end after it, and write until then: a
+ * profile erased too early comes back. They end when they see that it has, the
+ * one that saves crashes after all the others. One that is stuck never does,
+ * and those that wait for it neither: past the usual time, they are stopped.
+ * Any other program that has this profile in its arguments is left alone, and
+ * the profile with it: it can be the usual browser of the user, or one of the
+ * other programs of that one, that would bring it down. The main one of
+ * this window needs no such search: it was stopped as the one that was started,
+ * and nobody else can have its number until it has ended.
+ * A script can stand between the two: it then ends once the others have.
+ *
+ * Windows can show the main one after it has ended, when its number could be
+ * that of another. One that started before `held`, the last time when each
+ * number was certainly its own, is still the same: another one that has its
+ * number can only have started later.
+ *
+ * Windows can show a program long after it was stopped. Nothing can be asked of
+ * it any more, and it runs nothing: it does not keep the profile from being
+ * erased, only the files that it still holds do. The one that saves crashes is
+ * waited for all the same.
+ */
+export async function eraseOnceUnused(
+  profile: string,
+  limit: number,
+  {
+    helpers,
+    mains,
+    held = new Map(),
+    slow,
+    patienceMs = CLOSING_MS,
+    platform = process.platform,
+    run,
+  }: {
+    helpers: string[];
+    mains: () => (number | null | undefined)[];
+    held?: Map<number, number>;
+    slow: () => void;
+    patienceMs?: number;
+    platform?: NodeJS.Platform;
+    run?: Run;
+  },
+) {
+  const name = basename(profile);
+  // Browsers can follow the links that lead to it.
+  const profiles = [profile, realPathOf(profile)];
+  const patience = Date.now() + patienceMs;
+  let grace = 0;
+  const late = new Set<string>();
+  const stopped = new Set<string>();
+  const rounds: Round[] = [];
+  const erasing: Erasing = { tries: 0, code: "" };
+  let isErased = false;
+  // The system has set their end: those that need not be stopped any more, then
+  // those that need not be waited for either.
+  const ending: Program[] = [];
+  const over: Program[] = [];
+  // On Windows, stopping them also tells what is left.
+  let left: string | null = null;
+  while (true) {
+    const isLate = Date.now() > patience;
+    const timeLeft = () => Math.max(limit - HELD_MS - Date.now(), 1);
+    const asked = Date.now();
+    for (const pid of mains()) if (pid) held.set(pid, asked);
+    const list = left ?? (await listPrograms(platform, run, timeLeft()));
+    if (left === null) {
+      const ms = Date.now() - asked;
+      const isAnswered = list !== null;
+      rounds.push({ asked: "list", ms, isAnswered, stops: [] });
+    }
+    left = null;
+    if (!isInUse(name, list, over)) {
+      // Looked at once more after it was erased: nothing came back.
+      if (isErased && !existsSync(profile)) break;
+      isErased = await removeProfile(profile, erasing);
+      // Those that are still there can hold a file for a while.
+      if (!isInUse(name, list) || timeLeft() === 1) break;
+    } else if (isLate) {
+      // One that can still write is back.
+      if (list !== null) isErased = false;
+      const programs = programsWith(name, list ?? "");
+      const known = [
+        ...mains(),
+        ...programs
+          .filter((program) => isOlder(program, held.get(program.pid) ?? 0))
+          .map(({ pid }) => pid),
+      ];
+      const own = withoutOthers(
+        programs.filter(({ command }) =>
+          isHelper(command, helpers, profiles, platform),
+        ),
+        programsWith("", list ?? ""),
+        name,
+        known,
+        platform,
+      );
+      // The main one was stopped too. Only Windows can tell more of its end.
+      if (platform === "win32") {
+        own.push(...programs.filter(({ pid }) => known.includes(pid)));
+      }
+      if (stopped.size === 0) {
+        for (const program of programs) {
+          const kind = describe(program);
+          late.add(own.includes(program) ? kind : `another (${kind})`);
+        }
+        if (own.length > 0) slow();
+      }
+      if (timeLeft() === 1) break;
+      const awaited = own.filter((program) => !isIn(over, program));
+      if (awaited.length === 0 && Date.now() > grace) break;
+      const active = awaited.filter((program) => !isIn(ending, program));
+      if (active.length > 0) {
+        for (const program of active) stopped.add(describe(program));
+        const { round, stops, programs } = await stopRound(
+          active,
+          timeLeft(),
+          platform,
+          run,
+        );
+        rounds.push(round);
+        left = programs;
+        grace = Date.now() + HELD_MS;
+        // An answer that was cut proves nothing.
+        for (const program of programs === null ? [] : active) {
+          const end = stops.find(({ pid }) => pid === program.pid)?.end;
+          if (end !== "decided" && end !== "complete") continue;
+          ending.push(program);
+          const isLast = describe(program) === CRASHES;
+          if (end === "complete" || !isLast) over.push(program);
+        }
+      }
+    }
+    if (left === null) await sleep(100);
+  }
+  return {
+    late: [...late],
+    stopped: [...stopped],
+    isErased: isErased && !existsSync(profile),
+    erasing,
+    rounds,
+  };
+}
+
 /** Ends each argument as Linux does. A quote after a backslash is a text. */
 function separated(command: string): string {
   return command
@@ -578,7 +702,39 @@ function realPathOf(path: string): string {
 /** What it does in the browser, without any path. */
 function describe({ command }: { command: string }): string {
   const [, type] = /\W--type=([\w-]+)/.exec(command) ?? [];
-  return type ?? (/\W--database=/.test(command) ? "crashpad-handler" : "main");
+  if (type) return type;
+  if (/\W--database=/.test(command)) return CRASHES;
+  return /\W--user-data-dir=/.test(command) ? "main" : "not a browser";
+}
+
+/** Stops them, and keeps what came of it for the tests. */
+async function stopRound(
+  programs: Program[],
+  timeoutMs: number,
+  platform?: NodeJS.Platform,
+  run?: Run,
+) {
+  const asked = Date.now();
+  const nothing: Stops = { stops: [], programs: null };
+  const answer = await stopPrograms(programs, platform, run, timeoutMs).catch(
+    () => nothing,
+  );
+  const after = programsWith("", answer.programs ?? "");
+  const round: Round = {
+    asked: "stop",
+    ms: Date.now() - asked,
+    isAnswered: answer.stops.length === programs.length,
+    stops: answer.stops.map(({ pid, ...stop }) => {
+      const program = programs.find((one) => one.pid === pid);
+      const still = after.find((one) => program && isIn([program], one));
+      return {
+        type: program ? describe(program) : "another",
+        ...stop,
+        threads: still?.threads ?? null,
+      };
+    }),
+  };
+  return { round, ...answer };
 }
 
 /**
@@ -630,10 +786,16 @@ function browserOf(profile: string): number | null {
  * for a moment. `maxRetries` would start again for the file, for its folder and
  * for the profile, each time in full: eleven minutes for one file.
  */
-async function removeProfile(path: string): Promise<boolean> {
+async function removeProfile(
+  path: string,
+  erasing: Erasing = { tries: 0, code: "" },
+): Promise<boolean> {
   const limit = Date.now() + HELD_MS;
   while (true) {
-    await rm(path, { recursive: true, force: true }).catch(() => {});
+    erasing.tries += 1;
+    await rm(path, { recursive: true, force: true }).catch(({ code }) => {
+      erasing.code = `${code}`;
+    });
     if (!existsSync(path)) return true;
     if (Date.now() > limit) return false;
     await sleep(100);

@@ -113,18 +113,24 @@ export async function setUp(
 ): Promise<Conversation> {
   const questions = Object.entries(questionsIn(language)) as [Name, string][];
   const left = structuredClone(answers);
-  const child = spawn(
-    process.execPath,
-    [program, "setup", "--lang", language, ...options],
-    { env: { ...home.env, ...env }, timeout: 60_000 },
-  );
+  const command = [program, "setup", "--lang", language, ...options];
+  // As on a screen, all it says goes the same way: read from two of them, its
+  // answers and its questions could change places. Windows has no such shell.
+  const [first, given] =
+    process.platform === "win32"
+      ? [process.execPath, command]
+      : [
+          "/bin/sh",
+          ["-c", 'exec "$0" "$@" 2>&1', process.execPath, ...command],
+        ];
+  const child = spawn(first, given, {
+    env: { ...home.env, ...env },
+    timeout: 60_000,
+  });
   const asked: Name[] = [];
   let output = "";
   let read = 0;
-  child.stdout.setEncoding("utf8").on("data", (text) => {
-    output += text;
-  });
-  child.stderr.setEncoding("utf8").on("data", (text) => {
+  const hear = (text: string) => {
     output += text;
     for (;;) {
       const next = questions
@@ -144,7 +150,10 @@ export async function setUp(
       if (asked.length > leaveAt || answer === undefined) child.stdin.end();
       else child.stdin.write(`${answer}\n`);
     }
-  });
+  };
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.setEncoding("utf8").on("data", hear);
+  }
   const [code] = await once(child, "close");
   return { code, output, asked };
 }
