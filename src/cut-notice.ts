@@ -23,7 +23,7 @@ export async function tellCut(
   const { calendar, session } = await connections.vault.read();
   if (session?.health.problem?.code !== "sessionExpired") return;
   if (quietUntil(quiet, zone, Date.now()) !== null) return;
-  const { signedInAt, cutTold = [] } = session;
+  const { signedInAt } = session;
   const id = createHash("sha256")
     .update(`cut ${session.site} ${signedInAt}`)
     .digest("hex");
@@ -36,13 +36,15 @@ export async function tellCut(
   let failure: Problem | null = null;
   for (const destination of destinations) {
     if (signal.aborted) return;
-    if (cutTold.includes(destination.name)) continue;
+    if (!(await connections.claimCut(signedInAt, destination.name))) continue;
     try {
       await sendInTime(destination, message);
-      await connections.toldCut(signedInAt, destination.name);
     } catch (error) {
       failure ??= error instanceof Problem ? error : new Problem("sendFailed");
+      await connections.toldCut(signedInAt, destination.name, false);
+      continue;
     }
+    await connections.toldCut(signedInAt, destination.name);
   }
   if (failure) throw failure;
 }

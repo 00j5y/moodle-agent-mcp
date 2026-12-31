@@ -32,6 +32,8 @@ const MAX_OLD = 100;
 const PRUDENT_MS = 5 * 60_000;
 const MIN_KEEP_MS = 20_000;
 const MAX_KEEP_MS = 30 * 60_000;
+/** Longer than any message takes to leave. */
+const CLAIM_MS = 5 * 60_000;
 
 /** How often to visit the site: three times before it would end the session. */
 export function keepEveryMs(timeout: number): number {
@@ -228,11 +230,39 @@ export class Connections {
     }
   }
 
-  /** Remembers that a destination was told that the session is over. */
-  async toldCut(signedInAt: number, name: string): Promise<void> {
+  /**
+   * Books the message that says the session is over, before it leaves: of the
+   * programs that see the cut together, one only sends it. False when it has
+   * left, or when another is sending it. A booking that nobody settled, its
+   * program killed, lapses.
+   */
+  async claimCut(signedInAt: number, name: string): Promise<boolean> {
+    let isMine = false;
     await this.vault.update(({ session }) => {
       if (session?.signedInAt !== signedInAt) return;
-      session.cutTold = [...new Set([...(session.cutTold ?? []), name])];
+      const claimedAt = session.cutClaims?.[name];
+      isMine =
+        !session.cutTold?.includes(name) &&
+        (claimedAt === undefined || Date.now() - claimedAt > CLAIM_MS);
+      if (isMine) {
+        session.cutClaims = { ...session.cutClaims, [name]: Date.now() };
+      }
+    });
+    return isMine;
+  }
+
+  /** Settles `claimCut`: without `hasLeft`, the message is tried again. */
+  async toldCut(
+    signedInAt: number,
+    name: string,
+    hasLeft = true,
+  ): Promise<void> {
+    await this.vault.update(({ session }) => {
+      if (session?.signedInAt !== signedInAt) return;
+      delete session.cutClaims?.[name];
+      if (hasLeft) {
+        session.cutTold = [...new Set([...(session.cutTold ?? []), name])];
+      }
     });
   }
 

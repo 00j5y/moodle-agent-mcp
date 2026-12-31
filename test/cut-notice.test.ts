@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Connections } from "../src/connections.ts";
+import { commandLine } from "../src/context.ts";
+import { tellCut } from "../src/cut-notice.ts";
+import type { Destination } from "../src/destinations.ts";
+import { messagesFor } from "../src/messages.ts";
+import { readSettings } from "../src/settings.ts";
+import { TimeZone } from "../src/timezone.ts";
 import { Home } from "./agent.ts";
 import { type FakeMoodle, startFakeMoodle } from "./fake-moodle/server.ts";
 import { connect } from "./fake-moodle/signed-in.ts";
@@ -88,4 +96,67 @@ test("the status never calls a session it just found over active", async () => {
   const said = await home.run(["status"]);
   assert.match(said, /The Moodle session is over/);
   assert.doesNotMatch(said, /Moodle session \(.*\): active/);
+});
+
+/** A destination that takes its time, and counts what left. */
+function slow(sent: string[], ms: number) {
+  return {
+    name: "slow",
+    send: async () => {
+      await sleep(ms);
+      sent.push("sent");
+    },
+  };
+}
+
+async function cutSession() {
+  const connections = await connect(home, moodle, "session");
+  moodle.expireSessions();
+  const { session } = await connections.vault.read();
+  assert.ok(session);
+  await connections.confirmSession(session.signedInAt).catch(() => {});
+  const tell = (destination: Destination, from = connections) =>
+    tellCut(
+      from,
+      [destination],
+      messagesFor("en", commandLine),
+      { quiet: null, zone: new TimeZone("Europe/Paris") },
+      new AbortController().signal,
+    );
+  return { connections, signedInAt: session.signedInAt, tell };
+}
+
+test("two programs that see the cut together send one message", async () => {
+  const { tell } = await cutSession();
+  const sent: string[] = [];
+  const other = new Connections(readSettings(home.env));
+  await Promise.all([
+    tell(slow(sent, 1500)),
+    sleep(500).then(() => tell(slow(sent, 1500), other)),
+  ]);
+  await tell(slow(sent, 0));
+  assert.equal(sent.length, 1);
+});
+
+test("a message that a killed program never sent leaves later", async (t) => {
+  const { connections, signedInAt, tell } = await cutSession();
+  assert.ok(await connections.claimCut(signedInAt, "slow"));
+  const sent: string[] = [];
+  await tell(slow(sent, 0));
+  assert.equal(sent.length, 0);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10 * 60_000 });
+  await tell(slow(sent, 0));
+  assert.equal(sent.length, 1);
+});
+
+test("a message that did not leave is tried again", async () => {
+  const { tell } = await cutSession();
+  const down = {
+    name: "slow",
+    send: () => Promise.reject(new Error("down")),
+  };
+  await assert.rejects(tell(down));
+  const sent: string[] = [];
+  await tell(slow(sent, 0));
+  assert.equal(sent.length, 1);
 });

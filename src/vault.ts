@@ -69,6 +69,8 @@ const session = z.object({
   timeout: z.number().optional(),
   /** The destinations that were told that the site ended it. */
   cutTold: z.array(z.string()).optional(),
+  /** When a program set out to tell a destination, until it has. */
+  cutClaims: z.record(z.string(), z.number()).optional(),
 });
 export type Session = z.infer<typeof session>;
 
