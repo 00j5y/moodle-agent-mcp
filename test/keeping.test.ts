@@ -38,8 +38,8 @@ async function keep(connections: Connections, forMs: number): Promise<void> {
   }
 }
 
-test("three visits fit before the site ends the session", () => {
-  assert.equal(keepEveryMs(300), 100_000);
+test("two visits fit before the site ends the session", () => {
+  assert.equal(keepEveryMs(300), 150_000);
   assert.equal(keepEveryMs(8 * 3600), 30 * MINUTE);
   assert.equal(keepEveryMs(30), 20_000);
   assert.equal(keepEveryMs(0), 5 * MINUTE, "a site that does not tell it");
@@ -53,7 +53,7 @@ test("the session is kept alive far beyond the delay, by one quiet page", async 
   assert.equal(session?.timeout, 300);
   const asked = moodle.requests.map(({ method, path }) => `${method} ${path}`);
   assert.deepEqual([...new Set(asked)], [`GET ${PREFERENCES}`]);
-  assert.equal(asked.length, 36, "one every 100 seconds, not more");
+  assert.equal(asked.length, 24, "one every 150 seconds, not more");
 });
 
 test("without visits, the site ends the session", async () => {
@@ -93,7 +93,7 @@ test("two programs keep one session, renewed with each page", async () => {
   const programs = [connections, another(), another()];
   for (let turn = 0; turn < 12; turn += 1) {
     await Promise.all(programs.map((program) => program.keepSession(clock)));
-    now += 100_000;
+    now += 150_000;
   }
   const { session } = await another().vault.read();
   assert.equal(session?.health.problem, null);
@@ -104,7 +104,7 @@ test("a program started anew goes on with the renewed cookie", async () => {
   moodle.renewSessions = true;
   await connect(home, moodle, "session");
   await another().keepSession(clock);
-  now += 100_000;
+  now += 150_000;
   await another().keepSession(clock);
   const { session } = await another().vault.read();
   assert.equal(session?.health.problem, null);

@@ -654,3 +654,30 @@ test("accepts https links only, except on this machine", () => {
   assert.equal(refused("https://me:key@moodle.example.org/"), "badLink");
   assert.equal(refused("moodle.example.org/calendar"), "badLink");
 });
+
+for (const [name, silent, detail] of [
+  ["killed", 60_000, /\d/],
+  ["still going on", 0, /^$/],
+] as const) {
+  test(`a first reading ${name} is not waited for`, {
+    timeout: 45_000,
+  }, async () => {
+    const link = new CalendarLink(moodle.calendarUrl);
+    const then = Date.now() - silent;
+    await Store.use(file, (store) => {
+      const claimedAt = store.claimReading(link.id, () => then) as number;
+      store.keepReading(link.id, claimedAt, 56, then);
+    });
+    const connections = {
+      calendarLink: async () => link,
+    } as unknown as Connections;
+    const settings = { zone, dataFile: file } as Settings;
+    const started = performance.now();
+    await assert.rejects(
+      withCalendar(connections, settings, messagesFor("en"), () => "read"),
+      { code: "notReadYet", detail },
+    );
+    assert.ok(performance.now() - started < 30_000);
+    assert.deepEqual(moodle.requests, [], "nothing more asked of Moodle");
+  });
+}

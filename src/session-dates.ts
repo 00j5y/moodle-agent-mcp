@@ -13,8 +13,11 @@ import type { Session } from "./vault.ts";
 
 const DAY_S = 86_400;
 const LOOKAHEAD_DAYS = 365;
-/** Far more than a year of dates needs. */
-const MAX_PAGES = 100;
+/**
+ * For one reading: far more than a year of dates needs, and few enough for the
+ * readings and visits of a day to stay under 1,500 requests.
+ */
+const MAX_REQUESTS = 180;
 /** What one reading may fail on and still give the other dates. */
 const UNREADABLE = ["pageUnknown", "pageTooHeavy", "notAllowed"];
 
@@ -34,6 +37,7 @@ export class SessionDates implements DateSource {
   readonly #secrets: string[];
   #onRequest: (() => void) | undefined;
   #incomplete = false;
+  #asked = 0;
 
   constructor(session: Session, connections: Connections, pace: Pace) {
     this.site = session.site;
@@ -49,6 +53,7 @@ export class SessionDates implements DateSource {
   async read(_?: unknown, onRequest?: () => void): Promise<Calendar> {
     this.#onRequest = onRequest;
     this.#incomplete = false;
+    this.#asked = 0;
     const hide = await this.#connections.secretHider();
     const events = new Map<number, PageEvent>();
     const from = Math.floor(Date.now() / 1000);
@@ -67,7 +72,7 @@ export class SessionDates implements DateSource {
   /**
    * Fills `events` with the dates, and returns how many are known to be
    * missing: a date is never left out without being counted, or the list
-   * being called incomplete when the limit of pages stops the reading.
+   * being called incomplete when the limit of requests stops the reading.
    *
    * The "upcoming events" page shows as many dates as the account asks for,
    * which is not known here, from a whole hour on, the oldest start first.
@@ -81,8 +86,8 @@ export class SessionDates implements DateSource {
     let unreadable = 0;
     let full = 0;
     let time = from;
-    for (let pages = 0; time <= limit; pages += 1) {
-      if (pages >= MAX_PAGES) {
+    while (time <= limit) {
+      if (this.#asked >= MAX_REQUESTS) {
         this.#incomplete = true;
         break;
       }
@@ -127,9 +132,8 @@ export class SessionDates implements DateSource {
     limit: number,
   ): Promise<number> {
     let failed = await this.#day(events, from);
-    let requests = 1;
     const listed = new Map<number, number>();
-    for (let month = from; month <= limit; requests += 1) {
+    for (let month = from; month <= limit; ) {
       let days: CalendarMonth["days"];
       try {
         ({ days } = await this.#month(month));
@@ -151,11 +155,10 @@ export class SessionDates implements DateSource {
     let missing = 0;
     for (const [id, time] of listed) {
       if (events.has(id)) continue;
-      if (requests >= MAX_PAGES) {
+      if (this.#asked >= MAX_REQUESTS) {
         this.#incomplete = true;
         break;
       }
-      requests += 1;
       await this.#day(events, time);
       if (!events.has(id)) missing += 1;
     }
@@ -196,6 +199,7 @@ export class SessionDates implements DateSource {
   }
 
   async #view(view: "upcoming" | "day" | "month", time: number) {
+    this.#asked += 1;
     const site = new MoodleSite(this.site);
     const url = site.page("/calendar/view.php");
     url.searchParams.set("view", view);

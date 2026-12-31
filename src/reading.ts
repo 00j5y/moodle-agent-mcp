@@ -4,10 +4,12 @@ import type { DateSource } from "./date-source.ts";
 import type { Calendar } from "./ical.ts";
 import { isBusy } from "./private-file.ts";
 import { Problem } from "./problem.ts";
-import type { CalendarState, Store } from "./store.ts";
+import { type CalendarState, isGoingOn, type Store } from "./store.ts";
 import type { TimeZone } from "./timezone.ts";
 
 const POLL_MS = 200;
+/** Less than an agent waits for an answer. */
+const PATIENCE_MS = 20_000;
 
 /**
  * Reads the calendar again if the last reading is old enough. A failed reading
@@ -22,6 +24,7 @@ export async function updateCalendar(
   clock: () => number = Date.now,
   isCurrent: () => Promise<boolean> = async () => true,
 ): Promise<CalendarState> {
+  const until = performance.now() + PATIENCE_MS;
   for (let isFirst = true; ; isFirst = false) {
     let claimedAt: number | null;
     try {
@@ -46,8 +49,10 @@ export async function updateCalendar(
     }
     const state = store.state(link.id);
     if (!state) throw new Problem("interrupted");
-    // Another agent is doing the very first reading: nothing to show before.
     if (!state.running || state.readAt !== null) return state;
+    // Another agent is doing the very first reading: nothing to show before.
+    // It is not waited for long, nor at all once its process is silent.
+    if (!isGoingOn(state, clock()) || performance.now() > until) return state;
     await sleep(POLL_MS);
   }
 }

@@ -259,7 +259,7 @@ Un document peut aussi contenir des consignes faites pour piéger un agent. Le c
 
 Tant que `watch` ou le [démarrage automatique](#les-envoyer-tout-seuls) tourne, la session Moodle est entretenue tant que le site ne la coupe pas. Il n'y a rien à régler.
 
-- Il visite une page légère, tes préférences, trois fois pendant le délai que ton site annonce, et au moins toutes les 30 minutes. Un site qui n'en annonce aucun est visité toutes les 5 minutes. La visite ne fait que lire.
+- Il visite une page légère, tes préférences, deux fois pendant le délai que ton site annonce, et au moins toutes les 30 minutes. Un site qui n'en annonce aucun est visité toutes les 5 minutes. La visite ne fait que lire.
 - **Moodle te voit alors connecté**, jour et nuit : la date de ton dernier accès, et des listes comme les utilisateurs en ligne, peuvent le montrer à d'autres.
 - Le cookie que Moodle renouvelle est enregistré : redémarrer le programme ou la machine ne perd pas la session.
 - Le connecteur ne garde ni ton mot de passe ni le cookie de la page de connexion de ton établissement : il ne peut pas se reconnecter seul. Quand le site coupe quand même la session, après une maintenance, une déconnexion forcée ou un changement de mot de passe, chaque destination reçoit un seul message qui dit quoi faire. Un réseau en panne un moment n'est pas une coupure.
@@ -447,7 +447,7 @@ Les cours sont lus une requête à la fois, à une seconde d'écart au moins, po
 
 Chaque connexion est vérifiée au plus une fois toutes les 15 minutes, ou une minute après un échec, et seulement quand un agent pose une question, quand tu lances `status`, ou quand des rappels sont cherchés. `calendar`, `signin` et `key` vérifient une fois, tout de suite, ce que tu leur donnes.
 
-Sans lien de calendrier, les dates sont lues sur les pages du calendrier, au plus une fois toutes les 15 minutes. Un calendrier qui demande plus de neuf pages est lu moins souvent, 100 secondes de plus par page, et la réponse le dit : une date qui change peut alors mettre ce temps à apparaître, jusqu'à quelques heures dans le pire cas. Avec les visites qui entretiennent la session, on reste sous environ 1 500 requêtes par jour, tant que le site garde une session cinq minutes ou plus. Quand il y a trop de dates pour toutes les lire, la réponse dit que la liste est incomplète.
+Sans lien de calendrier, les dates sont lues sur les pages du calendrier, au plus une fois toutes les 15 minutes. Un calendrier qui demande plus de sept pages est lu moins souvent, 120 secondes de plus par page, et la réponse le dit : une date qui change peut alors mettre ce temps à apparaître, jusqu'à six heures dans le pire cas. Avec les visites qui entretiennent la session, on reste sous environ 1 500 requêtes par jour, tant que le site répond et garde une session cinq minutes ou plus. Quand il y a trop de dates pour toutes les lire, la réponse dit que la liste est incomplète.
 
 Ils sont dans deux dossiers, et le démarrage automatique ajoute une chose en dehors :
 

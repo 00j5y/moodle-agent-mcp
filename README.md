@@ -258,7 +258,7 @@ A document can also hold instructions meant to trick an agent. The connector mar
 
 While `watch` or the [automatic start](#send-them-by-themselves) runs, the session of Moodle is kept alive as long as the site does not cut it. Nothing to set.
 
-- It visits one light page, your preferences, three times within the delay that your site tells, and at least every 30 minutes. A site that tells none is visited every 5 minutes. The visit only reads.
+- It visits one light page, your preferences, twice within the delay that your site tells, and at least every 30 minutes. A site that tells none is visited every 5 minutes. The visit only reads.
 - **Moodle then sees you as connected**, day and night: the date of your last access, and lists such as the users online, can show it to others.
 - The cookie that Moodle renews is saved, so a restart of the program or of the machine does not lose the session.
 - The connector keeps neither your password nor the cookie of your institution's sign-on page: it cannot sign in again by itself. When the site ends the session anyway, after a maintenance, a forced sign-out or a new password, each destination gets one single message with what to do. A network that fails for a while is not such an end.
@@ -446,7 +446,7 @@ Courses are read one request at a time, at least one second apart, for all the a
 
 Each connection is checked at most once every 15 minutes, or one minute after a failure, and only when an agent asks a question, when you run `status`, or when reminders are looked for. `calendar`, `signin` and `key` check what you give them once, right away.
 
-Without a calendar link, the dates are read from the pages of the calendar, at most once every 15 minutes. A calendar that takes more than nine pages is read less often, 100 seconds more for each page, and the answer says so: a date that changes can then take that long to show, up to a few hours in the worst case. With the visits that keep the session, this stays under about 1,500 requests a day, as long as the site keeps a session five minutes or more. When there are too many dates to read them all, the answer calls the list incomplete.
+Without a calendar link, the dates are read from the pages of the calendar, at most once every 15 minutes. A calendar that takes more than seven pages is read less often, 120 seconds more for each page, and the answer says so: a date that changes can then take that long to show, up to six hours in the worst case. With the visits that keep the session, this stays under about 1,500 requests a day, as long as the site answers and keeps a session five minutes or more. When there are too many dates to read them all, the answer calls the list incomplete.
 
 They are in two folders, and the automatic start adds one thing outside of them:
 

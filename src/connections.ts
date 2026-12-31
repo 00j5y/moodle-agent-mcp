@@ -35,11 +35,15 @@ const MAX_KEEP_MS = 30 * 60_000;
 /** Longer than any message takes to leave. */
 const CLAIM_MS = 5 * 60_000;
 
-/** How often to visit the site: three times before it would end the session. */
+/**
+ * How often to visit the site: twice before it would end the session. A visit
+ * that fails is tried again a minute later, and closer visits would be too many
+ * requests in a day.
+ */
 export function keepEveryMs(timeout: number): number {
   if (!timeout) return PRUDENT_MS;
-  const third = (timeout * 1000) / 3;
-  return Math.min(Math.max(third, MIN_KEEP_MS), MAX_KEEP_MS);
+  const half = (timeout * 1000) / 2;
+  return Math.min(Math.max(half, MIN_KEEP_MS), MAX_KEEP_MS);
 }
 
 interface Due {

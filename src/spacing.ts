@@ -4,9 +4,9 @@ export const RETRY_AFTER_MS = 60_000;
 /**
  * What each request of a reading adds to the wait before the next one: the
  * pages of a session then stay under a thousand or so a day, however many one
- * reading takes. Up to nine requests, `READ_EVERY_MS` is the longer wait.
+ * reading takes. Up to seven requests, `READ_EVERY_MS` is the longer wait.
  */
-export const REQUEST_EVERY_MS = 100_000;
+export const REQUEST_EVERY_MS = 120_000;
 /** Computers adjust their clock by a little all the time: not a set back. */
 const CLOCK_ADJUSTMENT_MS = 60_000;
 

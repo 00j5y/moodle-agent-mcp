@@ -427,6 +427,14 @@ function shortId(calendar: string, uid: string): string {
   return hash.digest("hex").slice(0, 12);
 }
 
+/** Whether the process doing the reading has shown life lately. */
+export function isGoingOn(state: CalendarState, now: number): boolean {
+  const { running, aliveAt } = state;
+  return (
+    running && !wasSetBack(aliveAt, now) && now - aliveAt < ABANDONED_AFTER_MS
+  );
+}
+
 function isReadingDue(state: CalendarState, now: number): boolean {
   const { attemptedAt, aliveAt, requests } = state;
   if (wasSetBack(attemptedAt, now)) return true;

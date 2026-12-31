@@ -44,10 +44,13 @@ export async function withCalendar<T>(
     );
   return Store.use(dataFile, async (store) => {
     const state = await updateCalendar(store, link, zone, clock, isCurrent);
-    if (state.readAt === null) throw state.problem ?? new Problem("unexpected");
     const { id, dropsFutureDates } = link;
     const now = clock();
     const present = new Presentation(messages, zone, now, link);
+    if (state.readAt === null) {
+      if (state.running) throw present.notReadYet(state);
+      throw state.problem ?? new Problem("unexpected");
+    }
     return use({
       store,
       state,

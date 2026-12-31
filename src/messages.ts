@@ -531,6 +531,10 @@ destination: one answer on each line, in the order of the questions.`,
       "Too many files are open on this computer, so the local data file could not be opened. Nothing was lost. Try again in a moment.",
     storeBusy: () =>
       "Another moodle-agent-mcp command is using the data. Try again in a moment. If this lasts, finish that command.",
+    notReadYet: (next: string) =>
+      next
+        ? `The dates have not been read yet: the first reading was stopped on the way. To spare Moodle, the next one starts from ${next}.`
+        : "The dates have not been read yet: the first reading is going on. Ask again in a few minutes.",
     interrupted: () =>
       "The connections of this computer were erased or changed while the calendar was being read. Nothing was kept from it. Ask again.",
     keychainMissing: () =>
@@ -1132,6 +1136,10 @@ destination : une réponse par ligne, dans l'ordre des questions.`,
       "Trop de fichiers sont ouverts sur cet ordinateur : le fichier de données local n'a pas pu être ouvert. Rien n'est perdu. Réessayer dans un moment.",
     storeBusy: () =>
       "Une autre commande moodle-agent-mcp utilise les données. Réessayer dans un instant. Si cela dure, terminer cette commande.",
+    notReadYet: (next) =>
+      next
+        ? `Les dates n'ont pas encore été lues : la première lecture a été arrêtée en route. Pour ménager Moodle, la prochaine part à partir du ${next}.`
+        : "Les dates n'ont pas encore été lues : la première lecture est en cours. Redemandez dans quelques minutes.",
     interrupted: () =>
       "Les connexions de cet ordinateur ont été effacées ou changées pendant la lecture du calendrier. Rien n'en a été gardé. Redemander.",
     keychainMissing: () =>

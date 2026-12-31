@@ -21,6 +21,7 @@ export type ProblemCode =
   | "storeBusy"
   | "tooManyFiles"
   | "interrupted"
+  | "notReadYet"
   | "keychainMissing"
   | "keychainRefused"
   | "keyPlace"

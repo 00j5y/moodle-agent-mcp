@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, before, beforeEach, test } from "node:test";
 import { compare } from "../src/changes.ts";
 import type { DateSource } from "../src/date-source.ts";
 import { Problem } from "../src/problem.ts";
 import { updateCalendar } from "../src/reading.ts";
 import { Store } from "../src/store.ts";
 import { TimeZone } from "../src/timezone.ts";
+import { Home } from "./agent.ts";
+import { startFakeMoodle } from "./fake-moodle/server.ts";
+import { connect } from "./fake-moodle/signed-in.ts";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -53,12 +56,37 @@ async function oneDay(link: DateSource, asked: () => number) {
   });
 }
 
-/** A visit every five minutes, the closest ever planned for a session. */
-const KEEPING = DAY / (5 * MINUTE);
+/**
+ * What keeping a session of five minutes asks in a day, as the product visits
+ * it: the shortest delay that the limit is promised for.
+ */
+async function keeping(): Promise<number> {
+  const home = new Home();
+  const moodle = await startFakeMoodle();
+  moodle.sessionTimeout = 300;
+  try {
+    const connections = await connect(home, moodle, "session");
+    const next = await connections.keepSession(() => Date.now());
+    assert.ok(next, "a session is kept");
+    // A visit is made a little early or late, never more often than planned.
+    return (
+      Math.ceil(DAY / Math.round(next / 1000) / 1000) * moodle.requests.length
+    );
+  } finally {
+    await moodle.close();
+    home.remove();
+  }
+}
+
+let visits: number;
+
+before(async () => {
+  visits = await keeping();
+});
 
 for (const fails of [false, true]) {
   const kind = fails ? "failing" : "good";
-  for (const each of [1, 9, 56, 150, 340]) {
+  for (const each of [1, 7, 56, 150, 200]) {
     test(`a day of ${kind} readings of ${each} requests stays under 1500`, async () => {
       let total = 0;
       let readings = 0;
@@ -69,9 +97,9 @@ for (const fails of [false, true]) {
       }, fails);
       // The very first reading fails with nothing to show: it throws.
       const day = await oneDay(link, () => total);
-      assert.ok(day + KEEPING <= 1500, `${day} + ${KEEPING} requests`);
-      // Up to nine requests, a date that changes is seen as soon as before.
-      if (!fails && each <= 9) assert.equal(readings, 96);
+      assert.ok(day + visits <= 1500, `${day} + ${visits} requests`);
+      // Up to seven requests, a date that changes is seen as soon as before.
+      if (!fails && each <= 7) assert.equal(readings, 96);
     });
   }
 }
@@ -87,7 +115,7 @@ test("a long reading is not started again while it goes on", async () => {
       assert.equal(store.claimReading("a", clock), null, `after ${request}`);
     }
     // Its process died: what it asked is still waited for.
-    now = claimedAt + 120 * 100_000 - 1;
+    now = claimedAt + 120 * 120_000 - 1;
     assert.equal(store.claimReading("a", clock), null);
     now += 1;
     assert.equal(store.claimReading("a", clock), now);

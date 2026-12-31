@@ -6,12 +6,12 @@ import { type DestinationState, nextTry } from "./deliveries.ts";
 import type { Refusal } from "./engine.ts";
 import type { CalendarEvent } from "./ical.ts";
 import type { Messages } from "./messages.ts";
-import { isFinal, type ProblemCode } from "./problem.ts";
+import { isFinal, Problem, type ProblemCode } from "./problem.ts";
 import { type Message, type MessageItem, quote } from "./reminder-message.ts";
 import type { ReminderSettings } from "./reminder-settings.ts";
 import type { Notice } from "./reminders.ts";
 import { READ_EVERY_MS, REQUEST_EVERY_MS } from "./spacing.ts";
-import type { CalendarState, DetectedChange } from "./store.ts";
+import { type CalendarState, type DetectedChange, isGoingOn } from "./store.ts";
 import {
   addDays,
   type EventTime,
@@ -369,6 +369,13 @@ export class Presentation {
       null,
       1,
     );
+  }
+
+  /** Why there is no date to show while the first reading is not over. */
+  notReadYet(state: CalendarState): Problem {
+    if (isGoingOn(state, this.#now)) return new Problem("notReadYet");
+    const next = state.attemptedAt + state.requests * REQUEST_EVERY_MS;
+    return new Problem("notReadYet", this.#readable(next));
   }
 
   /** Said when a reading takes so many pages that the next one waits. */

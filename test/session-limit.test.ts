@@ -64,7 +64,7 @@ async function answer(pauseMs?: number) {
   });
 }
 
-test("at the limit of pages, the list is called incomplete, without a number", async () => {
+test("at the limit of requests, the list is called incomplete, without a number", async () => {
   addDays(130);
   const { state, events, answer: said } = await answer(0);
   assert.ok(events.length < 130, `${events.length}`);
@@ -81,12 +81,12 @@ test("a reading of many pages spaces the next one, and the answer says so", asyn
   assert.equal(state.incomplete, false);
   assert.equal(state.requests, pages());
   assert.ok(state.requests > 10, `${state.requests}`);
-  const minutes = Math.ceil((state.requests * 100) / 60);
+  const minutes = Math.ceil((state.requests * 120) / 60);
   assert.match(said.readLessOften, new RegExp(`every ${minutes} minutes`));
   const claim = (after: number) =>
     Store.use(join(home.folder, "calendar.db"), (store) =>
       store.claimReading(calendar, () => state.attemptedAt + after),
     );
   assert.equal(await claim(16 * 60_000), null);
-  assert.notEqual(await claim(state.requests * 100_000), null);
+  assert.notEqual(await claim(state.requests * 120_000), null);
 });
