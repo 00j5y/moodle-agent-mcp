@@ -89,6 +89,19 @@ export function isIn(programs: Program[], { pid, startedAt }: Program) {
   );
 }
 
+/** From where Windows counts to where `Date.now()` does. */
+const WINDOWS_EPOCH_MS = 62_135_596_800_000;
+
+/**
+ * Whether it certainly started before this time. The list can round its start:
+ * less than one second does not tell. Never when the system does not say it.
+ */
+export function isOlder({ startedAt }: Program, time: number): boolean {
+  // Too long for a number, that would round it.
+  const ms = Number(BigInt(startedAt || 0) / 10_000n);
+  return ms > 0 && ms - WINDOWS_EPOCH_MS + 1_000 < time;
+}
+
 /** Those whose arguments hold this name: all of them when it is empty. */
 export function programsWith(name: string, programs: string): Program[] {
   return programs.split(/\r?\n/).flatMap((line) => {

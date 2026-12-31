@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
-import { once } from "node:events";
+import childProcess, { type ChildProcess, spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   promises,
+  readdirSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -16,6 +17,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { PassThrough } from "node:stream";
 import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -24,12 +26,14 @@ import {
   helpersOf,
   isHelper,
   removeProfiles,
+  Browser as WindowsBrowser,
   withoutOthers,
 } from "../src/browser.ts";
 import type { Result, Run } from "../src/keychain.ts";
 import {
   isIn,
   isInUse,
+  isOlder,
   LIST,
   listPrograms,
   programsWith,
@@ -1200,6 +1204,8 @@ test("what is left of a program is told from one that is running", {
 
 const START = "639000000000000000";
 const LATER = "639000000900000000";
+/** As Windows writes a time of this computer. */
+const ticksOf = (ms: number) => `${BigInt(ms) * 10_000n + 621355968000000000n}`;
 
 /** A program of an imitated Windows, and what comes of stopping it. */
 interface Imitated {
@@ -1219,14 +1225,17 @@ interface Imitated {
 function onWindows(
   t: TestContext,
   given: Imitated[],
-  { mains = [] as number[], isCut = false } = {},
+  {
+    mains = [] as number[],
+    held = new Map<number, number>(),
+    patienceMs = 0,
+    isCut = false,
+    browser = "C:\\b.exe",
+    /** What happens once a list was made, before it is read. */
+    during = () => {},
+    profile = newProfile(t),
+  } = {},
 ) {
-  const folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-ended-"));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const profile = join(folder, "browser-1-Ab12Cd");
-  mkdirSync(join(profile, "Default"), { recursive: true });
-  writeFileSync(join(profile, "Default", "Cookies"), "");
-  const browser = "C:\\b.exe";
   const list = [...given];
   const asked: number[] = [];
   const told = { lists: 0, slow: 0 };
@@ -1249,6 +1258,7 @@ function onWindows(
     if (stops.length === 0) told.lists += 1;
     const lines = [...stops, "4 0  System", ...list.map(shows)];
     const code = isCut && stops.length > 0 ? null : 0;
+    during();
     return { code, stdout: `${lines.join("\r\n")}\r\n`, stderr: "" };
   };
   const erase = async (limitMs = 4_000) => {
@@ -1256,10 +1266,11 @@ function onWindows(
     const result = await eraseOnceUnused(profile, started + limitMs, {
       helpers: [`${browser} --type=`],
       mains: () => mains,
+      held,
       slow: () => {
         told.slow += 1;
       },
-      patienceMs: 0,
+      patienceMs,
       platform: "win32",
       run,
     });
@@ -1268,8 +1279,24 @@ function onWindows(
     assert.ok(!result.isErased || !existsSync(profile), "it tells the truth");
     return { ...result, ms };
   };
-  return { profile, list, asked, told, erase };
+  return { profile, list, asked, told, run, erase };
 }
+
+function newProfile(t: TestContext): string {
+  const folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-ended-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const profile = join(folder, "browser-1-Ab12Cd");
+  mkdirSync(join(profile, "Default"), { recursive: true });
+  writeFileSync(join(profile, "Default", "Cookies"), "");
+  return profile;
+}
+
+/** The main program of an imitated window. */
+const MAIN: Imitated = {
+  pid: 20,
+  parent: 4,
+  command: "C:\\b.exe --user-data-dir=PROFILE",
+};
 
 test("what is left of a program that has ended does not keep a profile", {
   concurrency: true,
@@ -1457,6 +1484,192 @@ test("what is left of a program that has ended does not keep a profile", {
   ]);
 });
 
+test("a browser that has ended is known by its number and its start", {
+  concurrency: true,
+}, async (t) => {
+  const usual = "C:\\b.exe --user-data-dir=D:\\me PROFILE";
+  // The first list is already late.
+  const patienceMs = -1;
+
+  await Promise.all([
+    t.test("it ends while the system answers", async (t) => {
+      const mains = [20];
+      const during = () => {
+        if (mains.pop()) it.list.shift();
+      };
+      const given = [MAIN, { pid: 21 }, { pid: 22, parent: 21 }];
+      const it = onWindows(t, given, { mains, during, patienceMs });
+      const { isErased, late, stopped } = await it.erase();
+      assert.ok(isErased);
+      assert.deepEqual(it.asked, [21, 22, 20]);
+      assert.deepEqual(late, ["main", "renderer"]);
+      assert.deepEqual(stopped, ["renderer", "main"]);
+    }),
+
+    t.test("the system goes on showing it", async (t) => {
+      const mains = [20];
+      const during = () => mains.pop();
+      const given = [MAIN, { pid: 21 }];
+      // It ends in the first list, long before anything is stopped.
+      const early = onWindows(t, given, { mains, during, patienceMs: 500 });
+      // It had ended before the first list.
+      const held = new Map([[20, Date.now()]]);
+      const before = onWindows(t, given, { held, patienceMs: 500 });
+      for (const it of [early, before]) {
+        const { isErased } = await it.erase();
+        assert.ok(isErased);
+        assert.ok(it.told.lists > 3, "shown several times");
+        assert.deepEqual(it.asked, [21, 20]);
+      }
+    }),
+
+    t.test("left when nothing tells that it is the same", async (t) => {
+      const now = Date.now();
+      const doubts: [string, Map<number, number>][] = [
+        [START, new Map()],
+        [START, new Map([[20, 0]])],
+        [START, new Map([[23, now]])],
+        ["", new Map([[20, now]])],
+        ["0", new Map([[20, now]])],
+        [ticksOf(now - 500), new Map([[20, now]])],
+        [ticksOf(now + 500), new Map([[20, now]])],
+      ];
+      await Promise.all(
+        doubts.map(async ([startedAt, held]) => {
+          const child = { pid: 21, startedAt: ticksOf(now + 1_000) };
+          const given = [{ ...MAIN, startedAt }, child];
+          const it = onWindows(t, given, { held, patienceMs });
+          const { isErased, erasing, late } = await it.erase();
+          assert.ok(!isErased, startedAt);
+          assert.equal(erasing.tries, 0, startedAt);
+          assert.deepEqual(it.asked, [], startedAt);
+          assert.deepEqual(late, ["another"], startedAt);
+        }),
+      );
+    }),
+
+    t.test("another one that has its number is not stopped", async (t) => {
+      const mains = [20];
+      const during = () => {
+        if (!mains.pop()) return;
+        // The usual browser of the user, given this profile as a text, and one
+        // of its own programs. It comes after the end of the other.
+        const startedAt = ticksOf(Date.now() + 20);
+        const command = usual;
+        it.list[0] = { pid: 20, parent: 4, startedAt, command };
+        it.list.push({ pid: 31, startedAt: ticksOf(Date.now() + 40) });
+      };
+      const given = [MAIN, { pid: 21 }];
+      const it = onWindows(t, given, { mains, during, patienceMs: 500 });
+      const { isErased, erasing, late } = await it.erase();
+      assert.ok(!isErased);
+      assert.equal(erasing.tries, 0);
+      // What the one that ended left behind is still its own.
+      assert.deepEqual(it.asked, [21]);
+      assert.deepEqual(late, ["another", "renderer"]);
+    }),
+  ]);
+});
+
+test("the end of the browser itself is noted for its closing", async (t) => {
+  const { spawn: real } = childProcess;
+  const platform = Object.getOwnPropertyDescriptor(process, "platform") ?? {};
+  const { MOODLE_AGENT_BROWSER: chosen } = process.env;
+  const use = (start: unknown) => {
+    Object.assign(childProcess, { spawn: start });
+    syncBuiltinESMExports();
+  };
+  const folder = mkdtempSync(join(tmpdir(), "moodle-agent-mcp-noted-"));
+  t.after(() => {
+    use(real);
+    Object.defineProperty(process, "platform", platform);
+    if (chosen === undefined) delete process.env.MOODLE_AGENT_BROWSER;
+    else process.env.MOODLE_AGENT_BROWSER = chosen;
+    rmSync(folder, { recursive: true, force: true });
+  });
+  // A Windows where nothing is started for real. It is never run.
+  const browser = process.execPath;
+  process.env.MOODLE_AGENT_BROWSER = browser;
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+
+  /** Only what a window and its closing ask of a program. */
+  const imitated = (pid: number) => {
+    const streams = Array.from({ length: 5 }, () => new PassThrough());
+    const [stdin, stdout, stderr, input, output] = streams as [
+      PassThrough,
+      PassThrough,
+      PassThrough,
+      PassThrough,
+      PassThrough,
+    ];
+    const child = Object.assign(new EventEmitter(), {
+      pid,
+      exitCode: null as number | null,
+      signalCode: null,
+      stdio: streams,
+      ...{ stdin, stdout, stderr },
+    });
+    return { child, input, output };
+  };
+  const startBrowser = () => {
+    const { child, input, output } = imitated(20);
+    const tell = (message: object) =>
+      output.write(`${JSON.stringify(message)}\0`);
+    input.setEncoding("utf8").on("data", (text: string) => {
+      for (const message of text.split("\0").filter(Boolean)) {
+        const { id, method } = JSON.parse(message);
+        if (method === "Browser.close") {
+          child.exitCode = 0;
+          child.emit("exit", 0, null);
+          return;
+        }
+        tell({ id, result: { sessionId: "1" } });
+        if (method !== "Target.setDiscoverTargets") continue;
+        const targetInfo = { targetId: "1", type: "page", url: "about:blank" };
+        tell({ method: "Target.targetCreated", params: { targetInfo } });
+      }
+    });
+    return child;
+  };
+  let system: ReturnType<typeof onWindows> | undefined;
+  const startPowershell = (command: string, args: string[]) => {
+    const { child } = imitated(50);
+    system?.run(command, args).then((answer) => {
+      child.stdout.end(answer?.stdout);
+      child.stderr.end();
+      child.stdout.on("end", () => child.emit("close", answer?.code));
+    });
+    return child;
+  };
+  use((command: string, args: string[]) =>
+    command === browser ? startBrowser() : startPowershell(command, args),
+  );
+
+  const left: string[] = [];
+  const window = await WindowsBrowser.open(folder, new URL("https://x.test"), {
+    slow: () => {},
+    left: (profile) => left.push(profile),
+    older: (profile) => left.push(profile),
+  });
+  const [name = ""] = readdirSync(folder);
+  const profile = join(folder, name);
+  const command = `"${browser}" "--user-data-dir=PROFILE"`;
+  const startedAt = ticksOf(Date.now() - 2_000);
+  // Windows shows it all along, though it ends as soon as it is asked to.
+  system = onWindows(
+    t,
+    [
+      { pid: 20, parent: 4, startedAt, command },
+      { pid: 21, startedAt: ticksOf(Date.now()) },
+    ],
+    { browser: `"${browser}"`, profile },
+  );
+  await window.close();
+  assert.deepEqual(system.asked, [21, 20]);
+  assert.deepEqual(left, []);
+  assert.ok(!existsSync(profile));
+});
+
 test("a program is the same with its number and its start", () => {
   const program = { pid: 21, parent: 1, startedAt: START, command: "" };
   const other = { ...program, command: "x", threads: 1 };
@@ -1467,6 +1680,12 @@ test("a program is the same with its number and its start", () => {
     const unknown = { ...program, startedAt };
     assert.ok(!isIn([unknown], unknown), "nothing tells that it is the same");
   }
+  // Nor is one older than a time that its start does not precede for sure.
+  const now = Date.now();
+  const older = (startedAt: string) => isOlder({ ...program, startedAt }, now);
+  assert.ok(older(ticksOf(now - 1_001)));
+  for (const ms of [1_000, 0, -1_000]) assert.ok(!older(ticksOf(now - ms)));
+  for (const startedAt of ["", "0"]) assert.ok(!older(startedAt));
   // The list can show it with another letter, never with another start.
   const name = "browser-1-Ab";
   const line = `21 1 ${START}/0 C:\\b.exe ${name}`;

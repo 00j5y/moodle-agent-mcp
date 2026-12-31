@@ -19,6 +19,7 @@ import {
   commandOf,
   isIn,
   isInUse,
+  isOlder,
   listPrograms,
   type Program,
   programsWith,
@@ -119,6 +120,8 @@ export class Browser extends EventEmitter {
   #helpers: string[] = [];
   /** The number of its main one, when it is not the one that was started. */
   #main: number | null = null;
+  /** When the one that was started ended: its number was its own until then. */
+  #endedAt = 0;
   #closing: Promise<void> | undefined;
 
   private constructor(
@@ -134,7 +137,10 @@ export class Browser extends EventEmitter {
     this.#told = told;
     // The exit is what matters, however it comes.
     child.on("error", () => this.#stopped());
-    child.on("exit", () => this.#stopped());
+    child.on("exit", () => {
+      this.#endedAt = Date.now();
+      this.#stopped();
+    });
     // Without a free file descriptor, it does not even have its streams.
     const [, , , input, output] = (child.stdio ?? []) as unknown as [
       null,
@@ -255,6 +261,7 @@ export class Browser extends EventEmitter {
       helpers: this.#helpers,
       // A number that has not ended yet is still its own.
       mains: () => [this.#main, this.#isRunning ? this.#process.pid : null],
+      held: new Map([[this.#process.pid ?? 0, this.#endedAt]]),
       slow: () => {
         if (!wasStopped) this.#told.slow();
       },
@@ -540,6 +547,11 @@ export function withoutOthers(
  * and nobody else can have its number until it has ended.
  * A script can stand between the two: it then ends once the others have.
  *
+ * Windows can show the main one after it has ended, when its number could be
+ * that of another. One that started before `held`, the last time when each
+ * number was certainly its own, is still the same: another one that has its
+ * number can only have started later.
+ *
  * Windows can show a program long after it was stopped. Nothing can be asked of
  * it any more, and it runs nothing: it does not keep the profile from being
  * erased, only the files that it still holds do. The one that saves crashes is
@@ -551,6 +563,7 @@ export async function eraseOnceUnused(
   {
     helpers,
     mains,
+    held = new Map(),
     slow,
     patienceMs = CLOSING_MS,
     platform = process.platform,
@@ -558,6 +571,7 @@ export async function eraseOnceUnused(
   }: {
     helpers: string[];
     mains: () => (number | null | undefined)[];
+    held?: Map<number, number>;
     slow: () => void;
     patienceMs?: number;
     platform?: NodeJS.Platform;
@@ -584,6 +598,7 @@ export async function eraseOnceUnused(
     const isLate = Date.now() > patience;
     const timeLeft = () => Math.max(limit - HELD_MS - Date.now(), 1);
     const asked = Date.now();
+    for (const pid of mains()) if (pid) held.set(pid, asked);
     const list = left ?? (await listPrograms(platform, run, timeLeft()));
     if (left === null) {
       const ms = Date.now() - asked;
@@ -601,7 +616,12 @@ export async function eraseOnceUnused(
       // One that can still write is back.
       if (list !== null) isErased = false;
       const programs = programsWith(name, list ?? "");
-      const known = mains();
+      const known = [
+        ...mains(),
+        ...programs
+          .filter((program) => isOlder(program, held.get(program.pid) ?? 0))
+          .map(({ pid }) => pid),
+      ];
       const own = withoutOthers(
         programs.filter(({ command }) =>
           isHelper(command, helpers, profiles, platform),
